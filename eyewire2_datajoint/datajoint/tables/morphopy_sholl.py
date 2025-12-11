@@ -2,7 +2,6 @@ import warnings
 from abc import abstractmethod
 
 import datajoint as dj
-import matplotlib.cm as cm
 import numpy as np
 import skeliner as sk
 from matplotlib import pyplot as plt
@@ -80,7 +79,7 @@ class MorphoPyShollTemplate(dj.Computed):
 
         # Create colormap
         n_radii = len(self._radii)
-        cmap = cm.get_cmap(palette, n_radii)
+        cmap = plt.get_cmap(palette, n_radii)
 
         # Left plot: Morphology with colored Sholl spheres
         ax1 = plt.subplot(121)
