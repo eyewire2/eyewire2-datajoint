@@ -1,0 +1,205 @@
+import datajoint as dj
+from caveclient import CAVEclient
+from cloudvolume import CloudVolume
+
+import eyewire2_datajoint.datajoint.tables.pairwise_dist
+from eyewire2_datajoint.datajoint import tables
+
+morph_schema = dj.Schema()
+
+cave_client = CAVEclient(datastack_name='stroeh_mouse_retina')
+cv = CloudVolume("graphene://middleauth+https://minnie.microns-daf.com/segmentation/table/stroeh_mouse_retina/",
+                 use_https=True, progress=False)
+
+
+##########################################################################
+# Cells, infos and meshes
+##########################################################################
+
+@morph_schema
+class Cell(tables.CellTemplate):
+    pass
+
+
+@morph_schema
+class Spreadsheet(tables.SpreadsheetTemplate):
+    pass
+
+
+@morph_schema
+class SpreadsheetCell(tables.SpreadsheetCellTemplate):
+    tab_spreadsheet = Spreadsheet
+
+
+@morph_schema
+class JsonState(tables.JsonStateTemplate):
+    _cave_client = cave_client
+    tab_spreadsheet_cell = SpreadsheetCell
+
+
+# @morph_schema
+# class Ais(tables.AisTemplate):
+#     tab_json_state = JsonState
+
+
+@morph_schema
+class Mesh(tables.MeshTemplate):
+    _cv = cv
+    tab_cell = Cell
+
+
+##########################################################################
+# Classifier
+##########################################################################
+
+@morph_schema
+class CellTypeClassifier(tables.ClassifierTemplate):
+    pass
+
+
+@morph_schema
+class CellType(tables.LabelsTemplate):
+    tab_classifier = CellTypeClassifier
+    tab_cell = Cell
+    tab_cellclass = SpreadsheetCell
+
+
+@morph_schema
+class CellClassClassifier(tables.ClassifierTemplate):
+    pass
+
+
+@morph_schema
+class CellClass(tables.LabelsTemplate):
+    tab_classifier = CellClassClassifier
+    tab_cell = Cell
+    tab_cellclass = SpreadsheetCell
+
+
+##########################################################################
+# Skeletons
+##########################################################################
+
+@morph_schema
+class SkelParams(tables.SkelParamsTemplate):
+    pass
+
+
+@morph_schema
+class Skel(tables.SkelTemplate):
+    tab_mesh = Mesh
+    tab_skel_params = SkelParams
+    tab_soma_annotated = SpreadsheetCell
+
+
+@morph_schema
+class SACSurface(tables.SACSurfaceTemplate):
+    pass
+
+
+@morph_schema
+class Warper(tables.WarperTemplate):
+    tab_surface = SACSurface
+
+
+@morph_schema
+class SkelFinal(tables.SkelFinalTemplate):
+    tab_warper = Warper
+    tab_mesh = Mesh
+    tab_spsh_cell = SpreadsheetCell
+    tab_skel = Skel
+    tab_cellclass = CellClass
+
+    class Soma(tables.SkelFinalTemplate.Soma):
+        pass
+
+    class CalibratedRadii(tables.SkelFinalTemplate.CalibratedRadii):
+        pass
+
+
+##########################################################################
+# Feature tables
+##########################################################################
+
+@morph_schema
+class DensityXYParams(tables.DensityXYParamsTemplate):
+    pass
+
+
+@morph_schema
+class DensityXY(tables.DensityXYTemplate):
+    tab_xy_dens_params = DensityXYParams
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class GaussXY(tables.GaussXYTemplate):
+    tab_xy_dens = DensityXY
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class GaussXYStats(tables.GaussXYStatsTemplate):
+    tab_gauss_xy = GaussXY
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class DensityZParams(tables.DensityZParamsTemplate):
+    pass
+
+
+@morph_schema
+class DensityZ(tables.DensityZTemplate):
+    tab_z_dens_params = DensityZParams
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class SplineZ(tables.SplineZTemplate):
+    tab_z_dens = DensityZ
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class PercentilesZ(tables.PercentilesZTemplate):
+    tab_z_dens = DensityZ
+
+
+@morph_schema
+class DensityXYZParams(tables.DensityXYZParamsTemplate):
+    pass
+
+
+@morph_schema
+class DensityXYZ(tables.DensityXYZTemplate):
+    tab_xyz_dens_params = DensityXYZParams
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class MorphoPyStats(tables.MorphoPyStatsTemplate):
+    _use_dendrites = True
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class MorphoPyDists(tables.MorphoPyDistsTemplate):
+    _use_dendrites = True
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class ConvexHull(tables.ConvexHullTemplate):
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class HullOverlap(eyewire2_datajoint.datajoint.tables.pairwise_dist.HullOverlapTemplate):
+    tab_hull = ConvexHull
+
+
+@morph_schema
+class MorphoPySholl(tables.MorphoPyShollTemplate):
+    _use_dendrites = True
+    tab_skel_final = SkelFinal
