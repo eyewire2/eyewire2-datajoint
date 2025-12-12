@@ -7,7 +7,7 @@ from matplotlib import pyplot as plt
 from skeliner.plot import projection
 from scipy.ndimage import gaussian_filter
 
-from eyewire2_datajoint.utils.fda import get_xyz_profile
+from eyewire2_datajoint.utils.xyz import get_xyz_profile
 
 
 class DensityXYZParamsTemplate(dj.Manual):

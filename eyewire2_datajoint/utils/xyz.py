@@ -19,11 +19,6 @@ def get_xyz_profile(
 ) -> dict:
     """
     Compute a 3D dendritic density histogram.
-
-    Parameters
-    ----------
-    bin_size : float or [dx, dy, dz]
-        Size of bins along each dimension. If a single number, applies to all axes.
     """
 
     # -------------------------------

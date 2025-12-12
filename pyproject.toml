@@ -4,34 +4,21 @@ version = "0.1.0"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "anywidget>=0.9.21",
     "astropy>=7.1.0",
     "caveclient>=7.7.1",
     "cell-mosaics>=0.1.0",
     "cloud-volume>=12.2.0",
-    "concave-hull>=0.0.9",
     "datajoint>=0.14.6",
-    "edt>=3.0.0",
     "fastmorph>=1.4.1",
-    "hdbscan>=0.8.40",
-    "imblearn>=0.0",
     "ipykernel>=6.29.5",
-    "ipywidgets>=8.1.8",
-    "leidenalg>=0.11.0",
-    "meshparty>=2.0.1", 
+    "meshparty>=2.0.1",
     "morphopy>=0.7.3",
     "pandas>=2.2.3",
-    "pcg-skel>=1.3.1",
     "plotly>=6.4.0",
     "pywarper>=0.2.1",
-    "scanpy>=1.11.5",
     "scikit-fda>=0.10.1",
-    "scikit-image>=0.25.2",
     "scikit-sparse>=0.4.16",
-    "skeleton-plot>=0.0.10",
     "skeliner>=0.1.9",
-    "umap-learn>=0.5.9.post2",
-    "vtk>=9.5.2",
 ]
 
 [build-system]
