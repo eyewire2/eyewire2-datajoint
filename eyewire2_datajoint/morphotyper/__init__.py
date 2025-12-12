@@ -1,1 +1,0 @@
-from eyewire2_datajoint.morphotyper.morphotyper import process_cell

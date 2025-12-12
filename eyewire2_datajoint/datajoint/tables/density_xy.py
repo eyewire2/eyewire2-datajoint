@@ -87,25 +87,16 @@ class DensityXYTemplate(dj.Computed):
 
         margin_bins = xy_dens_kws.pop('margin_bins', 1)
         blur_sigma = xy_dens_kws.pop('blur_sigma', 0)
-
-        xmin, xmax = skel.nodes[:, 0].min(), skel.nodes[:, 0].max()
-        ymin, ymax = skel.nodes[:, 1].min(), skel.nodes[:, 1].max()
-
-        xmin = (np.floor(xmin / bin_size) - margin_bins) * bin_size
-        xmax = (np.ceil(xmax / bin_size) + margin_bins) * bin_size
-        ymin = (np.floor(ymin / bin_size) - margin_bins) * bin_size
-        ymax = (np.ceil(ymax / bin_size) + margin_bins) * bin_size
-
         bounds = get_bounds(ew)
-        extents = [max(xmin, bounds[0]), min(xmax, bounds[1]),
-                   max(ymin, bounds[2]), min(ymax, bounds[3])]
 
-        xy_profile_dict = get_xy_profile(skel=skel, extents=extents, bin_size=bin_size, **xy_dens_kws)
-        xmin, xmax, ymin, ymax = xy_profile_dict['extents']
-        xy_dens = xy_profile_dict['histogram'].astype(np.float32)
-
-        if blur_sigma > 0:
-            xy_dens = gaussian_filter(xy_dens, sigma=blur_sigma, mode='constant', cval=0.0)
+        xy_dens, xmin, xmax, ymin, ymax = compute_density_xy(
+            skel=skel,
+            bounds=bounds,
+            bin_size=bin_size,
+            margin_bins=margin_bins,
+            blur_sigma=blur_sigma,
+            **xy_dens_kws,
+        )
 
         row = dict(
             **key,
@@ -130,3 +121,32 @@ class DensityXYTemplate(dj.Computed):
         ax.set_ylim(ymin, ymax)
         plt.tight_layout()
         plt.show()
+
+def compute_density_xy(
+    skel: sk.Skeleton,
+    *,
+    bounds: tuple,
+    bin_size: float = 10.,
+    margin_bins: int = 1,
+    blur_sigma: float = 0.,
+    **kwargs,
+):
+    xmin, xmax = skel.nodes[:, 0].min(), skel.nodes[:, 0].max()
+    ymin, ymax = skel.nodes[:, 1].min(), skel.nodes[:, 1].max()
+
+    xmin = (np.floor(xmin / bin_size) - margin_bins) * bin_size
+    xmax = (np.ceil(xmax / bin_size) + margin_bins) * bin_size
+    ymin = (np.floor(ymin / bin_size) - margin_bins) * bin_size
+    ymax = (np.ceil(ymax / bin_size) + margin_bins) * bin_size
+
+    extents = [max(xmin, bounds[0]), min(xmax, bounds[1]),
+               max(ymin, bounds[2]), min(ymax, bounds[3])]
+
+    xy_profile_dict = get_xy_profile(skel=skel, extents=extents, bin_size=bin_size, **kwargs)
+    xmin, xmax, ymin, ymax = xy_profile_dict['extents']
+    xy_dens = xy_profile_dict['histogram'].astype(np.float32)
+
+    if blur_sigma > 0:
+        xy_dens = gaussian_filter(xy_dens, sigma=blur_sigma, mode='constant', cval=0.0)
+
+    return xy_dens, xmin, xmax, ymin, ymax

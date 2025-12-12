@@ -76,14 +76,10 @@ class DensityZTemplate(dj.Computed):
         z_dens_kws = (self.tab_z_dens_params & key).fetch1('z_dens_kws')
 
         skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-
         skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
-        z_profile_dict = get_z_profile(skel=skel, **z_dens_kws)
-        zmin, zmax = z_profile_dict['extent']
-        row = dict(
-            **key,
-            z_dens=z_profile_dict['histogram'].astype(np.float32),
-            zmin=zmin, zmax=zmax)
+        z_dens, zmin, zmax = compute_density_z(skel=skel, **z_dens_kws)
+
+        row = dict(**key, z_dens=z_dens, zmin=zmin, zmax=zmax)
         self.insert1(row)
 
     def plot1(self, key=None):
@@ -118,3 +114,12 @@ class DensityZTemplate(dj.Computed):
 
         plt.tight_layout()
         plt.show()
+
+def compute_density_z(
+    skel: sk.Skeleton,
+    **kwargs,
+) -> tuple[np.ndarray, float, float]:
+    z_profile_dict = get_z_profile(skel=skel, **kwargs)
+    zmin, zmax = z_profile_dict['extent']
+    z_dens = z_profile_dict['histogram'].astype(np.float32)
+    return z_dens, zmin, zmax

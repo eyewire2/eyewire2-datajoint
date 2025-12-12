@@ -7,7 +7,7 @@ from matplotlib import pyplot as plt
 
 class PercentilesZTemplate(dj.Computed):
     database = ""
-    _percentiles = [2, 5, 25, 50, 75, 95, 98]
+    _percentiles = (2, 5, 25, 50, 75, 95, 98)
 
     @property
     def definition(self):
