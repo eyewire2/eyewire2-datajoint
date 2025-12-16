@@ -5,6 +5,7 @@ from .pairwise_dist import HullOverlapTemplate
 from .density_xy import DensityXYParamsTemplate, DensityXYTemplate
 from .density_z import DensityZParamsTemplate, DensityZTemplate
 from .density_xyz import DensityXYZParamsTemplate, DensityXYZTemplate
+from .density_polar import DensityPolarParamsTemplate, DensityPolarTemplate
 from .spline_z import SplineZTemplate
 from .percentiles_z import PercentilesZTemplate
 from .gauss_xy import GaussXYTemplate

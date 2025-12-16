@@ -86,16 +86,12 @@ class DensityXYZTemplate(dj.Computed):
         ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
         skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
 
-        blur_sigma = xyz_dens_kws.pop('blur_sigma', 0)
         edges = xyz_dens_kws.pop('edges')
 
         xyz_profile_dict = get_xyz_profile(
-            skel=skel, edges=edges, bin_size=bin_size, **xyz_dens_kws)
+            skel=skel, edges=edges, bin_size=bin_size, coordinate_system="cartesian", **xyz_dens_kws)
         xmin, xmax, ymin, ymax, zmin, zmax = xyz_profile_dict['extents']
         xyz_dens = xyz_profile_dict['histogram'].astype(np.float32)
-
-        if blur_sigma > 0:
-            xyz_dens = gaussian_filter(xyz_dens, sigma=blur_sigma, mode='constant', cval=0.0)
 
         row = dict(
             **key,
