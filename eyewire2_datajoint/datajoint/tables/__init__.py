@@ -21,5 +21,5 @@ from .spreadsheet import SpreadsheetTemplate, SpreadsheetCellTemplate
 from .surface import SACSurfaceTemplate
 from .warper import WarperTemplate
 from .augmentation import AugmentParamsTemplate, AugmentSeedTemplate, AugmentSkelTemplate
-from .ribbon import RibbonTemplate, RibbonRegionTemplate, RibbonCellTemplate
+from .ribbon import RibbonTemplate, RibbonCellTemplate
 from .annotations import JsonStateTemplate, AisTemplate

@@ -10,10 +10,6 @@ class Ribbon(tables.RibbonTemplate):
     pass
 
 
-@ribbon_schema
-class RibbonRegion(tables.RibbonRegionTemplate):
-    tab_ribbon = Ribbon
-
 
 @ribbon_schema
 class RibbonCell(tables.RibbonCellTemplate):
