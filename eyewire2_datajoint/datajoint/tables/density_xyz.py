@@ -81,15 +81,14 @@ class DensityXYZTemplate(dj.Computed):
     def make(self, key, verbose: bool = False):
         xyz_dens_kws = (self.tab_xyz_dens_params & key).fetch1('xyz_dens_kws')
 
-        bin_size = xyz_dens_kws.pop('bin_size', 10.)
-
         ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
         skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
 
         edges = xyz_dens_kws.pop('edges')
-
         xyz_profile_dict = get_xyz_profile(
-            skel=skel, edges=edges, bin_size=bin_size, coordinate_system="cartesian", **xyz_dens_kws)
+            skel=skel, edges=edges,
+            center='soma', coordinate_system="cartesian", **xyz_dens_kws)
+
         xmin, xmax, ymin, ymax, zmin, zmax = xyz_profile_dict['extents']
         xyz_dens = xyz_profile_dict['histogram'].astype(np.float32)
 

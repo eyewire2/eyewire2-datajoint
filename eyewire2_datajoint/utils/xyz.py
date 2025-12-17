@@ -6,24 +6,20 @@ from skeliner import Skeleton
 
 def get_xyz_profile(
         skel: "Skeleton",
-        extent: tuple[float | int] | None = None,
-        edges: list | None = None,
-        bin_size: float | int | tuple[float | int] = 1.0,
-        smooth: float | int = 1.0,
+        edges: list,
         *,
-        edges_rel_to_soma: bool = False,
+        coordinate_system: str = "cartesian",  # {"cartesian", "polar"}
+        center: str | tuple[float, float] | None = 'soma',  # [x0, y0] center for polar coords, "tree" or "soma"
         measure: str = "length",
         radius_metric: str | None = None,
+        blur_sigma: float | tuple[float, float, float] | None = 1.0,
         voxel_size: float | None = None,
         include_soma: bool = False,
-        coordinate_system: str = "cartesian",  # {"cartesian", "polar"}
-        center: tuple[float] | None = None,  # [x0, y0] center for polar coords
 ) -> dict:
     """
     Compute a 3D dendritic density histogram:
     total dendritic length (or volume) per physical volume in each bin.
     """
-
     # -------------------------------
     # 1) Compute mass at node positions
     # -------------------------------
@@ -43,94 +39,48 @@ def get_xyz_profile(
     else:
         raise ValueError("measure must be one of {'length','volume'}")
 
+    if isinstance(center, str):
+        if center == "soma":
+            center = [skel.soma.center[0], skel.soma.center[1]]
+        elif center == "tree":
+            # get weighted center of mass of xy positions
+            total_mass = density.sum()
+            if total_mass == 0:
+                center = (0.0, 0.0)
+            else:
+                x_cm = (nodes[:, 0] * density).sum() / total_mass
+                y_cm = (nodes[:, 1] * density).sum() / total_mass
+                center = (x_cm, y_cm)
+        else:
+            raise ValueError("center string must be one of {'soma','tree'}")
+    elif center is None:
+        center = (0.0, 0.0)
+    else:
+        center = (float(center[0]), float(center[1]))
+
     # -------------------------------
     # 2) Coordinate transform
     # -------------------------------
+    dxs = nodes[:, 0] - center[0]
+    dys = nodes[:, 1] - center[1]
+    zs = nodes[:, 2]
+
     if coordinate_system == "polar":
-        if center is None:
-            center = [skel.soma.center[0], skel.soma.center[1]]
-
-        dx = nodes[:, 0] - center[0]
-        dy = nodes[:, 1] - center[1]
-        r = np.sqrt(dx ** 2 + dy ** 2)
-        theta = np.arctan2(dy, dx)  # [-π, π]
-        z = nodes[:, 2]
-
-        nodes_transformed = np.column_stack([r, theta, z])
+        rs = np.sqrt(dxs ** 2 + dys ** 2)
+        thetas = np.arctan2(dys, dxs)  # [-π, π]
+        nodes_transformed = np.column_stack([rs, thetas, zs])
         coord_labels = ["r", "theta", "z"]
 
-        # Polar smoothing is not physically meaningful
-        smooth = 0
-
     elif coordinate_system == "cartesian":
-        nodes_transformed = nodes
+        nodes_transformed = np.column_stack([dxs, dys, zs])
         coord_labels = ["x", "y", "z"]
-
     else:
         raise ValueError("coordinate_system must be 'cartesian' or 'polar'")
 
     # -------------------------------
-    # 3) Bin size normalization
-    # -------------------------------
-    if isinstance(bin_size, (int, float)):
-        bin_size = [bin_size, bin_size, bin_size]
-    elif len(bin_size) != 3:
-        raise ValueError("bin_size must be a scalar or length-3 list")
-
-    d0, d1, d2 = bin_size
-
-    # -------------------------------
     # 4) Compute edges
     # -------------------------------
-    if edges is None:
-        if extent is None:
-            if coordinate_system == "polar":
-                min0, max0 = 0.0, nodes_transformed[:, 0].max()
-                min1, max1 = -np.pi, np.pi
-                min2, max2 = nodes_transformed[:, 2].min(), nodes_transformed[:, 2].max()
-
-                max0 = np.ceil(max0 / d0) * d0
-                min2 = np.floor(min2 / d2) * d2
-                max2 = np.ceil(max2 / d2) * d2
-            else:
-                min0, max0 = nodes_transformed[:, 0].min(), nodes_transformed[:, 0].max()
-                min1, max1 = nodes_transformed[:, 1].min(), nodes_transformed[:, 1].max()
-                min2, max2 = nodes_transformed[:, 2].min(), nodes_transformed[:, 2].max()
-
-                min0 = np.floor(min0 / d0) * d0
-                max0 = np.ceil(max0 / d0) * d0
-                min1 = np.floor(min1 / d1) * d1
-                max1 = np.ceil(max1 / d1) * d1
-                min2 = np.floor(min2 / d2) * d2
-                max2 = np.ceil(max2 / d2) * d2
-        else:
-            min0, max0, min1, max1, min2, max2 = extent
-
-        def edges_from_bin(lo, hi, b):
-            n = int(np.ceil((hi - lo) / b))
-            edges = lo + np.arange(n + 1) * b
-            edges[-1] = hi + np.finfo(float).eps
-            return edges
-
-        edges_0 = edges_from_bin(min0, max0, d0)
-        edges_1 = edges_from_bin(min1, max1, d1)
-        edges_2 = edges_from_bin(min2, max2, d2)
-
-    else:
-        edges_0, edges_1, edges_2 = edges
-
-        if edges_rel_to_soma:
-            if coordinate_system == "cartesian":
-                edges_0 = np.asarray(edges_0) + skel.soma.center[0]
-                edges_1 = np.asarray(edges_1) + skel.soma.center[1]
-            else:
-                raise ValueError(
-                    "edges_rel_to_soma=True is incompatible with polar coordinates"
-                )
-
-        min0, max0 = edges_0[0], edges_0[-1]
-        min1, max1 = edges_1[0], edges_1[-1]
-        min2, max2 = edges_2[0], edges_2[-1]
+    edges_0, edges_1, edges_2 = edges
 
     # -------------------------------
     # 5) Histogram (mass per bin)
@@ -144,12 +94,13 @@ def get_xyz_profile(
     # -------------------------------
     # 6) Optional smoothing (Cartesian only)
     # -------------------------------
-    if smooth > 0:
-        sigma_bins = [smooth / d for d in bin_size]
-        dist = gaussian_filter(hist, sigma=sigma_bins, mode="nearest")
-
-        # Preserve total mass
-        dist *= density.sum() / (dist.sum() + 1e-12)
+    if blur_sigma is not None:
+        if coordinate_system == "polar":
+            mode = ["nearest", "wrap", "nearest"]  # Wrap angle
+        else:
+            mode = ["nearest", "nearest", "nearest"]
+        dist = gaussian_filter(hist, sigma=blur_sigma, mode=mode)
+        dist *= density.sum() / (dist.sum() + 1e-12)  # Preserve total mass
     else:
         dist = hist.copy()
 
@@ -196,16 +147,20 @@ def get_xyz_profile(
     coord_1 = 0.5 * (edges_1[:-1] + edges_1[1:])
     coord_2 = 0.5 * (edges_2[:-1] + edges_2[1:])
 
+    min0, max0 = edges_0[0], edges_0[-1]
+    min1, max1 = edges_1[0], edges_1[-1]
+    min2, max2 = edges_2[0], edges_2[-1]
+
     result = {
         coord_labels[0]: coord_0,
         coord_labels[1]: coord_1,
         coord_labels[2]: coord_2,
+        "center": center,
         "histogram": hist,
         "distribution": dist,
         "extents": [min0, max0, min1, max1, min2, max2],
-        "n_bins": (len(coord_0), len(coord_1), len(coord_2)),
-        "bin_size": bin_size,
-        "smooth": smooth,
+        "edges": [edges_0, edges_1, edges_2],
+        "blur_sigma": blur_sigma,
         "measure": measure,
         "units": unit,
         "include_soma": include_soma,
@@ -224,18 +179,6 @@ def bin_centers(edges: np.ndarray) -> np.ndarray:
     """Return bin centers from bin edges."""
     edges = np.asarray(edges)
     return 0.5 * (edges[:-1] + edges[1:])
-
-
-def skeleton_to_rz(skel, center):
-    """
-    Convert skeleton nodes to cylindrical (r, z) coordinates.
-    """
-    nodes = skel.nodes  # shape (N, 3)
-    dx = nodes[:, 0] - center[0]
-    dy = nodes[:, 1] - center[1]
-    r = np.sqrt(dx ** 2 + dy ** 2)
-    z = nodes[:, 2]
-    return r, z
 
 
 def plot_polar_r_theta(
@@ -271,23 +214,21 @@ def plot_polar_r_theta(
 
     if r_scale == "symlog":
         ax.set_rscale("symlog", linthresh=r_linthresh)
+    elif r_scale is not None:
+        ax.set_rscale(r_scale)
 
     return pcm
 
 
-def plot_rz_density_with_skeleton(
+def plot_rz_density(
         ax,
         polar_dens,
         r_edges,
         z_edges,
-        skel,
-        center,
         *,
         cmap="viridis",
         r_scale="symlog",
         r_linthresh=10.0,
-        skel_alpha=0.3,
-        skel_size=1.0,
 ):
     """
     Plot cylindrical r–z density with skeleton projected into (r, z).
@@ -302,27 +243,18 @@ def plot_rz_density_with_skeleton(
         Shape (Nr + 1,) - radial bin edges
     z_edges : ndarray
         Shape (Nz + 1,) - z-axis bin edges
-    skel : ndarray
-        Skeleton coordinates
-    center : tuple or ndarray
-        Center point for cylindrical coordinate transformation
     cmap : str, optional
         Colormap name
     r_scale : str, optional
         Scale for r-axis ('linear' or 'symlog')
     r_linthresh : float, optional
         Linear threshold for symlog scale
-    skel_alpha : float, optional
-        Transparency of skeleton points
-    skel_size : float, optional
-        Size of skeleton points
 
     Returns
     -------
     im : matplotlib.collections.QuadMesh
         The pcolormesh image object
     """
-    import numpy as np
 
     # Sum over theta → (Nr, Nz)
     r_z = polar_dens.sum(axis=1)
@@ -340,28 +272,14 @@ def plot_rz_density_with_skeleton(
         rasterized=True,  # Better for large datasets
     )
 
-    # Skeleton → cylindrical coordinates
-    r_nodes, z_nodes = skeleton_to_rz(skel, center)
-
-    # Only plot skeleton if there are valid nodes
-    if len(r_nodes) > 0 and len(z_nodes) > 0:
-        ax.scatter(
-            r_nodes,
-            z_nodes,
-            s=skel_size,
-            c="k",
-            alpha=skel_alpha,
-            linewidths=0,
-            label="Skeleton",
-            zorder=10,  # Ensure skeleton is on top
-        )
-
     ax.set_xlabel("r [µm]")
     ax.set_ylabel("z [µm]")
     ax.set_title("Cylindrical r–z Density")
 
     if r_scale == "symlog":
         ax.set_xscale("symlog", linthresh=r_linthresh)
+    elif r_scale is not None:
+        ax.set_xscale(r_scale)
 
     # Add colorbar label location for reference
     ax.grid(False)  # Often cleaner without grid for density plots

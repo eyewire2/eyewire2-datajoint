@@ -65,6 +65,7 @@ class SpreadsheetCellTemplate(dj.Computed):
         link = NULL : varchar(191)  # Link to the cell in the spreadsheet
         nuc = NULL : varchar(18)  # ID of the nucleus, e.g. '720575940550422693'
         status = NULL: varchar(31)  # Raw label from the spreadsheet
+        status_alt = NULL: varchar(31)  # Raw label from the spreadsheet
         ais = NULL : enum('Annotated', 'No Axon', 'AC', 'N/A')  # Whether the axon initial segment was annotated
         cellclass = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia')  # Whether the axon initial segment was annotated
         cellclass_alt = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia')  # Whether the axon initial segment was annotated
@@ -154,6 +155,7 @@ class SpreadsheetCellTemplate(dj.Computed):
                     warnings.warn(f"Is this link correct: {link} for cell {cell}?")
                 nuc = filter_strings(str(r[col_dict['nuc_col']]), max_len=18)
                 status = filter_strings(str(r[col_dict['status_col']]), max_len=31)
+                status_alt = filter_strings(str(r[col_dict.get('status_alt_col', 'status_col')]), max_len=31)
                 ais = filter_strings(str(r[col_dict['ais_col']]), max_len=12)
                 if ais not in {None, 'Annotated', 'No Axon', 'AC', 'N/A'}:
                     warnings.warn(f"Unexpected value for ais: {ais} for cell {cell}. Setting to None.")
@@ -196,6 +198,7 @@ class SpreadsheetCellTemplate(dj.Computed):
                 'nuc': nuc,
                 'ais': ais,
                 'status': status,
+                'status_alt': status_alt,
                 'cellclass': cellclass,
                 'cellclass_alt': cellclass_alt,
                 'celltype': celltype,

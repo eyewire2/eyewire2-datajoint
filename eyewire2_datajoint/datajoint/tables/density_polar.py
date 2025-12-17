@@ -5,9 +5,8 @@ import numpy as np
 import skeliner as sk
 from matplotlib import pyplot as plt
 from skeliner.plot import projection
-from scipy.ndimage import gaussian_filter
 
-from eyewire2_datajoint.utils.xyz import get_xyz_profile, plot_polar_r_theta, plot_rz_density_with_skeleton
+from eyewire2_datajoint.utils.xyz import get_xyz_profile, plot_polar_r_theta, plot_rz_density
 
 
 class DensityPolarParamsTemplate(dj.Manual):
@@ -47,6 +46,8 @@ class DensityPolarTemplate(dj.Computed):
         -> self.tab_skel_final
         ---
         polar_dens : blob  # Polar (r, theta, z) density features
+        polar_center_x_um : float # x coordinate of the center used for polar conversion
+        polar_center_y_um : float # y coordinate of the center used for polar conversion
         """
         return definition
 
@@ -89,20 +90,17 @@ class DensityPolarTemplate(dj.Computed):
 
         ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
         skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
-
-        edges = (r_edges, t_edges, z_edges)
-
         polar_profile_dict = get_xyz_profile(
-            skel=skel, edges=edges, coordinate_system="polar",
-            center=(skel.soma.center[0], skel.soma.center[1]), **polar_dens_kws)
-        
-        #rmin, rmax, theta_min, theta_max, zmin, zmax = polar_profile_dict['extents']
-        #center_used = polar_profile_dict['center']
-        polar_dens = polar_profile_dict['histogram'].astype(np.float32)
+            skel=skel, edges=[r_edges, t_edges, z_edges],
+            coordinate_system="polar", **polar_dens_kws)
 
         row = dict(
             **key,
-            polar_dens=polar_dens)
+            polar_dens=polar_profile_dict['histogram'].astype(np.float32),
+            polar_center_x_um=polar_profile_dict['center'][0],
+            polar_center_y_um=polar_profile_dict['center'][1],
+
+        )
         self.insert1(row)
 
     def plot1(self, key=None):
@@ -110,7 +108,8 @@ class DensityPolarTemplate(dj.Computed):
             key = np.random.choice(self.fetch("KEY"))
 
         skel_file = (self.tab_skel_final & key).fetch1("skel_file")
-        polar_dens = (self & key).fetch1("polar_dens")
+        polar_dens, polar_center_x_um, polar_center_y_um = (self & key).fetch1(
+            "polar_dens", "polar_center_x_um", "polar_center_y_um")
 
         r_edges, t_edges, z_edges, polar_dens_kws = (
                 self.tab_polar_dens_params & key
@@ -118,56 +117,47 @@ class DensityPolarTemplate(dj.Computed):
 
         skel = self.load_skel(skel_file, target_unit="um", drop_axon=False)
 
-        center = polar_dens_kws.get("center", None)
-        if center is None:
-            center = [skel.soma.center[0], skel.soma.center[1]]
-
-        cx, cy = center
-
         fig = plt.figure(figsize=(15, 5))
 
-        # --------------------------------------------------
-        # Panel 1: XY morphology
-        # --------------------------------------------------
-        ax1 = plt.subplot(131)
+        ax1 = plt.subplot(141)
         projection(ax=ax1, skel=skel, plane="xy", draw_edges=True, color_by="ntype")
-        ax1.scatter(cx, cy, c="red", s=100, marker="x", linewidths=3, label="Center")
+        ax1.scatter(polar_center_x_um, polar_center_y_um, c="red", s=100, marker="x", linewidths=3, label="Center")
         ax1.set_aspect("equal", "box")
         ax1.set(
             xlabel="x [µm]",
             ylabel="y [µm]",
-            title="XY Morphology",
         )
         ax1.legend()
 
-        # --------------------------------------------------
-        # Panel 2: Polar r–θ density
-        # --------------------------------------------------
-        ax2 = plt.subplot(132, projection="polar")
+        ax2 = plt.subplot(142, projection="polar")
         pcm = plot_polar_r_theta(
             ax2,
             polar_dens,
             r_edges,
             t_edges,
-            r_linthresh=10.0,
+            r_scale='symlog',
+            r_linthresh=r_edges[1],
         )
-        plt.colorbar(pcm, ax=ax2, label="Density")
-        ax2.set_title("Polar Density (r–θ)", pad=20)
+        plt.colorbar(pcm, ax=ax2)
+        ax2.set_title("Density, r–θ", pad=20)
 
-        # --------------------------------------------------
-        # Panel 3: Cylindrical r–z density + skeleton
-        # --------------------------------------------------
-        ax3 = plt.subplot(133)
-        im = plot_rz_density_with_skeleton(
-            ax3,
+        ax3 = plt.subplot(143)
+        projection(ax=ax3, skel=skel, plane="xz", draw_edges=True, color_by="ntype")
+        ax3.set_aspect("auto", "box")
+        ax3.set_ylim(z_edges[0], z_edges[-1])
+        ax3.axvline(polar_center_x_um, color="red", ls="--")
+
+        ax4 = plt.subplot(144)
+        im = plot_rz_density(
+            ax4,
             polar_dens,
             r_edges,
             z_edges,
-            skel,
-            center,
-            r_linthresh=10.0,
+            r_scale='symlog',
+            r_linthresh=r_edges[1],
         )
-        plt.colorbar(im, ax=ax3, label="Density")
+        ax4.set_title("Density, r–z", pad=20)
+        plt.colorbar(im, ax=ax4)
 
         plt.tight_layout()
         plt.show()
