@@ -1,6 +1,7 @@
 import os
 import warnings
 from abc import abstractmethod
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import datajoint as dj
 import numpy as np
@@ -446,6 +447,44 @@ class SkelFinalTemplate(dj.Computed):
 
         return skel_post_file, skel_post
 
+    def _post_make(self, key, kind, suppress_errors=True):
+        """Worker function to process a single key"""
+        try:
+            if kind == 'radii':
+                self.run_calibrate_radii(key=key, save=True, overwrite=True, plot=False, verbose=False)
+            elif kind == 'class':
+                self.run_class_postprocess_skeleton(key=key, save=True, overwrite=True, plot=False, verbose=False)
+            elif kind == 'reroot':
+                self.run_reroot_cellclass_based(key=key, save=True, overwrite=True, plot=False, verbose=False)
+            else:
+                raise ValueError(f"Unknown kind: {kind}")
+            return key, True, None
+        except KeyboardInterrupt as e:
+            raise e
+        except Exception as e:
+            if not suppress_errors:
+                raise e
+            return key, False, str(e)
+
+
+    def post_populate(self, keys, kind='radii', processes=10, suppress_errors=True):
+        if kind not in {'radii', 'class', 'reroot'}:
+            raise ValueError(f"Unknown kind: {kind}")
+
+        failed_keys = []
+        with ProcessPoolExecutor(max_workers=processes) as executor:
+            future_to_key = {executor.submit(self._post_make, key, kind, suppress_errors): key for key in keys}
+
+            with tqdm(total=len(keys)) as pbar:
+                for future in as_completed(future_to_key):
+                    key, success, error = future.result()
+
+                    if not success:
+                        print(f"Failed: {key} - Error: {error}")
+                        failed_keys.append(key)
+
+                    pbar.update(1)
+        return failed_keys
 
 def infer_cellclass(spreadsheet_info: dict | None) -> str | None:
     if spreadsheet_info is None:

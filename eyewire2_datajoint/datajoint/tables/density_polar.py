@@ -103,7 +103,7 @@ class DensityPolarTemplate(dj.Computed):
         )
         self.insert1(row)
 
-    def plot1(self, key=None):
+    def plot1(self, key=None, r_scale='auto'):
         if key is None:
             key = np.random.choice(self.fetch("KEY"))
 
@@ -116,6 +116,15 @@ class DensityPolarTemplate(dj.Computed):
         ).fetch1("r_edges", "t_edges", "z_edges", "polar_dens_kws")
 
         skel = self.load_skel(skel_file, target_unit="um", drop_axon=False)
+
+        if r_scale == "auto":
+            r_diffs = np.diff(r_edges)
+            if (r_diffs.max() - r_diffs.min()) / r_diffs.max() < 1e-3:
+                r_scale = "linear"
+            elif r_edges[0] > 0:
+                r_scale = "log"
+            else:
+                r_scale = "symlog"
 
         fig = plt.figure(figsize=(15, 5))
 
@@ -135,7 +144,7 @@ class DensityPolarTemplate(dj.Computed):
             polar_dens,
             r_edges,
             t_edges,
-            r_scale='symlog',
+            r_scale=r_scale,
             r_linthresh=r_edges[1],
         )
         plt.colorbar(pcm, ax=ax2)
@@ -153,7 +162,7 @@ class DensityPolarTemplate(dj.Computed):
             polar_dens,
             r_edges,
             z_edges,
-            r_scale='symlog',
+            r_scale=r_scale,
             r_linthresh=r_edges[1],
         )
         ax4.set_title("Density, r–z", pad=20)

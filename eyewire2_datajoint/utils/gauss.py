@@ -17,6 +17,9 @@ def compute_explained_var(dist: np.ndarray, dist_fit: np.ndarray):
 
 def gauss2d_init_params(dist2d, amplimscale=2., plot=False):
     assert dist2d.ndim == 2
+    assert np.all(dist2d >= 0), '[init gauss] Data must be non-negative'
+    assert np.any(dist2d > 0), '[init gauss] Data must have some positive values'
+
     y0, x0 = np.unravel_index(np.argmax(dist2d), shape=dist2d.shape)
 
     x0 = x0
@@ -206,7 +209,7 @@ def plot_dist2d_comparison(dist2d, dist2d_fit, dist2d_params, qi, dist2d_extent,
 
     if soma_xy is not None:
         for ax in axs:
-            ax.plot(soma_xy[0], soma_xy[1], 'ro', ms=5, zorder=200)
+            ax.plot(soma_xy[1], soma_xy[1], 'ro', ms=5, zorder=200)
 
     ax = axs[0]
     plot_dist2d(dist2d, ax=ax, vmin=0, vmax=vmax, extent=dist2d_extent, plot_cb=False)

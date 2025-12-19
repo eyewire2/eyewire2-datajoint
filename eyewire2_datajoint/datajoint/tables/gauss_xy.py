@@ -45,6 +45,9 @@ class GaussXYTemplate(dj.Computed):
     def make(self, key, plot_init=False, plot_fit=False, verbose: bool = False):
         xy_dens, xmin, xmax, ymin, ymax = (self.tab_xy_dens & key).fetch1('xy_dens', 'xmin', 'xmax', 'ymin', 'ymax')
 
+        if not (np.any(xy_dens > 0) and np.all(xy_dens > 0)):
+            return
+
         xy_gauss = compute_features_xy_gauss(
             xy_dens.T, (xmin, xmax, ymin, ymax), plot_init=plot_init, plot_fit=plot_fit)
 
