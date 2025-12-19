@@ -3,6 +3,8 @@ from pywarper.warpers import segment_lengths, xy_column_volume
 from scipy.ndimage import gaussian_filter
 from skeliner import Skeleton
 
+from eyewire2_datajoint.utils.skel import get_skel_center
+
 
 def get_xyz_profile(
         skel: "Skeleton",
@@ -39,24 +41,7 @@ def get_xyz_profile(
     else:
         raise ValueError("measure must be one of {'length','volume'}")
 
-    if isinstance(center, str):
-        if center == "soma":
-            center = [skel.soma.center[0], skel.soma.center[1]]
-        elif center == "tree":
-            # get weighted center of mass of xy positions
-            total_mass = density.sum()
-            if total_mass == 0:
-                center = (0.0, 0.0)
-            else:
-                x_cm = (nodes[:, 0] * density).sum() / total_mass
-                y_cm = (nodes[:, 1] * density).sum() / total_mass
-                center = (x_cm, y_cm)
-        else:
-            raise ValueError("center string must be one of {'soma','tree'}")
-    elif center is None:
-        center = (0.0, 0.0)
-    else:
-        center = (float(center[0]), float(center[1]))
+    center = get_skel_center(center, skel, density, nodes)
 
     # -------------------------------
     # 2) Coordinate transform
