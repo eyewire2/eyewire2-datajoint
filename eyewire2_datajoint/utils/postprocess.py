@@ -147,7 +147,7 @@ def class_postprocess_skeleton(
     if ais_xyz_um is not None:
         post_info['input_ais'] = ais_xyz_um
 
-    if cellclass in ['rgc', 'glia']:  # Sometimes glia have random axons attached
+    if (cellclass is None) or (cellclass in ['rgc', 'glia']):  # Sometimes glia have random axons attached
         detected_axon, ais, status = detect_axon(skel=skel, ais_xyz_um=ais_xyz_um, verbose=verbose)
         post_info['detected_axon'] = detected_axon
         post_info['detected_axon_status'] = status
