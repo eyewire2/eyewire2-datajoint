@@ -102,9 +102,53 @@ class SkelFinalTemplate(dj.Computed):
         skel.convert_unit(target_unit='um')
         skel.to_npz(skel_file)
 
-    def find_changed_rows(self, verbose=False):
+    def find_changed_rows(self, restr_cellclass=None, verbose=False):
+        if restr_cellclass is None:
+            restr_cellclass = dict()
+
         df = (self.tab_spsh_cell * (self & "skel_file IS NOT NULL").proj("post_cellclass")).fetch(format='frame')
-        df['new_cellclass'] = df.apply(lambda row: self.get_key_cellclass(dict(zip(df.index.names, row.name))), axis=1)
+
+        # Fetch all spreadsheet info once
+        all_spreadsheet_infos = self.tab_spsh_cell.fetch(as_dict=True)
+
+        # Create a lookup dictionary keyed by the primary keys
+        spreadsheet_lookup = {}
+        pk_names = None
+        if len(all_spreadsheet_infos) > 0:
+            # Get the primary key names from the first entry
+            pk_names = [k for k in all_spreadsheet_infos[0].keys()
+                        if k in df.index.names]
+
+            for info in all_spreadsheet_infos:
+                key_tuple = tuple(info[k] for k in pk_names)
+                if key_tuple in spreadsheet_lookup:
+                    spreadsheet_lookup[key_tuple].append(info)
+                else:
+                    spreadsheet_lookup[key_tuple] = [info]
+
+        # Fetch all cellclasses once
+        all_cellclasses = (self.tab_cellclass & restr_cellclass).fetch('KEY', 'label1', as_dict=True)
+        cellclass_lookup = {}
+        pk_names_cc = None
+        if len(all_cellclasses) > 0:
+            pk_names_cc = [k for k in all_cellclasses[0].keys()
+                           if k in df.index.names and k != 'label1']
+            for entry in all_cellclasses:
+                key_tuple = tuple(entry[k] for k in pk_names_cc)
+                if key_tuple not in cellclass_lookup:
+                    cellclass_lookup[key_tuple] = []
+                cellclass_lookup[key_tuple].append(entry['label1'])
+
+        df['new_cellclass'] = df.apply(
+            lambda row: self.get_key_cellclass(
+                dict(zip(df.index.names, row.name)),
+                spreadsheet_lookup=spreadsheet_lookup,
+                cellclass_lookup=cellclass_lookup,
+                pk_names=pk_names,
+                pk_names_cc=pk_names_cc
+            ),
+            axis=1
+        )
 
         if verbose:
             display(df.head())
@@ -114,22 +158,37 @@ class SkelFinalTemplate(dj.Computed):
 
         return df.loc[has_changed, ['new_cellclass', 'post_cellclass']]
 
-    def get_key_cellclass(self, key):
-        spreadsheet_infos = (self.tab_spsh_cell & key).fetch(as_dict=True)
+    def get_key_cellclass(self, key, spreadsheet_lookup=None, cellclass_lookup=None,
+                          pk_names=None, pk_names_cc=None):
+        # Use cached lookups if provided, otherwise fetch from database
+        if spreadsheet_lookup is not None and pk_names is not None:
+            # Convert key dict to tuple using the same order as when building the lookup
+            key_tuple = tuple(key[k] for k in pk_names)
+            spreadsheet_infos = spreadsheet_lookup.get(key_tuple, [])
+        else:
+            spreadsheet_infos = (self.tab_spsh_cell & key).fetch(as_dict=True)
+
         if len(spreadsheet_infos) == 0:
             spreadsheet_info = None
         elif len(spreadsheet_infos) == 1:
             spreadsheet_info = spreadsheet_infos[0]
         else:
             raise ValueError(f"Multiple spreadsheet entries found for {key}.")
+
         cellclass = infer_cellclass(spreadsheet_info=spreadsheet_info)
 
         if cellclass is None:
-            cellclasses = (self.tab_cellclass & key).fetch('label1')
+            if cellclass_lookup is not None and pk_names_cc is not None:
+                key_tuple = tuple(key[k] for k in pk_names_cc)
+                cellclasses = cellclass_lookup.get(key_tuple, [])
+            else:
+                cellclasses = (self.tab_cellclass & key).fetch('label1')
+
             if len(cellclasses) == 0:
                 cellclass = None
             elif len(cellclasses) == 1:
                 cellclass = cellclasses[0]
+
         return cellclass
 
     def get_ais_xyz_um(self, key):

@@ -3,9 +3,9 @@ from abc import abstractmethod
 
 import datajoint as dj
 import numpy as np
+import pandas as pd
 import skeliner as sk
 from matplotlib import pyplot as plt
-from morphopy.computation.feature_presentation import compute_morphometric_statistics
 from skeliner.plot import projection
 
 from eyewire2_datajoint.utils import skel_to_morphopy
@@ -100,3 +100,114 @@ class MorphoPyStatsTemplate(dj.Computed):
         print(stats)
         projection(ax=ax, skel=skel, plane='xy', draw_edges=True, color_by='ntype')
         plt.show()
+
+
+def compute_morphometric_statistics(neurontree=None, format="wide"):
+    """
+    Compute various morphometric statistics of a NeuronTree which is passed as an object
+
+    :param neurontree: NeuronTree instance, holds complete data of an swc file
+    :param format: String determines the data format of the returned statistics.
+     Options are 'wide'(default) and 'long'. For more information read\n
+     http://www.cookbook-r.com/Manipulating_data/Converting_data_between_wide_and_long_format/
+    :return: pandas dataframe object with dictionary of all statistics
+    """
+    if neurontree is None:
+        return None
+
+    z = dict()
+    z["branch_points"] = neurontree.get_branchpoints().size
+
+    extent = neurontree.get_extent()
+    z["width"] = extent[0]
+    z["depth"] = extent[1]
+    z["height"] = extent[2]
+
+    tips = neurontree.get_tips()
+    z["tips"] = tips.size
+
+    root = neurontree.get_root()
+    z["stems"] = len(neurontree.edges(root))
+
+    z["total_length"] = np.sum(
+        list(neurontree.get_edge_attributes("path_length").values())
+    )
+    # get all radii
+    radii = neurontree.get_node_attributes("radius")
+    # delete the soma
+    radii.pop(root)
+    z["avg_thickness"] = np.mean(list(radii.values()))
+    z["max_thickness"] = np.max(list(radii.values()))
+
+    z["total_surface"] = np.sum(list(neurontree.get_surface().values()))
+    z["total_volume"] = np.sum(list(neurontree.get_volume().values()))
+
+    z["max_path_dist_to_soma"] = np.max(list(neurontree.get_path_length().values()))
+    z["max_branch_order"] = np.max(list(neurontree.get_branch_order().values()))
+
+    path_angles = list(neurontree.get_path_angles().values())
+
+    if len(path_angles) > 0:
+        z["max_path_angle"] = np.percentile(path_angles, 99.5)
+        z["min_path_angle"] = np.min(path_angles)
+        z["median_path_angle"] = np.median(path_angles)
+    else:
+        z["max_path_angle"] = np.nan
+        z["min_path_angle"] = np.nan
+        z["median_path_angle"] = np.nan
+    z["mean_soma_exit_angle"] = np.mean(neurontree.get_soma_angles())
+
+    R = neurontree.get_topological_minor()
+    segment_length = R.get_segment_length()
+    terminal_segment_pl = [
+        item[1] for item in segment_length.items() if item[0][1] in tips
+    ]
+    intermediate_segment_pl = [
+        item[1] for item in segment_length.items() if item[0][1] not in tips
+    ]
+
+    z["max_segment_path_length"] = np.max(list(segment_length.values()))
+    z["median_intermediate_segment_pl"] = np.median([0] + intermediate_segment_pl)
+    z["median_terminal_segment_pl"] = np.median(terminal_segment_pl)
+
+    tortuosity = [
+        e[2]["path_length"] / e[2]["euclidean_dist"] for e in R.edges(data=True)
+    ]
+
+    z["log_max_tortuosity"] = np.log(np.percentile(tortuosity, 99.5))
+    z["log_min_tortuosity"] = np.log(np.min(tortuosity))
+    z["log_median_tortuosity"] = np.log(np.median(tortuosity))
+
+    branch_angles = list(R.get_branch_angles().values())
+    z["max_branch_angle"] = np.max(branch_angles)
+    z["min_branch_angle"] = np.min(branch_angles)
+    z["mean_branch_angle"] = np.mean(branch_angles)
+
+    # get maximal degree within data
+    if neurontree._nxversion >= 2:
+        # changed for version 2.x of networkX
+        z["max_degree"] = np.max(
+            [item[1] for item in R.get_graph().out_degree() if item[0] != R.get_root()]
+        )
+    else:
+        z["max_degree"] = np.max(
+            [
+                item[1]
+                for item in R.get_graph().out_degree().items()
+                if item[0] != R.get_root()
+            ]
+        )
+
+    # get tree asymmetry
+    weights, psad = R.get_psad()
+    if np.sum(list(weights.values())) != 0:
+        z["tree_asymmetry"] = np.sum(
+            [weights[k] * psad[k] for k in psad.keys()]
+        ) / np.sum(list(weights.values()))
+    else:
+        z["tree_asymmetry"] = 0
+
+    morph = pd.DataFrame.from_dict(z, orient="index").T
+    if format == "long":
+        morph = morph.T.reset_index().rename(columns={0: "value", "index": "statistic"})
+    return morph

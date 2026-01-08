@@ -11,6 +11,7 @@ from .percentiles_z import PercentilesZTemplate
 from .gauss_xy import GaussXYTemplate
 from .gauss_xy_stats import GaussXYStatsTemplate
 from .morphopy_stats import MorphoPyStatsTemplate
+from .morphopy_stats_v2 import MorphoPyStatsV2Template
 from .morphopy_dists import MorphoPyDistsTemplate
 from .morphopy_sholl import MorphoPyShollTemplate
 from .mesh import MeshTemplate

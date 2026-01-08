@@ -45,7 +45,13 @@ class GaussXYTemplate(dj.Computed):
     def make(self, key, plot_init=False, plot_fit=False, verbose: bool = False):
         xy_dens, xmin, xmax, ymin, ymax = (self.tab_xy_dens & key).fetch1('xy_dens', 'xmin', 'xmax', 'ymin', 'ymax')
 
-        if not (np.any(xy_dens > 0) and np.all(xy_dens > 0)):
+        if not np.any(xy_dens > 0):
+            if verbose:
+                print(f'Skipping key {key} because xy_dens is all zeros')
+            return
+        elif np.any(xy_dens < 0):
+            if verbose:
+                print(f'Skipping key {key} because xy_dens has negative values')
             return
 
         xy_gauss = compute_features_xy_gauss(

@@ -195,6 +195,12 @@ class MorphoPyStats(tables.MorphoPyStatsTemplate):
 
 
 @morph_schema
+class MorphoPyStatsV2(tables.MorphoPyStatsV2Template):
+    _use_dendrites = True
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
 class MorphoPyDists(tables.MorphoPyDistsTemplate):
     _use_dendrites = True
     tab_skel_final = SkelFinal

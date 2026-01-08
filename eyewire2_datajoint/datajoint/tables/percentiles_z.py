@@ -37,6 +37,11 @@ class PercentilesZTemplate(dj.Computed):
             "z_dens", "zmin", "zmax"
         )
 
+        if np.sum(z_dens) == 0:
+            if verbose:
+                print(f"Skipping key {key} because z_dens is all zeros")
+            return
+
         results = compute_percentiles_from_histogram(
             bin_edges=np.linspace(zmin, zmax, z_dens.shape[0] + 1),
             frequencies=z_dens,
