@@ -18,6 +18,8 @@ class MorphoPyStatsV2Template(dj.Computed):
     def definition(self):
         definition = f"""
             -> self.tab_skel_final
+            post_has_cal : tinyint  # Has radius calibration? 1 = True, 0 = False
+            post_has_axon : tinyint  # Has Axon? 1 = True, 0 = False
             ---
             branch_points : int 
             tips : int
@@ -81,7 +83,12 @@ class MorphoPyStatsV2Template(dj.Computed):
         return morph
 
     def make(self, key, verbose: bool = False):
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
+        post_has_axon = 0 if post_has_axon is None else post_has_axon
+        if len(self.tab_skel_final.CalibratedRadii & key) > 0:
+            post_has_cal = int((self.tab_skel_final.CalibratedRadii & key).fetch1('post_has_cal'))
+        else:
+            post_has_cal = 0
         morph = self.load_morph(skel_file)
 
         if len(morph.get_dendrite_nodes()) < 20:
@@ -91,7 +98,7 @@ class MorphoPyStatsV2Template(dj.Computed):
             warnings.simplefilter("ignore", category=RuntimeWarning)
             morph_stats = dict(compute_morphometric_statistics(morph).iloc[0])
 
-        row = dict(**key, **morph_stats)
+        row = dict(**key, post_has_cal=post_has_cal, post_has_axon=post_has_axon, **morph_stats)
         self.insert1(row)
 
     def plot1(self, key=None):
