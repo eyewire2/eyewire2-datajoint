@@ -111,13 +111,17 @@ class SpreadsheetCellTemplate(dj.Computed):
 
         print(f"Loaded {df.shape[0]} rows from spreadsheet: {spsh_file}.")
 
-        has_plausible_cell_ids = (df[col_dict['cell_col']].apply(lambda x: len(str(x)) == 18))
+        cell_ok = df[col_dict['cell_col']].apply(lambda x: len(str(x)) == 18)
 
-        if np.any(~has_plausible_cell_ids):
+        if 'cell_fallback_col' in col_dict:
+            df.loc[~cell_ok, col_dict['cell_col']] = df.loc[~cell_ok, col_dict['cell_fallback_col']]
+            cell_ok = df[col_dict['cell_col']].apply(lambda x: len(str(x)) == 18)
+
+        if np.any(~cell_ok):
             warnings.warn(f"Some cell IDs do not have 18 characters. These rows will be ignored:"
-                          f"{df[~has_plausible_cell_ids][col_dict['cell_col']].unique()}")
+                          f"{df[~cell_ok][col_dict['cell_col']].unique()}")
 
-        df_filt = df[(df[col_dict['cell_col']].notnull()) & has_plausible_cell_ids]
+        df_filt = df[(df[col_dict['cell_col']].notnull()) & cell_ok]
 
         print(f"Filtered to {df_filt.shape[0]} valid rows.")
 
@@ -147,6 +151,8 @@ class SpreadsheetCellTemplate(dj.Computed):
         for i, r in tqdm(df_filt.iterrows()):
             try:
                 cell = str(r[col_dict['cell_col']])
+                if len(cell) != 18 and 'cell_fallback_col' in col_dict:
+                    cell = str(r[col_dict['cell_fallback_col']])
                 row = str(r[col_dict['row_col']]) if 'row_col' in col_dict else None
                 link = str(r[col_dict['link_col']]) if 'link_col' in col_dict else None
                 if len(link) > 191:
