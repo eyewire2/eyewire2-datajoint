@@ -122,7 +122,6 @@ def get_xyz_profile(
     # 8) Convert mass → density per volume
     # -------------------------------
     with np.errstate(divide="ignore", invalid="ignore"):
-        hist = np.where(bin_volume > 0, hist / bin_volume, 0.0)
         dist = np.where(bin_volume > 0, dist / bin_volume, 0.0)
 
     # -------------------------------

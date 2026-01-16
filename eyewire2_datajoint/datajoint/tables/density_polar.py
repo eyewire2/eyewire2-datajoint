@@ -96,7 +96,7 @@ class DensityPolarTemplate(dj.Computed):
 
         row = dict(
             **key,
-            polar_dens=polar_profile_dict['histogram'].astype(np.float32),
+            polar_dens=polar_profile_dict['distribution'].astype(np.float32),
             polar_center_x_um=polar_profile_dict['center'][0],
             polar_center_y_um=polar_profile_dict['center'][1],
 
