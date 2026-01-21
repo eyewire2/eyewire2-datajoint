@@ -32,7 +32,7 @@ class RibbonTemplate(dj.Manual):
         rb_bbox_max_y: float     # bbox max y pos in mirco meter 
         rb_bbox_max_z: float     # bbox max z pos in mirco meter 
         size: float              # ribbon size in mircro meter
-        region : enum('0', '1', '2', '3', '4', '5', '12')  # imaging field in which the ribbon is located 
+        region : enum('0', '1', '2', '3', '4', '01', '100')  # imaging field in which the ribbon is located, 100 means in no field 
         """
         return definition
     
