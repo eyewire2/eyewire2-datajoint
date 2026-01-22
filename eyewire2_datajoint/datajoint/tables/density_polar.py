@@ -126,19 +126,39 @@ class DensityPolarTemplate(dj.Computed):
             else:
                 r_scale = "symlog"
 
-        fig = plt.figure(figsize=(15, 5))
+        # Compute 1D marginals
+        theta_marginal = np.sum(polar_dens, axis=(0, 2))  # Sum over r and z
+        r_marginal = np.sum(polar_dens, axis=(1, 2))  # Sum over theta and z
+        z_marginal = np.sum(polar_dens, axis=(0, 1))  # Sum over r and theta
 
-        ax1 = plt.subplot(141)
+        fig = plt.figure(figsize=(18, 5))
+
+        # Create gridspec for better layout control
+        gs = fig.add_gridspec(2, 5, height_ratios=[1, 4], width_ratios=[3, 2, 0.5, 3, 3],
+                              hspace=0.3, wspace=1)
+
+        # Original plots
+        ax1 = fig.add_subplot(gs[:, 0])
         projection(ax=ax1, skel=skel, plane="xy", draw_edges=True, color_by="ntype")
         ax1.scatter(polar_center_x_um, polar_center_y_um, c="red", s=100, marker="x", linewidths=3, label="Center")
         ax1.set_aspect("equal", "box")
-        ax1.set(
-            xlabel="x [µm]",
-            ylabel="y [µm]",
-        )
+        ax1.set(xlabel="x [µm]", ylabel="y [µm]")
         ax1.legend()
 
-        ax2 = plt.subplot(142, projection="polar")
+        # Theta marginal (top)
+        ax_theta_marg = fig.add_subplot(gs[0, 1])
+        theta_centers = (t_edges[:-1] + t_edges[1:]) / 2
+        ax_theta_marg.plot(theta_centers, theta_marginal)
+        ax_theta_marg.set_xlim(t_edges[0], t_edges[-1])
+        ax_theta_marg.set_ylabel('Density')
+        ax_theta_marg.grid(True, alpha=0.3)
+        # radians to degree on x axis:
+        xticks = [t_edges[0], 0, t_edges[-1]]
+        ax_theta_marg.set_xticks(xticks)
+        ax_theta_marg.set_xticklabels([f"{int(np.degrees(tick))}°" for tick in xticks])
+
+        # Polar r-theta plot
+        ax2 = fig.add_subplot(gs[1, 1], projection="polar")
         pcm = plot_polar_r_theta(
             ax2,
             polar_dens,
@@ -147,16 +167,34 @@ class DensityPolarTemplate(dj.Computed):
             r_scale=r_scale,
             r_linthresh=r_edges[1],
         )
-        plt.colorbar(pcm, ax=ax2)
-        ax2.set_title("Density, r–θ", pad=20)
+        plt.colorbar(pcm, ax=ax2, cax=fig.add_subplot(gs[1, 2]))
 
-        ax3 = plt.subplot(143)
+        # XZ projection
+        ax3 = fig.add_subplot(gs[:, 3])
         projection(ax=ax3, skel=skel, plane="xz", draw_edges=True, color_by="ntype")
         ax3.set_aspect("auto", "box")
         ax3.set_ylim(z_edges[0], z_edges[-1])
         ax3.axvline(polar_center_x_um, color="red", ls="--")
 
-        ax4 = plt.subplot(144)
+        # R-Z density plot with marginals
+        gs_rz = gs[1, 4].subgridspec(2, 2, width_ratios=[4, 1], height_ratios=[1, 4],
+                                     hspace=0.05, wspace=0.05)
+
+        # R marginal (top)
+        ax_r_marg = fig.add_subplot(gs_rz[0, 0])
+        r_centers = (r_edges[:-1] + r_edges[1:]) / 2
+        ax_r_marg.plot(r_centers, r_marginal)
+        if r_scale == "log":
+            ax_r_marg.set_xscale("log")
+        elif r_scale == "symlog":
+            ax_r_marg.set_xscale("symlog", linthresh=r_edges[1])
+        ax_r_marg.set_xlim(r_edges[0], r_edges[-1])
+        ax_r_marg.set_ylabel('Density')
+        ax_r_marg.set_xticklabels([])
+        ax_r_marg.grid(True, alpha=0.3)
+
+        # Main r-z plot
+        ax4 = fig.add_subplot(gs_rz[1, 0])
         im = plot_rz_density(
             ax4,
             polar_dens,
@@ -165,8 +203,18 @@ class DensityPolarTemplate(dj.Computed):
             r_scale=r_scale,
             r_linthresh=r_edges[1],
         )
-        ax4.set_title("Density, r–z", pad=20)
-        plt.colorbar(im, ax=ax4)
+        ax4.set_title("")
 
-        plt.tight_layout()
+        # Z marginal (right)
+        ax_z_marg = fig.add_subplot(gs_rz[1, 1])
+        z_centers = (z_edges[:-1] + z_edges[1:]) / 2
+        ax_z_marg.plot(z_marginal, z_centers)
+        ax_z_marg.set_ylim(z_edges[0], z_edges[-1])
+        ax_z_marg.set_xlabel('Density')
+        ax_z_marg.set_yticklabels([])
+        ax_z_marg.grid(True, alpha=0.3)
+
+        # Colorbar for r-z plot
+        plt.colorbar(im, ax=ax_z_marg)
+
         plt.show()
