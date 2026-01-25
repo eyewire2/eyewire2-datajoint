@@ -11,7 +11,7 @@ from IPython.core.display_functions import display
 from matplotlib import pyplot as plt
 from tqdm import tqdm
 
-from eyewire2_datajoint.utils import get_data_path, plot_skel
+from eyewire2_datajoint.utils import get_data_path, plot_skel, load_mesh
 from eyewire2_datajoint.utils.finalize_skeleton import finalize_skel
 from eyewire2_datajoint.utils.postprocess import calibrate_radii, class_postprocess_skeleton, \
     reroot_cellclass_based
@@ -221,7 +221,7 @@ class SkelFinalTemplate(dj.Computed):
         ais_xyz_um = self.get_ais_xyz_um(key)
 
         skel = self.load_skel(skel_file, target_unit='nm')
-        mesh = sk.io.load_mesh(mesh_file)
+        mesh = load_mesh(mesh_file)
         if key["ew"] == 1:
             mesh.vertices = mesh.vertices[:, [2, 1, 0]]
 
@@ -380,7 +380,7 @@ class SkelFinalTemplate(dj.Computed):
         if verbose:
             print(f"\t loading mesh ...")
         mesh_file = (self.tab_mesh & key).fetch1('mesh_file')
-        mesh = sk.io.load_mesh(mesh_file)
+        mesh = load_mesh(mesh_file)
 
         nodes_raw = skel_post.extra.get('nodes_raw', None)
         if nodes_raw is None:

@@ -11,7 +11,7 @@ from matplotlib import pyplot as plt
 from tqdm import tqdm
 
 from eyewire2_datajoint.utils import get_data_path, plot_skel
-
+from eyewire2_datajoint.utils.io import load_mesh
 
 class SkelParamsTemplate(dj.Lookup):
     database = ""
@@ -134,7 +134,7 @@ class SkelTemplate(dj.Computed):
                     warnings.warn(f"No soma found for {key}. Using None.")
                 soma_seed_point_nm = None
 
-            mesh = sk.io.load_mesh(mesh_file)
+            mesh = load_mesh(mesh_file)
 
             if ew == 1:
                 mesh.vertices = mesh.vertices[:, [2, 1, 0]]
