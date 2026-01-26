@@ -9,7 +9,7 @@ import numpy as np
 import skeliner as sk
 from matplotlib import pyplot as plt
 
-from eyewire2_datajoint.utils import get_data_path
+from eyewire2_datajoint.utils import get_data_path, save_skel_to_npz
 from eyewire2_datajoint.utils.augmentation import sample_from_2d_histogram, augment_skel
 
 
@@ -259,7 +259,7 @@ class AugmentSkelTemplate(dj.Computed):
     @staticmethod
     def save_skel(skel_file, skel):
         skel.convert_unit(target_unit='um')
-        skel.to_npz(skel_file)
+        save_skel_to_npz(skel, skel_file)
 
     def make(self, key, exists: str = 'overwrite', verbose: bool = False):
         if not exists in {'error', 'skip', 'overwrite'}:

@@ -11,7 +11,8 @@ from matplotlib import pyplot as plt
 from tqdm import tqdm
 
 from eyewire2_datajoint.utils import get_data_path, plot_skel
-from eyewire2_datajoint.utils.io import load_mesh
+from eyewire2_datajoint.utils.io import load_mesh, save_skel_to_npz
+
 
 class SkelParamsTemplate(dj.Lookup):
     database = ""
@@ -82,7 +83,7 @@ class SkelTemplate(dj.Computed):
     @staticmethod
     def save_skel(skel_file, skel):
         skel.convert_unit(target_unit='nm')
-        skel.to_npz(skel_file)
+        save_skel_to_npz(skel, skel_file)
 
     def make(self, key, exists: str = '', verbose: bool = False, expect_soma: bool = True):
         if not exists in {'accept', 'error', 'skip', 'overwrite'}:

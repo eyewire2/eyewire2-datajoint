@@ -11,7 +11,7 @@ from IPython.core.display_functions import display
 from matplotlib import pyplot as plt
 from tqdm import tqdm
 
-from eyewire2_datajoint.utils import get_data_path, plot_skel, load_mesh
+from eyewire2_datajoint.utils import get_data_path, plot_skel, load_mesh, save_skel_to_npz
 from eyewire2_datajoint.utils.finalize_skeleton import finalize_skel
 from eyewire2_datajoint.utils.postprocess import calibrate_radii, class_postprocess_skeleton, \
     reroot_cellclass_based
@@ -100,7 +100,7 @@ class SkelFinalTemplate(dj.Computed):
     @staticmethod
     def save_skel(skel_file, skel):
         skel.convert_unit(target_unit='um')
-        skel.to_npz(skel_file)
+        save_skel_to_npz(skel, skel_file)
 
     def find_changed_rows(self, restr_cellclass=None, verbose=False):
         if restr_cellclass is None:
