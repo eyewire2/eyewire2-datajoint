@@ -10,6 +10,7 @@ from scipy.spatial import ConvexHull
 class ConvexHullTemplate(dj.Computed):
     database = ""
     _use_dendrites = True  # whether to use dendrites or axons
+    _zlim = None
 
     @property
     def definition(self):
@@ -36,14 +37,23 @@ class ConvexHullTemplate(dj.Computed):
             pass
 
     @staticmethod
-    def load_skel(path, target_unit='um'):
+    def load_skel(path, target_unit='um', zlim=None):
         skel = sk.io.load_npz(path)
         skel.convert_unit(target_unit=target_unit)
+
+        if zlim is not None:
+            zmin, zmax = zlim
+            nodes_to_remove = np.where((skel.nodes[:, 2] < zmin) | (skel.nodes[:, 2] > zmax))[0]
+            sk.post.prune(
+                skel=skel,
+                kind="nodes",
+                nodes=nodes_to_remove
+            )
         return skel
 
     def make(self, key, exists: str = 'error', verbose: bool = False):
         skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        skel = self.load_skel(skel_file)
+        skel = self.load_skel(skel_file, zlim=self._zlim)
 
         if self._use_dendrites:
             mask = (skel.ntype == 3) | (skel.ntype == 4)
@@ -108,5 +118,5 @@ def compute_convex_hull_features(points):
         'hull_points': hull_points,
         'hull_area': area,
         'hull_perimeter': perimeter,
-        'hull_diameter': np.sqrt(4 * area / np.pi)
+        'hull_diameter': np.sqrt(4 * area / np.pi) if area > 1e-20 else 0.0,
     }

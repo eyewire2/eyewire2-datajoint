@@ -191,12 +191,21 @@ class DensityPolar(tables.DensityPolarTemplate):
 
 @morph_schema
 class MorphoPyStats(tables.MorphoPyStatsTemplate):
+    _zlim = None
     _use_dendrites = True
     tab_skel_final = SkelFinal
 
 
 @morph_schema
 class MorphoPyStatsV2(tables.MorphoPyStatsV2Template):
+    _zlim = None
+    _use_dendrites = True
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class MorphoPyStatsBCs(tables.MorphoPyStatsV2Template):
+    _zlim = (-20, 25)
     _use_dendrites = True
     tab_skel_final = SkelFinal
 
@@ -209,6 +218,13 @@ class MorphoPyDists(tables.MorphoPyDistsTemplate):
 
 @morph_schema
 class ConvexHull(tables.ConvexHullTemplate):
+    _zlim = None
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class ConvexHullBCs(tables.ConvexHullTemplate):
+    _zlim = (-20, 25)
     tab_skel_final = SkelFinal
 
 
