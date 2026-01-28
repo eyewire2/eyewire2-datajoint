@@ -201,7 +201,8 @@ class SkelFinalTemplate(dj.Computed):
         #     raise ValueError(f"Multiple AIS entries found for {key}.")
         return None
 
-    def make_compute(self, key, run_stage_radii=True, verbose=False, skel_file=None, mesh_file=None):
+    def make_compute(self, key, cellclass=None,
+                     run_stage_radii=True, verbose=False, skel_file=None, mesh_file=None):
         if skel_file is None:
             skel_file = (self.tab_skel & key).fetch1('skel_file')
         if mesh_file is None:
@@ -217,7 +218,8 @@ class SkelFinalTemplate(dj.Computed):
         with np.load(global_map_path, allow_pickle=True) as data:
             global_map = dict(data)
 
-        cellclass = self.get_key_cellclass(key)
+        if cellclass is None:
+            cellclass = self.get_key_cellclass(key)
         ais_xyz_um = self.get_ais_xyz_um(key)
 
         skel = self.load_skel(skel_file, target_unit='nm')
@@ -242,7 +244,7 @@ class SkelFinalTemplate(dj.Computed):
         )
         return skel_final, modification_info
 
-    def make(self, key, run_stage_radii: bool = True, exists: str = 'error', verbose: bool = False):
+    def make(self, key, cellclass=None, run_stage_radii: bool = True, exists: str = 'error', verbose: bool = False):
         if not exists in {'accept', 'error', 'skip', 'overwrite'}:
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'accept', 'error', or 'skip'.")
 
@@ -271,7 +273,8 @@ class SkelFinalTemplate(dj.Computed):
                 pass
         else:
             skel_final, modification_info = self.make_compute(
-                key=key, run_stage_radii=run_stage_radii, verbose=verbose, skel_file=skel_file, mesh_file=mesh_file)
+                key=key, cellclass=cellclass,
+                run_stage_radii=run_stage_radii, verbose=verbose, skel_file=skel_file, mesh_file=mesh_file)
             if modification_info.get('ERROR', None) is not None:
                 self.insert1({**key})  # Set everything to NULL
                 return

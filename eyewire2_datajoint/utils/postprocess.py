@@ -446,9 +446,18 @@ def reroot_cellclass_based(skel, cellclass):
     )
 
     if not post_has_soma:  # If soma is not present, set soma to max z-value
+        old_root_pos = skel.soma.center.copy()
         skel = skel.reroot(
             axis="z", mode="max", prefer_leaves=True, rebuild_mst=True, verbose=False)
         skel.ntype[skel.ntype == 1] = 3
         skel.ntype[0] = -1
+        new_root_pos = skel.soma.center.copy()
+
+        if 'postprocessing' not in skel.extra:
+            skel.extra['postprocessing'] = {}
+
+        skel.extra['postprocessing']['rerooted_no_soma'] = True
+        skel.extra['postprocessing']['rerooted_no_soma_old_root_pos'] = old_root_pos
+        skel.extra['postprocessing']['rerooted_no_soma_new_root_pos'] = new_root_pos
 
     return skel

@@ -1,4 +1,5 @@
 import datajoint as dj
+import numpy as np
 from caveclient import CAVEclient
 from cloudvolume import CloudVolume
 
@@ -219,4 +220,12 @@ class HullOverlap(eyewire2_datajoint.datajoint.tables.pairwise_dist.HullOverlapT
 @morph_schema
 class MorphoPySholl(tables.MorphoPyShollTemplate):
     _use_dendrites = True
+    _radii = 10 ** np.arange(0.1, 3 + 0.1, 0.2)
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class MorphoPyShollNF(tables.MorphoPyShollTemplate):
+    _use_dendrites = True
+    _radii = np.array([5, 10, 20, 30, 40, 50, 60, 80, 100, 130, 160, 200])
     tab_skel_final = SkelFinal
