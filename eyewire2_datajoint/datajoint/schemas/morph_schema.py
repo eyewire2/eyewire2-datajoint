@@ -245,3 +245,9 @@ class MorphoPyShollNF(tables.MorphoPyShollTemplate):
     _use_dendrites = True
     _radii = np.array([5, 10, 20, 30, 40, 50, 60, 80, 100, 130, 160, 200])
     tab_skel_final = SkelFinal
+
+
+@morph_schema
+class HitsEdge(tables.HitsEdgeTemplate):
+    _min_distance = 1.0  # um
+    tab_skel = Skel

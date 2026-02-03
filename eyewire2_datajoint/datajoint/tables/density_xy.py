@@ -87,7 +87,7 @@ class DensityXYTemplate(dj.Computed):
 
         margin_bins = xy_dens_kws.pop('margin_bins', 1)
         blur_sigma = xy_dens_kws.pop('blur_sigma', 0)
-        bounds = get_bounds(ew)
+        bounds = get_bounds(ew)[:4]
 
         xy_dens, xmin, xmax, ymin, ymax = compute_density_xy(
             skel=skel,

@@ -18,7 +18,7 @@ dependencies = [
     "pywarper>=0.2.1",
     "scikit-fda>=0.10.1",
     "scikit-sparse>=0.4.16",
-    "skeliner>=0.1.9",
+    "skeliner==0.2.6",
 ]
 
 [build-system]
