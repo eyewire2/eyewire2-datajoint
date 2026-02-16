@@ -17,7 +17,7 @@ from .morphopy_stats import MorphoPyStatsTemplate
 from .morphopy_stats_v2 import MorphoPyStatsV2Template
 from .pairwise_dist import HullOverlapTemplate
 from .percentiles_z import PercentilesZTemplate
-from .ribbon import RibbonTemplate, RibbonCellTemplate
+from .ribbon import RibbonTemplate, RibbonCellTemplate, RibbonFinalTemplate
 from .sac import SACTemplate
 from .skel import SkelParamsTemplate, SkelTemplate
 from .skel_final import SkelFinalTemplate
