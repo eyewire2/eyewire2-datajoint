@@ -11,6 +11,7 @@ from eyewire2_datajoint.utils.xyz import get_xyz_profile, plot_polar_r_theta, pl
 
 class DensityPolarParamsTemplate(dj.Manual):
     database = ""
+    _metric = 'distribution'
 
     @property
     def definition(self):

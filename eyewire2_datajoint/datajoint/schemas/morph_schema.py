@@ -185,6 +185,7 @@ class DensityPolarParams(tables.DensityPolarParamsTemplate):
 
 @morph_schema
 class DensityPolar(tables.DensityPolarTemplate):
+    _metric = 'histogram'
     tab_polar_dens_params = DensityPolarParams
     tab_skel_final = SkelFinal
 
