@@ -136,11 +136,11 @@ def get_label_palette():
     return palette
 
 
-def get_df_ew1(add_categories=False):
+def get_df_ew1(add_categories=False, exclude_types=('OFF-SAC', 'ON-SAC')):
     ew1_rgc_labels = {cell_id: key
                       for key, url in ew1_urls.items()
                       for cell_id in extract_neuron_ids(url)
-                      if key not in ['OFF-SAC', 'ON-SAC']}
+                      if key not in exclude_types}
 
     df1 = pd.DataFrame({"cell_id": ew1_rgc_labels.keys(), "ew1_label": ew1_rgc_labels.values()})
     df1.set_index('cell_id', inplace=True)

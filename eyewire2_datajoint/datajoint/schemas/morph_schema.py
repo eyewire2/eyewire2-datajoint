@@ -1,16 +1,17 @@
 import datajoint as dj
 import numpy as np
-from caveclient import CAVEclient
-from cloudvolume import CloudVolume
 
 import eyewire2_datajoint.datajoint.tables.pairwise_dist
 from eyewire2_datajoint.datajoint import tables
+from eyewire2_datajoint.utils.lazy_client import LazyCaveClient, LazyCloudVolume
 
 morph_schema = dj.Schema()
 
-cave_client = CAVEclient(datastack_name='stroeh_mouse_retina')
-cv = CloudVolume("graphene://middleauth+https://minnie.microns-daf.com/segmentation/table/stroeh_mouse_retina/",
-                 use_https=True, progress=False)
+cave_client = LazyCaveClient(
+    datastack_name='stroeh_mouse_retina')
+cv = LazyCloudVolume(
+    "graphene://middleauth+https://minnie.microns-daf.com/segmentation/table/stroeh_mouse_retina/",
+     use_https=True, progress=False)
 
 
 ##########################################################################

@@ -6,7 +6,7 @@ import trimesh
 from types import MappingProxyType
 from cloudvolume import CloudVolume
 from morphopy.computation.feature_presentation import compute_morphometric_statistics
-from pywarper.warpers import get_z_profile
+
 
 from eyewire2_datajoint.datajoint.tables.convex_hull import compute_convex_hull_features
 from eyewire2_datajoint.datajoint.tables.density_xy import compute_density_xy

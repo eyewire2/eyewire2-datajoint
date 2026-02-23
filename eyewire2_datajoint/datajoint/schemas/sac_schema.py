@@ -1,13 +1,13 @@
 import datajoint as dj
-from cloudvolume import CloudVolume
 
 from eyewire2_datajoint.datajoint import tables
+from eyewire2_datajoint.utils.lazy_client import LazyCaveClient, LazyCloudVolume
 
 sac_schema = dj.Schema()
 
-cv = CloudVolume("graphene://middleauth+https://minnie.microns-daf.com/segmentation/table/stroeh_mouse_retina/",
-                 use_https=True, progress=False)
-
+cv = LazyCloudVolume(
+    "graphene://middleauth+https://minnie.microns-daf.com/segmentation/table/stroeh_mouse_retina/",
+     use_https=True, progress=False)
 
 @sac_schema
 class Cell(tables.CellTemplate):

@@ -3,7 +3,7 @@ from abc import abstractmethod
 import datajoint as dj
 import pandas as pd
 import numpy as np 
-import enum
+
 import pywarper
 
 from eyewire2_datajoint.utils import voxel_to_volume, pixel_to_coord, get_segID_for_point, coord_to_pixel
