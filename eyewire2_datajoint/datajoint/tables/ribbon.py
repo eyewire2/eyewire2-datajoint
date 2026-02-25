@@ -5,6 +5,7 @@ import pandas as pd
 import numpy as np 
 
 import pywarper
+import datetime
 
 from eyewire2_datajoint.utils import voxel_to_volume, pixel_to_coord, get_segID_for_point, coord_to_pixel
 
@@ -16,16 +17,13 @@ class RibbonTemplate(dj.Manual):
     def definition(self):
 
         definition = """
-        rb_id : varchar(31)  # ID of the ribbon, e.g. '72057594'
+        rb_id :  int unsigned  # ID of the ribbon, e.g. '72057594'
         ew: tinyint unsigned     # Eyewire version
 
         ---
         rb_centroid_x: float     # Centroid x pos in mirco meter 
         rb_centroid_y: float     # Centroid y pos in mirco meter 
         rb_centroid_z: float     # Centroid z pos in mirco meter 
-        rb_centroid_x_warped: float     # Centroid x pos in mirco meter warped
-        rb_centroid_y_warped: float     # Centroid y pos in mirco meter warped
-        rb_centroid_z_warped: float     # Centroid z pos in mirco meter warped
         rb_bbox_min_x: float     # bbox min x pos in mirco meter 
         rb_bbox_min_y: float     # bbox min y pos in mirco meter 
         rb_bbox_min_z: float     # bbox min z pos in mirco meter 
@@ -63,9 +61,6 @@ class RibbonTemplate(dj.Manual):
                                     'centroid_x'  : 'rb_centroid_x',
                                     'centroid_y'  : 'rb_centroid_y',
                                     'centroid_z'  : 'rb_centroid_z',
-                                    'centroid_x_microm_warped'  : 'rb_centroid_x_warped',
-                                    'centroid_y_microm_warped'  : 'rb_centroid_y_warped',
-                                    'centroid_z_microm_warped'  : 'rb_centroid_z_warped',
                                     'bbox_bx'     : 'rb_bbox_min_x',
                                     'bbox_by'     : 'rb_bbox_min_y',
                                     'bbox_bz'     : 'rb_bbox_min_z',
@@ -131,7 +126,39 @@ class RibbonTemplate(dj.Manual):
 
 
 
-class RibbonCellTemplate(dj.Computed):
+class RibbonCellTemplate(dj.Manual):
+    database = ""
+
+    @property
+    @abstractmethod
+    def tab_ribbon(self):
+        """Return the upstream table class."""
+        pass
+        
+
+    @property
+    def definition(self):
+        definition = f"""
+        -> {self.tab_ribbon.__name__}
+
+        ---
+        cell :  varchar(31)  # ID of the cell in which the ribbon is located, e.g. '720575940550422693'
+    
+        """
+        return definition
+    
+
+  
+    def add(self, df):
+        """
+        Add RibbonCell to this schema from saved pickle file. It contains the segment ID initially associated to that ribbon. """
+        
+        self.insert(rows = df, skip_duplicates=True)
+
+
+
+    
+class RibbonCellUpdateTemplate(dj.Computed):
     database = ""
 
     @property
@@ -140,13 +167,15 @@ class RibbonCellTemplate(dj.Computed):
         """Return the upstream table class."""
         pass
 
+   
+
     @property
     def definition(self):
         definition = f"""
         -> {self.tab_ribbon.__name__}
-
+        timestamp : int unsigned # timestamp of the update 
         ---
-        cell : varchar(31)  # ID of the cell in which the ribbon is located, e.g. '720575940550422693'
+        cell :  varchar(31) # ID of the cell in which the ribbon is located, e.g. '720575940550422693'
     
         """
         return definition
@@ -156,11 +185,13 @@ class RibbonCellTemplate(dj.Computed):
     def make(self, key):
 
         ribbon = (self.tab_ribbon & key).fetch1()
+    
+        ts = key['timestamp']   
         centroid_cols = ['rb_centroid_x', 'rb_centroid_y', 'rb_centroid_z']
         point = np.array([ribbon[c] for c in centroid_cols])
         pix = coord_to_pixel(point)
 
-        cell = get_segID_for_point(pix)
+        cell = get_segID_for_point(pix, ts)
 
         # TODO: if cell == 0, drop it
 
@@ -171,6 +202,8 @@ class RibbonCellTemplate(dj.Computed):
 
         
         self.insert1(row)
+
+
 
 
 
@@ -199,10 +232,7 @@ class RibbonFinalTemplate(dj.Manual):
         definition = f"""
          -> {self.tab_ribbon.__name__}
          -> self.tab_warper         
-        ---
 
-        rb_id : varchar(31)  # ID of the ribbon, e.g. '72057594'
-        ew: tinyint unsigned     # Eyewire version
 
         ---
         rb_centroid_x_warped: float     # Centroid x pos in mirco meter warped
@@ -212,7 +242,7 @@ class RibbonFinalTemplate(dj.Manual):
         return definition
 
 
-    def prepare_rename_columns(self,df: pd.DataFrame):
+    def prepare_rename_columns(self, df: pd.DataFrame):
         
         """Rename columns of the orignial dataframe to macht schema conventions"""
         
@@ -220,9 +250,6 @@ class RibbonFinalTemplate(dj.Manual):
                                     'centroid_x'  : 'rb_centroid_x',
                                 'centroid_y'  : 'rb_centroid_y',
                                 'centroid_z'  : 'rb_centroid_z',
-                                'centroid_x_microm_warped'  : 'rb_centroid_x_warped',
-                                'centroid_y_microm_warped'  : 'rb_centroid_y_warped',
-                                'centroid_z_microm_warped'  : 'rb_centroid_z_warped',
                                 'bbox_bx'     : 'rb_bbox_min_x',
                                 'bbox_by'     : 'rb_bbox_min_y',
                                 'bbox_bz'     : 'rb_bbox_min_z',
@@ -260,8 +287,7 @@ class RibbonFinalTemplate(dj.Manual):
         df['size'] = voxel_to_volume(df['size'], unit = 'microm') # voxel to volume cubic micrometer
         
         df = pixel_to_coord(df,['rb_centroid_x', 'rb_centroid_y','rb_centroid_z']) # centroid in pixel to micrometer 
-        df = pixel_to_coord(df,['rb_bbox_min_x', 'rb_bbox_min_y','rb_bbox_min_z']) # bbox min point in pixel to micrometer 
-        df = pixel_to_coord(df,['rb_bbox_max_x', 'rb_bbox_max_y','rb_bbox_max_z']) # bbox max point in pixel to micrometer 
+       
     
         return df
 
@@ -321,7 +347,7 @@ class RibbonFinalTemplate(dj.Manual):
         
 
         # isolate relevant df
-        df = df[["rb_id","ew", "rb_centroid_x_warped", "rb_centroid_y_warped", "rb_centroid_z_warped"]]  
+        df = df[["rb_id","ew"]]  
             
         # add rewrite warped
         df["rb_centroid_x_warped"] = pd.Series(normalized_nodes[:,0], index=df.index)
@@ -334,4 +360,4 @@ class RibbonFinalTemplate(dj.Manual):
         # insert
         self.insert(rows=df, skip_duplicates=True)
 
-   
+

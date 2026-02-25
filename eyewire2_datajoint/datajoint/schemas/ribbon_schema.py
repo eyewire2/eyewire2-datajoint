@@ -17,9 +17,13 @@ class RibbonCell(tables.RibbonCellTemplate):
 
 
 
+@ribbon_schema
+class RibbonCellUpdate(tables.RibbonCellUpdateTemplate):
+    tab_ribbon = Ribbon
+
+
+
 #### COPIED FROM morph_schema
-
-
 @ribbon_schema
 class SACSurface(tables.SACSurfaceTemplate):
     pass
@@ -36,6 +40,7 @@ class Warper(tables.WarperTemplate):
 class RibbonFinal(tables.RibbonFinalTemplate):
     tab_ribbon = Ribbon
     tab_warper = Warper
+
 
 
 
