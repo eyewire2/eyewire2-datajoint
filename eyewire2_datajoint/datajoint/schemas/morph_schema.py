@@ -11,7 +11,7 @@ cave_client = LazyCaveClient(
     datastack_name='stroeh_mouse_retina')
 cv = LazyCloudVolume(
     "graphene://middleauth+https://minnie.microns-daf.com/segmentation/table/stroeh_mouse_retina/",
-     use_https=True, progress=False)
+    use_https=True, progress=False)
 
 
 ##########################################################################
@@ -92,6 +92,12 @@ class Skel(tables.SkelTemplate):
     tab_mesh = Mesh
     tab_skel_params = SkelParams
     tab_soma_annotated = SpreadsheetCell
+
+
+@morph_schema
+class CellCoord(tables.CellCoordTemplate):
+    tab_mesh = Mesh
+    tab_skel = Skel
 
 
 @morph_schema

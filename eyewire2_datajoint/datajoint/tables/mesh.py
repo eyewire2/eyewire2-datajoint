@@ -69,7 +69,7 @@ class MeshTemplate(dj.Computed):
             'mesh_file': mesh_file
         }, skip_duplicates=True)
 
-    def download_batches(self, keys=None, batch_size=50, verbose=False, compress=False):
+    def download_batches(self, keys=None, batch_size=50, verbose=False, compress=True):
         """
         Download meshes in batches for ew=2 cells.
 
@@ -133,7 +133,11 @@ class MeshTemplate(dj.Computed):
                     if verbose:
                         print(f"Downloading {len(cells_to_download)} cells...")
 
-                    mesh = self._cv.mesh.get(cells_to_download, remove_duplicate_vertices=True)
+                    try:
+                        mesh = self._cv.mesh.get(cells_to_download, remove_duplicate_vertices=True)
+                    except IndexError:
+                        print(f"Error fetching meshes for cells: {cells_to_download}. Skipping this batch.")
+                        continue
 
                     for cell in cells_to_download:
                         mesh_obj = mesh[int(cell)].to_obj()
