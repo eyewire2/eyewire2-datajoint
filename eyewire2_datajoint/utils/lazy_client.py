@@ -29,3 +29,9 @@ class LazyCloudVolume:
 
     def __getattr__(self, name):
         return getattr(self._get_cv(), name)
+
+    def __getitem__(self, key):
+        return self._get_cv()[key]
+
+    def __setitem__(self, key, value):
+        self._get_cv()[key] = value

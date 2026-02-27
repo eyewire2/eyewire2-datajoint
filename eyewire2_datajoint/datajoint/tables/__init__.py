@@ -25,4 +25,4 @@ from .spline_z import SplineZTemplate
 from .spreadsheet import SpreadsheetTemplate, SpreadsheetCellTemplate
 from .surface import SACSurfaceTemplate
 from .warper import WarperTemplate
-from .coord import CellCoordTemplate
+from .coord import CellCoordTemplate, SupervoxelTemplate, LineageTemplate

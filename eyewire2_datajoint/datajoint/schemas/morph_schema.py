@@ -101,6 +101,18 @@ class CellCoord(tables.CellCoordTemplate):
 
 
 @morph_schema
+class Supervoxel(tables.SupervoxelTemplate):
+    _cv = cv
+    tab_coord = CellCoord
+
+
+@morph_schema
+class Lineage(tables.LineageTemplate):
+    _client = cave_client
+    tab_supervoxel = Supervoxel
+
+
+@morph_schema
 class SACSurface(tables.SACSurfaceTemplate):
     pass
 
