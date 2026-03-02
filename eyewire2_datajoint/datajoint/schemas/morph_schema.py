@@ -95,6 +95,18 @@ class Skel(tables.SkelTemplate):
 
 
 @morph_schema
+class AxonStemCoord(tables.AxonStemCoordTemplate):
+    _cv = cv
+    _client = cave_client
+    tab_mesh = Mesh
+    tab_skel = Skel
+    _voxel_size: np.ndarray = np.array([16, 16, 40])  # nm per voxel
+    _voxel_bounds: np.ndarray = np.array(  # voxel space
+        [[0, 0, 0], [81919, 81919, 2064]]
+    )
+
+
+@morph_schema
 class CellCoord(tables.CellCoordTemplate):
     tab_mesh = Mesh
     tab_skel = Skel

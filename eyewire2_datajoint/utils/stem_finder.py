@@ -169,10 +169,11 @@ def find_axon_stem_coordinate(
     z_step=100,
     z_buffer=500,
     n_samples=2000,
+    n_candidates=10,
     verbose=False,
 ):
     """
-    Find an integer coordinate inside the axon stem of a bipolar cell.
+    Find integer coordinates inside the axon stem of a bipolar cell.
 
     Parameters
     ----------
@@ -188,14 +189,18 @@ def find_axon_stem_coordinate(
         Extra z margin (nm) added around the stem node z-range.
     n_samples : int
         Number of random samples for maximum-inscribed-point search.
+    n_candidates : int
+        Number of ranked candidate coordinates to return.
     verbose : bool
         Print progress and diagnostic information.
 
     Returns
     -------
-    coordinate : np.ndarray, shape (3,), dtype int
-        Integer (x, y, z) coordinate in nm inside the axon stem lumen,
-        away from mitochondria.
+    candidates : list of (np.ndarray shape (3,) dtype int, int) tuples
+        Ranked list of (coordinate_nm, n_contours) pairs, best first.
+        coordinate_nm is the integer (x, y, z) in nm inside the axon stem.
+        n_contours is the cross-section contour count at that z level
+        (1 = clean lumen, >1 = mitochondria present).
     results : list of (z, n_contours) tuples
         All slices evaluated — useful for plotting / debugging.
     """
@@ -221,44 +226,46 @@ def find_axon_stem_coordinate(
     results = _slice_mesh(mesh, z_levels, verbose=verbose)
 
     if not results:
-        print("[axon_stem] ERROR: No valid slices found. Returning None.")
-        return None, results
+        print("[axon_stem] ERROR: No valid slices found. Returning empty candidates.")
+        return [], results
 
-    # 5. Pick best z: prefer single contour, else minimum contour count
-    single = [(z, n) for z, n in results if n == 1]
-    if single:
-        # pick middle clean slice for robustness
-        best_z, best_n = single[len(single) // 2]
-        if verbose:
-            print(f"[axon_stem] {len(single)} clean single-contour slices found. "
-                  f"Using middle one at z={best_z:.1f} nm")
-    else:
-        best_z, best_n = min(results, key=lambda x: x[1])
-        if verbose:
-            print(f"[axon_stem] No single-contour slice found. "
-                  f"Best has n_contours={best_n} at z={best_z:.1f} nm")
+    # 5. Rank ALL slices: single-contour first, then ascending n_contours.
+    #    Within equal n_contours, prefer slices near the middle of the stem
+    #    z-range for robustness against end-cap artefacts.
+    z_mid = (z_min + z_max) / 2
+    sorted_results = sorted(results, key=lambda x: (x[1], abs(x[0] - z_mid)))
 
-    # 6. Recompute path2d at best_z
-    lines = trimesh.intersections.mesh_plane(
-        mesh,
-        plane_normal=np.array([0, 0, 1]),
-        plane_origin=np.array([0.0, 0.0, best_z]),
-    )
-    path2d = trimesh.load_path(lines)
-
-    # 7. Find maximum inscribed point (furthest from all boundaries)
-    coord_float = _max_inscribed_point(
-        path2d, best_z, n_samples=n_samples, verbose=verbose
-    )
-
-    # 8. Round to integers — 0.5 nm max error, safe at 500 nm stem scale
-    coordinate = np.round(coord_float).astype(int)
+    # 6. Build candidate list — one coordinate per z level
+    candidates = []
+    seen_z = set()
+    for z, n in sorted_results:
+        if z in seen_z:
+            continue
+        seen_z.add(z)
+        try:
+            lines = trimesh.intersections.mesh_plane(
+                mesh,
+                plane_normal=np.array([0, 0, 1]),
+                plane_origin=np.array([0.0, 0.0, z]),
+            )
+            path2d = trimesh.load_path(lines)
+            coord_float = _max_inscribed_point(
+                path2d, z, n_samples=n_samples, verbose=verbose
+            )
+            coord_int = np.round(coord_float).astype(int)
+            # Each candidate carries its contour count for downstream diagnostics
+            candidates.append((coord_int, n))
+        except Exception:
+            continue
+        if len(candidates) >= n_candidates:
+            break
 
     if verbose:
-        print(f"[axon_stem] Axon stem coordinate (int nm): {coordinate}")
-        print(f"[axon_stem] At z={best_z:.1f} nm, n_contours={best_n}")
+        print(f"[axon_stem] Generated {len(candidates)} candidates")
+        for i, (c, n) in enumerate(candidates):
+            print(f"  [{i}] coord={c}, n_contours={n}")
 
-    return coordinate, results
+    return candidates, results
 
 
 # ---------------------------------------------------------------------------
@@ -286,7 +293,8 @@ def plot_contour_profile(results, highlight_z=None):
     ax.plot(zs, ns, "k.-", markersize=3)
     ax.axhline(1, color="green", linestyle="--", alpha=0.7, label="1 contour (clean)")
     if highlight_z is not None:
-        ax.axvline(highlight_z, color="red", linestyle="--", alpha=0.8, label=f"chosen z={highlight_z:.0f}")
+        ax.axvline(highlight_z, color="red", linestyle="--", alpha=0.8,
+                   label=f"chosen z={highlight_z:.0f}")
     ax.set_xlabel("z (nm)")
     ax.set_ylabel("n contours")
     ax.set_title("Cross-section contour count vs z  —  spikes = mitochondria")

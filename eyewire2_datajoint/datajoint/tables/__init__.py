@@ -26,3 +26,4 @@ from .spreadsheet import SpreadsheetTemplate, SpreadsheetCellTemplate
 from .surface import SACSurfaceTemplate
 from .warper import WarperTemplate
 from .coord import CellCoordTemplate, SupervoxelTemplate, LineageTemplate
+from .coord_v2 import AxonStemCoordTemplate
