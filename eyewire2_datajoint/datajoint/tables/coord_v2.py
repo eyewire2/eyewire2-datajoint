@@ -31,7 +31,8 @@ class AxonStemCoordTemplate(dj.Computed):
     )
     _cv = None  # cloudvolume.CloudVolume instance — set in subclass
     _client = None  # CAVEclient instance — set in subclass
-    _n_candidates: int = 10
+    _n_candidates: int = 100
+    _n_candidates_per_slice : int = 5
     _cell_id_field: str = 'cell'  # PK field holding the numeric cell ID
 
     # --------------------------------------------------------------------
@@ -129,9 +130,10 @@ class AxonStemCoordTemplate(dj.Computed):
         candidates, _ = find_axon_stem_coordinate(
             mesh=mesh,
             skel=skel,
-            k_steps=10,
-            z_step=100,
+            k_steps=5,
+            z_step=150,
             n_candidates=self._n_candidates,
+            points_per_slice=self._n_candidates_per_slice,
             verbose=verbose,
         )
         if not candidates:
@@ -142,6 +144,8 @@ class AxonStemCoordTemplate(dj.Computed):
         resolved = []  # list of (coord_nm, n_contours, vox, sv_id)
         for coord_nm, n_contours in candidates:
             vox = self._to_vox(coord_nm)
+            if verbose:
+                print(f"Candidate coord (nm): {coord_nm}, voxel: {vox}, contours: {n_contours}")
             try:
                 sv_id = self._lookup_supervoxel(vox)
             except Exception:

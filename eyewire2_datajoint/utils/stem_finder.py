@@ -169,7 +169,9 @@ def find_axon_stem_coordinate(
     z_step=100,
     z_buffer=500,
     n_samples=2000,
-    n_candidates=10,
+    n_candidates=30,
+    points_per_slice=3,        # New parameter
+    min_spacing=600,           # New parameter (nm)
     verbose=False,
 ):
     """
@@ -191,6 +193,10 @@ def find_axon_stem_coordinate(
         Number of random samples for maximum-inscribed-point search.
     n_candidates : int
         Number of ranked candidate coordinates to return.
+    points_per_slice : int
+        Number of diverse points to sample from each clean slice (n_contours=1).
+    min_spacing : int
+        Minimum distance (nm) between multiple points sampled from the same slice.
     verbose : bool
         Print progress and diagnostic information.
 
@@ -229,43 +235,47 @@ def find_axon_stem_coordinate(
         print("[axon_stem] ERROR: No valid slices found. Returning empty candidates.")
         return [], results
 
-    # 5. Rank ALL slices: single-contour first, then ascending n_contours.
-    #    Within equal n_contours, prefer slices near the middle of the stem
-    #    z-range for robustness against end-cap artefacts.
+    # 5. Rank ALL slices: single-contour first
     z_mid = (z_min + z_max) / 2
     sorted_results = sorted(results, key=lambda x: (x[1], abs(x[0] - z_mid)))
 
-    # 6. Build candidate list — one coordinate per z level
+    # 6. Build candidate list — allowing multiple points per z level
     candidates = []
     seen_z = set()
+
     for z, n in sorted_results:
-        if z in seen_z:
-            continue
+        if z in seen_z: continue
         seen_z.add(z)
         try:
             lines = trimesh.intersections.mesh_plane(
-                mesh,
-                plane_normal=np.array([0, 0, 1]),
-                plane_origin=np.array([0.0, 0.0, z]),
+                mesh, plane_normal=[0, 0, 1], plane_origin=[0, 0, z]
             )
             path2d = trimesh.load_path(lines)
-            coord_float = _max_inscribed_point(
-                path2d, z, n_samples=n_samples, verbose=verbose
+
+            # Get the largest contour polygon
+            largest = max(path2d.entities, key=lambda e: len(e.points))
+            pts = path2d.vertices[largest.points][:, :2]
+            if not np.allclose(pts[0], pts[-1]): pts = np.vstack([pts, pts[0]])
+            poly = max(list(polygonize(LineString(pts))), key=lambda p: p.area)
+
+            # Generate multiple diverse points for this slice
+            slice_coords = _get_diverse_slice_coords(
+                poly, z, n_points=points_per_slice,
+                min_dist_between=min_spacing, n_samples=n_samples
             )
-            coord_int = np.round(coord_float).astype(int)
-            # Each candidate carries its contour count for downstream diagnostics
-            candidates.append((coord_int, n))
-        except Exception:
+
+            for coord_float in slice_coords:
+                coord_int = np.round(coord_float).astype(int)
+                candidates.append((coord_int, n))
+
+        except Exception as e:
+            if verbose: print(f"[axon_stem] Error at z={z}: {e}")
             continue
+
         if len(candidates) >= n_candidates:
             break
 
-    if verbose:
-        print(f"[axon_stem] Generated {len(candidates)} candidates")
-        for i, (c, n) in enumerate(candidates):
-            print(f"  [{i}] coord={c}, n_contours={n}")
-
-    return candidates, results
+    return candidates[:n_candidates], results
 
 
 # ---------------------------------------------------------------------------
@@ -301,3 +311,56 @@ def plot_contour_profile(results, highlight_z=None):
     ax.legend()
     fig.tight_layout()
     plt.show()
+
+
+def _get_diverse_slice_coords(poly, z, n_points=3, min_dist_between=500, n_samples=2000, seed=42, verbose=False):
+    """
+    Finds multiple points within the polygon that are far from the boundary
+    and far from each other.
+    """
+    minx, miny, maxx, maxy = poly.bounds
+    rng = np.random.default_rng(seed)
+    candidates = rng.uniform(low=[minx, miny], high=[maxx, maxy], size=(n_samples, 2))
+
+    # Filter for points actually inside the polygon and calculate distances to boundary
+    valid_points = []
+    distances = []
+    for pt in candidates:
+        p = Point(pt)
+        if poly.contains(p):
+            valid_points.append(pt)
+            distances.append(poly.boundary.distance(p))
+
+    if not valid_points:
+        c = poly.centroid
+        return [np.array([c.x, c.y, z])]
+
+    # Convert to numpy for easier manipulation
+    valid_points = np.array(valid_points)
+    distances = np.array(distances)
+
+    # Sort by distance to boundary descending
+    idx_sorted = np.argsort(distances)[::-1]
+    valid_points = valid_points[idx_sorted]
+    distances = distances[idx_sorted]
+
+    selected_points = []
+
+    # Greedy selection: pick the best point, then the next best that is far from existing selections
+    for pt, dist in zip(valid_points, distances):
+        if len(selected_points) == 0:
+            selected_points.append(pt)
+        else:
+            # Check distance to all already selected points
+            dists_to_selected = np.linalg.norm(selected_points - pt, axis=1)
+            if np.all(dists_to_selected > min_dist_between):
+                selected_points.append(pt)
+
+        if len(selected_points) >= n_points:
+            break
+
+    if verbose:
+        print(f"[axon_stem] Found {len(selected_points)} diverse points in slice z={z:.1f}")
+
+    return [np.array([p[0], p[1], z]) for p in selected_points]
+
