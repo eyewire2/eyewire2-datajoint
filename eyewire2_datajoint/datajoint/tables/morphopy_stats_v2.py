@@ -8,7 +8,7 @@ import skeliner as sk
 from matplotlib import pyplot as plt
 from skeliner.plot import projection
 
-from eyewire2_datajoint.utils import skel_to_morphopy
+from eyewire2_datajoint.utils import load_morph
 
 
 class MorphoPyStatsV2Template(dj.Computed):
@@ -75,32 +75,6 @@ class MorphoPyStatsV2Template(dj.Computed):
         skel.convert_unit(target_unit=target_unit)
         return skel
 
-    @staticmethod
-    def load_morph(path, target_unit='um', zlim=None, to_morphopy=True):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-
-        if zlim is not None:
-            zmin, zmax = zlim
-            nodes_to_remove = np.where((skel.nodes[:, 2] < zmin) | (skel.nodes[:, 2] > zmax))[0]
-
-            sk.post.prune(
-                skel=skel,
-                kind="nodes",
-                nodes=nodes_to_remove
-            )
-
-            if 0 in nodes_to_remove:
-                skel = sk.post.reroot(skel, axis='z', mode='max', verbose=False)
-
-        skel.ntype[0] = 1  # Set root to soma
-
-        if to_morphopy:
-            morph = skel_to_morphopy(skel=skel, soma_center=True)
-            return morph
-        else:
-            return skel
-
     def make(self, key, verbose: bool = False):
         skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
         post_has_axon = 0 if post_has_axon is None else post_has_axon
@@ -108,9 +82,9 @@ class MorphoPyStatsV2Template(dj.Computed):
             post_has_cal = int((self.tab_skel_final.CalibratedRadii & key).fetch1('post_has_cal'))
         else:
             post_has_cal = 0
-        morph = self.load_morph(skel_file, zlim=self._zlim)
+        morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
 
-        if len(morph.get_dendrite_nodes()) < 20:
+        if len(morph.get_dendrite_nodes()) < 20 or len(morph.get_branchpoints()) < 1:
             return
 
         with warnings.catch_warnings():

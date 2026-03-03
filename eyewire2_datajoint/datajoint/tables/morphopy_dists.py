@@ -6,12 +6,13 @@ import skeliner as sk
 from matplotlib import pyplot as plt
 from skeliner.plot import projection
 
-from eyewire2_datajoint.utils import skel_to_morphopy
+from eyewire2_datajoint.utils import load_morph
 
 
 class MorphoPyDistsTemplate(dj.Computed):
     database = ""
     _use_dendrites = True  # whether to use dendrites or axons
+    _zlim = None
     _statistics = {
         'branch_order': np.arange(0.5, 200.5 + 0.1, 10),
         'strahler_order': np.arange(0.5, 20.5 + 0.1, 1),
@@ -59,19 +60,11 @@ class MorphoPyDistsTemplate(dj.Computed):
         skel.convert_unit(target_unit=target_unit)
         return skel
 
-    @staticmethod
-    def load_morph(path, target_unit='um'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        skel.ntype[0] = 1  # Set root to soma
-        morph = skel_to_morphopy(skel=skel, soma_center=True)
-        return morph
-
     def make(self, key, verbose: bool = False):
         skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        morph = self.load_morph(skel_file)
+        morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
 
-        if len(morph.get_dendrite_nodes()) < 20:
+        if len(morph.get_dendrite_nodes()) < 20 or len(morph.get_branchpoints()) < 1:
             return
 
         tree = morph.get_dendritic_tree() if self._use_dendrites else morph.get_axonal_tree()

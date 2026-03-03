@@ -3,18 +3,18 @@ import os
 import pickle
 import shutil
 import tempfile
-import zlib
 from collections import deque
 from pathlib import Path
-from typing import List
+from typing import List, Set
 
 import numpy as np
 import pandas as pd
+import skeliner as sk
+from skeliner.post import _refresh_igraph, _rebuild_keep_subset
+
 from morphopy.computation.file_manager import check_neurontree
 from morphopy.neurontree.NeuronTree import NeuronTree
 from morphopy.neurontree.utils import get_standardized_swc
-from skeliner import Skeleton
-import skeliner.io
 from trimesh import Trimesh
 
 
@@ -64,8 +64,60 @@ def reconstruct_warped_arbor(swc_file):
     return warped_arbor_normed
 
 
-def skel_to_morphopy(skel: Skeleton, soma_center: bool = True) -> NeuronTree:
-    """Convert skeliner.Skeleton to morphopy.NeuronTree"""
+def load_morph(path, target_unit='um', zlim=None, to_morphopy=False, morphopy_soma_center=True, verbose=False):
+    skel = sk.io.load_npz(path)
+    skel.convert_unit(target_unit=target_unit)
+
+    if zlim is not None:
+        zmin, zmax = zlim
+        nodes_to_remove = np.where((skel.nodes[:, 2] < zmin) | (skel.nodes[:, 2] > zmax))[0]
+
+        if verbose:
+            print(f"[load_morph] Removing {len(nodes_to_remove)} nodes outside of zlim [{zmin}, {zmax}]")
+            print(f"[load_morph] Nodes to remove: {nodes_to_remove}")
+
+        sk.post.prune(
+            skel=skel,
+            kind="nodes",
+            nodes=nodes_to_remove
+        )
+
+        if 0 in nodes_to_remove:
+            if verbose:
+                print(
+                    "[load_morph] Soma was removed by zlim pruning. Rerooting to new soma candidate with max z value.")
+            skel = sk.post.reroot(skel, axis='z', mode='max', verbose=verbose)
+
+        if not skel.check_connectivity():
+            if verbose:
+                print("[load_morph] Remove orphans from skeleton ...")
+
+            # Set to something in the center, to not lose main branches, then reroot later again
+            center_node_id = np.argmin(np.linalg.norm(skel.nodes - np.median(skel.nodes, 0), axis=1))
+            skel = sk.post.reroot(skel, node_id=center_node_id, verbose=verbose)
+
+            # Build connectivity mask from soma (0)
+            g = _refresh_igraph(skel)
+            order, _, _ = g.bfs(0, mode="ALL")
+            reachable: Set[int] = {v for v in order if v != -1}
+            if len(reachable) == len(skel.nodes):
+                pass
+            else:
+                _rebuild_keep_subset(skel, reachable)
+
+            # Reroot again to ensure the root is the node with max z value (after pruning)
+            skel = sk.post.reroot(skel, axis='z', mode='max', verbose=verbose)
+
+    if to_morphopy:
+        skel.ntype[0] = 1  # Set root to soma
+        morph = skel_to_morphopy(skel=skel, soma_center=morphopy_soma_center)
+        return morph
+    else:
+        return skel
+
+
+def skel_to_morphopy(skel: sk.Skeleton, soma_center: bool = True) -> NeuronTree:
+    """Convert sk.Skeleton to morphopy.NeuronTree"""
     radius_metric = 'calibrated' if 'calibrated' in skel.radii.keys() else None
     df_swc = skel_to_df(skel=skel, include_meta=False, scale=1.0, radius_metric=radius_metric)
     df_swc = get_standardized_swc(swc=df_swc, scaling=1.0, soma_radius=None, soma_center=soma_center, pca_rot=False)
@@ -93,7 +145,7 @@ def _bfs_parents(edges: np.ndarray, n_nodes: int, *, root: int = 0) -> List[int]
 
 
 def skel_to_df(
-        skel: Skeleton,
+        skel: sk.Skeleton,
         *,
         include_meta: bool = False,
         scale: float = 1.0,
@@ -105,7 +157,7 @@ def skel_to_df(
 
     Parameters
     ----------
-    skel : skeliner.Skeleton
+    skel : sk.Skeleton
         Input skel object.
     include_meta : bool
         If True, metadata is included in DataFrame.attrs["meta"].
@@ -136,7 +188,6 @@ def skel_to_df(
 
     # --- BFS parents (same logic as to_swc) ---
     parent = np.asarray(_bfs_parents(skel.edges, len(skel.nodes), root=0), dtype=int)
-
 
     # --- choose radii ---
     if radius_metric is None:
@@ -218,7 +269,7 @@ def load_mesh(mesh_file: str | os.PathLike) -> Trimesh:
     else:
         raise FileNotFoundError(f"Mesh file {mesh_file} does not exist.")
 
-    mesh = skeliner.io.load_mesh(mesh_file)
+    mesh = sk.io.load_mesh(mesh_file)
 
     # Clean up temporary file if created
     if mesh_file.endswith('.obj') and mesh_file.startswith(tempfile.gettempdir()):
@@ -231,7 +282,7 @@ def load_mesh(mesh_file: str | os.PathLike) -> Trimesh:
 
 
 def save_skel_to_npz(
-        skeleton: Skeleton,
+        skeleton: sk.Skeleton,
         path: str | Path,
         *,
         compress: bool = True,

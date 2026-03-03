@@ -8,11 +8,12 @@ import skeliner as sk
 from matplotlib import pyplot as plt
 from skeliner.plot import projection
 
-from eyewire2_datajoint.utils import skel_to_morphopy
+from eyewire2_datajoint.utils import load_morph
 
 
 class MorphoPyStatsTemplate(dj.Computed):
     database = ""
+    _zlim = None
 
     @property
     def definition(self):
@@ -70,14 +71,6 @@ class MorphoPyStatsTemplate(dj.Computed):
         skel.convert_unit(target_unit=target_unit)
         return skel
 
-    @staticmethod
-    def load_morph(path, target_unit='um'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        skel.ntype[0] = 1  # Set root to soma
-        morph = skel_to_morphopy(skel=skel, soma_center=True)
-        return morph
-
     def make(self, key, verbose: bool = False):
         skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
         post_has_axon = 0 if post_has_axon is None else post_has_axon
@@ -85,9 +78,9 @@ class MorphoPyStatsTemplate(dj.Computed):
             post_has_cal = int((self.tab_skel_final.CalibratedRadii & key).fetch1('post_has_cal'))
         else:
             post_has_cal = 0
-        morph = self.load_morph(skel_file)
+        morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
 
-        if len(morph.get_dendrite_nodes()) < 20:
+        if len(morph.get_dendrite_nodes()) < 20 or len(morph.get_branchpoints()) < 1:
             return
 
         with warnings.catch_warnings():
