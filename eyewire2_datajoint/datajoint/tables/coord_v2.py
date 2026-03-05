@@ -130,7 +130,7 @@ class AxonStemCoordTemplate(dj.Computed):
         candidates, _ = find_axon_stem_coordinate(
             mesh=mesh,
             skel=skel,
-            k_steps=5,
+            k_steps=10,
             z_step=150,
             n_candidates=self._n_candidates,
             points_per_slice=self._n_candidates_per_slice,

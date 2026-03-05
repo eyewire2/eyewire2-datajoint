@@ -172,6 +172,7 @@ def find_axon_stem_coordinate(
     n_candidates=30,
     points_per_slice=3,        # New parameter
     min_spacing=600,           # New parameter (nm)
+    target_depth=150,
     verbose=False,
 ):
     """
@@ -258,15 +259,15 @@ def find_axon_stem_coordinate(
             if not np.allclose(pts[0], pts[-1]): pts = np.vstack([pts, pts[0]])
             poly = max(list(polygonize(LineString(pts))), key=lambda p: p.area)
 
-            # Generate multiple diverse points for this slice
-            slice_coords = _get_diverse_slice_coords(
-                poly, z, n_points=points_per_slice,
-                min_dist_between=min_spacing, n_samples=n_samples
-            )
+            # # Strategy A: The traditional center (MIP)
+            # center_pt = _max_inscribed_point(path2d, z)
+            # candidates.append((np.round(center_pt).astype(int), n))
 
-            for coord_float in slice_coords:
-                coord_int = np.round(coord_float).astype(int)
-                candidates.append((coord_int, n))
+            # Strategy B: The "Goldilocks" Rim
+            # This gets points exactly 'target_depth' nm from the wall
+            rim_pts = _get_shell_proximal_points(poly, z, target_depth=target_depth, n_points=points_per_slice)
+            for pt in rim_pts:
+                candidates.append((np.round(pt).astype(int), n))
 
         except Exception as e:
             if verbose: print(f"[axon_stem] Error at z={z}: {e}")
@@ -364,3 +365,29 @@ def _get_diverse_slice_coords(poly, z, n_points=3, min_dist_between=500, n_sampl
 
     return [np.array([p[0], p[1], z]) for p in selected_points]
 
+
+def _get_shell_proximal_points(poly, z, target_depth=300, n_points=3, seed=42):
+    """
+    Finds points at a specific 'target_depth' from the outer mesh.
+    This avoids the very center (nucleus/organelle) and the very edge (membrane).
+    """
+    # 1. Create a 'safe zone' by buffering inward.
+    # We want points that are at least 'target_depth' nm from the boundary.
+    inner_poly = poly.buffer(-target_depth)
+
+    # If the axon is too thin for the target_depth, fall back to the centroid
+    if inner_poly.is_empty or inner_poly.area < 1:
+        return [np.array([poly.centroid.x, poly.centroid.y, z])]
+
+    # 2. We want points on the BOUNDARY of this inner polygon.
+    # These are exactly 'target_depth' away from the outer shell.
+    boundary = inner_poly.boundary
+
+    # Sample points along the perimeter of this inner boundary
+    distances = np.linspace(0, boundary.length, n_points + 1)[:-1]
+    coords = []
+    for d in distances:
+        pt = boundary.interpolate(d)
+        coords.append(np.array([pt.x, pt.y, z]))
+
+    return coords
