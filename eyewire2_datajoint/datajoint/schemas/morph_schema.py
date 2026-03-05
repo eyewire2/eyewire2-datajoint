@@ -78,6 +78,11 @@ class CellClass(tables.LabelsTemplate):
     tab_cellclass = SpreadsheetCell
 
 
+@morph_schema
+class RibbonCounts(tables.RibbonCountsTemplate):
+    tab_cell = Cell
+
+
 ##########################################################################
 # Skeletons
 ##########################################################################
@@ -104,24 +109,6 @@ class AxonStemCoord(tables.AxonStemCoordTemplate):
     _voxel_bounds: np.ndarray = np.array(  # voxel space
         [[0, 0, 0], [81919, 81919, 2064]]
     )
-
-
-@morph_schema
-class CellCoord(tables.CellCoordTemplate):
-    tab_mesh = Mesh
-    tab_skel = Skel
-
-
-@morph_schema
-class Supervoxel(tables.SupervoxelTemplate):
-    _cv = cv
-    tab_coord = CellCoord
-
-
-@morph_schema
-class Lineage(tables.LineageTemplate):
-    _client = cave_client
-    tab_supervoxel = Supervoxel
 
 
 @morph_schema
