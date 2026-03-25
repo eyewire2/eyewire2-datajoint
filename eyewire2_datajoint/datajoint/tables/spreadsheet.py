@@ -67,15 +67,17 @@ class SpreadsheetCellTemplate(dj.Computed):
         nuc = NULL : varchar(18)  # ID of the nucleus, e.g. '720575940550422693'
         status = NULL: varchar(31)  # Raw label from the spreadsheet
         status_alt = NULL: varchar(31)  # Raw label from the spreadsheet
-        req_review = NULL: varchar(8)  # Review status from the spreadsheet
+        req_review = NULL: varchar(31)  # Review status from the spreadsheet
         ais = NULL : enum('Annotated', 'No Axon', 'AC', 'N/A')  # Whether the axon initial segment was annotated
         cellclass = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia')  # Whether the axon initial segment was annotated
         cellclass_alt = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia')  # Whether the axon initial segment was annotated
         celltype = NULL: varchar(63)  # Raw label from the spreadsheet
-        celltype_alt = NULL: varchar(63)  # Raw label from the spreadsheet
         celltype_conf = NULL: varchar(8)  # Confidence in the celltype label
+        ew2type = NULL: varchar(31)  # Raw label from the spreadsheet
+        ew2type_conf = NULL: varchar(8)  # Confidence in the ew1type label
         ew1type = NULL: varchar(31)  # Raw label from the spreadsheet
         ew1type_conf = NULL: varchar(8)  # Confidence in the ew1type label
+        celltype_alt = NULL: varchar(63)  # Raw label from the spreadsheet
         soma_annot_x_um = NULL : float
         soma_annot_y_um = NULL : float
         soma_annot_z_um = NULL : float
@@ -138,15 +140,15 @@ class SpreadsheetCellTemplate(dj.Computed):
         cell_col = col_dict['cell_col']
 
         # Validate and filter cell IDs
-        cell_ok = df[cell_col].apply(lambda x: len(str(x)) == 18 if pd.notna(x) else False)
+        cell_ok = df[cell_col].apply(lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False)
 
         if 'cell_fallback_col' in col_dict:
             fallback_col = col_dict['cell_fallback_col']
             fallback_ok = df.loc[~cell_ok, fallback_col].apply(
-                lambda x: len(str(x)) == 18 if pd.notna(x) else False
+                lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False
             )
             df.loc[~cell_ok & fallback_ok, cell_col] = df.loc[~cell_ok & fallback_ok, fallback_col]
-            cell_ok = df[cell_col].apply(lambda x: len(str(x)) == 18 if pd.notna(x) else False)
+            cell_ok = df[cell_col].apply(lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False)
 
         if np.any(~cell_ok):
             invalid_ids = df[~cell_ok][cell_col].unique()
@@ -184,11 +186,13 @@ class SpreadsheetCellTemplate(dj.Computed):
             ('status_alt',    'status_alt_col',    31),
             ('req_review',    'req_review_col',     8),
             ('celltype',      'celltype_col',      63),
-            ('celltype_alt',  'celltype_alt_col',  63),
             ('celltype_conf', 'celltype_conf_col',  8),
+            ('ew2type',       'ew2type_col',       31),
+            ('ew2type_conf',  'ew2type_conf_col',   8),
             ('ew1type',       'ew1type_col',       31),
             ('ew1type_conf',  'ew1type_conf_col',   8),
             ('soma_layer',    'soma_layer_col',     8),
+            ('celltype_alt',  'celltype_alt_col',  63),
         ]
 
         for db_col, col_key, max_len in string_fields:
