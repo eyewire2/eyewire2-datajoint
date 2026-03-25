@@ -3,17 +3,16 @@ import time
 import numpy as np
 import pandas as pd 
 from typing import Literal
-from caveclient import CAVEclient
-from cloudvolume import CloudVolume, Bbox
 
+from cloudvolume import Bbox
 
-client = CAVEclient(datastack_name='stroeh_mouse_retina')
-auth = client.auth
-token = auth.token
+from eyewire2_datajoint.utils.lazy_client import LazyCloudVolume
+
 
 ts = int(time.time())
 
-cv = CloudVolume("graphene://middleauth+https://minnie.microns-daf.com/segmentation/table/stroeh_mouse_retina/", mip=[16,16,40], use_https=True, agglomerate=True, secrets=token)
+cv = LazyCloudVolume("graphene://middleauth+https://minnie.microns-daf.com/segmentation/table/stroeh_mouse_retina/",
+                     mip=[16,16,40], use_https=True, agglomerate=True)
 
 
 def voxel_to_volume(num_voxels: int,

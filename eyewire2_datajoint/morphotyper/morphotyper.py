@@ -4,7 +4,6 @@ import numpy as np
 import skeliner as sk
 import trimesh
 from types import MappingProxyType
-from cloudvolume import CloudVolume
 from morphopy.computation.feature_presentation import compute_morphometric_statistics
 
 
@@ -48,7 +47,7 @@ XY_DENS_KWS = MappingProxyType(dict(bin_size=25.0, margin_bins=2, blur_sigma=1.)
 
 def process_cell(
         cell: str | trimesh.Trimesh,
-        cv: CloudVolume,
+        cv, # CloudVolume
         global_map: dict,
         *,
         cellclass: str | None = None,

@@ -1,4 +1,5 @@
-int unsigned: a 32-bit positive integer, ranging from 0 to 4,294,967,295.import datajoint as dj
+#int unsigned: a 32-bit positive integer, ranging from 0 to 4,294,967,295.
+import datajoint as dj
 
 from eyewire2_datajoint.datajoint import tables
 
