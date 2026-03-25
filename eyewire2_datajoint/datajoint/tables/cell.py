@@ -32,6 +32,10 @@ class CellTemplate(dj.Manual):
             if len(cell) != 5:
                 raise ValueError(f'Unexpected cell="{cell}" for Eyewire 1.')
 
+        # check if cell is a digit:
+        if not cell.isdigit():
+            raise ValueError(f'Unexpected cell="{cell}". Cell must be a digit.')
+
         row = {'cell': cell, 'ew': ew}
         return row
 

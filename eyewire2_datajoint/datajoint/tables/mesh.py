@@ -55,6 +55,9 @@ class MeshTemplate(dj.Computed):
                     mesh_obj = mesh[int(cell)].to_obj()
                 except KeyboardInterrupt:
                     raise KeyboardInterrupt
+                except Exception as e:
+                    print(e)
+                    return
 
                 with open(mesh_file, 'wb') as f:
                     f.write(mesh_obj)
