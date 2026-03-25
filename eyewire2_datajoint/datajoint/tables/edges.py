@@ -61,6 +61,48 @@ class VolumeBoundary:
             else:
                 self._hull_verts.append(None)
 
+    def plot(self, step: int = 1, ax=None) -> tuple:
+        """
+        Plot per-z-bin convex hulls in the XY plane, coloured by z depth.
+
+        Parameters
+        ----------
+        step : plot every n-th bin (useful to reduce clutter for fine z bins)
+        ax   : existing matplotlib Axes to draw into; creates one if None
+
+        Returns
+        -------
+        fig, ax
+        """
+        from matplotlib import pyplot as plt
+        from matplotlib.cm import ScalarMappable
+        from matplotlib.colors import Normalize
+
+        if ax is None:
+            fig, ax = plt.subplots(1, 1, figsize=(6, 6))
+        else:
+            fig = ax.get_figure()
+
+        z_centers = self._z_bin_centers[::step]
+        hulls = self._hull_verts[::step]
+        norm = Normalize(vmin=self.zmin, vmax=self.zmax)
+        cmap = plt.get_cmap('viridis')
+
+        for z_c, verts in zip(z_centers, hulls):
+            if verts is None:
+                continue
+            closed = np.vstack([verts, verts[0]])
+            color = cmap(norm(z_c))
+            ax.plot(closed[:, 0], closed[:, 1], color=color, lw=0.8, alpha=0.6)
+
+        sm = ScalarMappable(norm=norm, cmap=cmap)
+        sm.set_array([])
+        fig.colorbar(sm, ax=ax, label='z (µm)')
+        ax.set_xlabel('x (µm)')
+        ax.set_ylabel('y (µm)')
+        ax.set_aspect('equal')
+        return fig, ax
+
     def save(self, path: str) -> None:
         """
         Save the boundary to a .npz file for later reloading.
@@ -104,7 +146,12 @@ class VolumeBoundary:
         idx = np.searchsorted(self._z_bin_edges[1:], z)
         return np.clip(idx, 0, len(self._hull_verts) - 1).astype(int)
 
-    def check_hits(self, tips_xyz: np.ndarray, min_distance: float) -> dict:
+    def check_hits(
+        self,
+        tips_xyz: np.ndarray,
+        min_distance: float,
+        min_distance_z: float | None = None,
+    ) -> dict:
         """
         Check which tips are within min_distance of the effective tissue boundary.
 
@@ -115,16 +162,23 @@ class VolumeBoundary:
         Parameters
         ----------
         tips_xyz : (T, 3) array of tip positions in µm
-        min_distance : distance threshold in µm
+        min_distance : distance threshold in µm for XY (hull) boundaries
+        min_distance_z : distance threshold in µm for Z boundaries; defaults to
+                         ``min_distance`` when not given.  The volume is typically
+                         much thinner in z than in xy, so a smaller value is
+                         usually appropriate.
 
         Returns
         -------
         dict with scalar counts (n_*) and boolean arrays (hits_*) for plotting.
         """
+        if min_distance_z is None:
+            min_distance_z = min_distance
+
         n_tips = len(tips_xyz)
 
-        hits_zmin = tips_xyz[:, 2] <= self.zmin + min_distance
-        hits_zmax = tips_xyz[:, 2] >= self.zmax - min_distance
+        hits_zmin = tips_xyz[:, 2] <= self.zmin + min_distance_z
+        hits_zmax = tips_xyz[:, 2] >= self.zmax - min_distance_z
 
         xy_dists = np.full(n_tips, np.inf)
         side_codes = np.full(n_tips, -1, dtype=int)
@@ -232,7 +286,8 @@ def _points_to_hull_distances(
 
 class HitsEdgeTemplate(dj.Computed):
     database = ""
-    _min_distance = 1.0
+    _min_distance = 1.0        # XY (hull) boundary threshold in µm
+    _min_distance_z: float | None = None  # Z boundary threshold in µm; None → same as _min_distance
 
     # Option 1 – provide a pre-saved boundary file (preferred for repeated use):
     #   MyTable._boundary_file = "/path/to/boundary.npz"
@@ -249,8 +304,8 @@ class HitsEdgeTemplate(dj.Computed):
         return f"""
         -> self.tab_skel
         ---
-        n_dendrite_nodes : int      # Number of dendritic nodes (ntype=3)
-        n_hits_boundary : smallint  # Dendritic nodes hitting any effective boundary
+        n_dendrite_tips : int      # Number of dendritic tips (ntype=3)
+        n_hits_boundary : smallint  # Dendritic tips hitting any effective boundary
         n_hits_zmax : smallint
         n_hits_zmin : smallint
         n_hits_xmax : smallint      # Hits near xmax side of per-z convex hull
@@ -273,7 +328,7 @@ class HitsEdgeTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_skel & "skel_file IS NOT NULL").proj()
+            return (self.tab_skel & "skel_file IS NOT NULL" & "ew=2").proj()
         except (AttributeError, TypeError):
             pass
 
@@ -299,15 +354,18 @@ class HitsEdgeTemplate(dj.Computed):
     def make(self, key):
         skel_file = (self.tab_skel & key).fetch1('skel_file')
         skel = self.load_skel(skel_file, target_unit='um')
-
-        dendrite_nodes = skel.nodes[skel.ntype == 3]
+        dendrite_tips = get_dendrite_tips(skel)
 
         boundary = self.get_volume_boundary()
-        result = boundary.check_hits(dendrite_nodes, min_distance=self._min_distance)
+        result = boundary.check_hits(
+            dendrite_tips,
+            min_distance=self._min_distance,
+            min_distance_z=self._min_distance_z,
+        )
 
         self.insert1(dict(
             **key,
-            n_dendrite_nodes=result['n_tips'],
+            n_dendrite_tips=result['n_tips'],
             n_hits_boundary=result['n_hits_boundary'],
             n_hits_zmax=result['n_hits_zmax'],
             n_hits_zmin=result['n_hits_zmin'],
@@ -322,29 +380,68 @@ class HitsEdgeTemplate(dj.Computed):
             key = np.random.choice(self.fetch('KEY'))
 
         skel_file = (self.tab_skel & key).fetch1('skel_file')
+        print(skel_file)
         skel = self.load_skel(skel_file, target_unit='um')
 
-        dendrite_nodes = skel.nodes[skel.ntype == 3]
+        dendrite_tips = get_dendrite_tips(skel)
 
         boundary = self.get_volume_boundary()
-        result = boundary.check_hits(dendrite_nodes, min_distance=self._min_distance)
-
-        fig, ax = plt.subplots(1, 1, figsize=(6, 6))
-        sk.plot.projection(skel=skel, ax=ax, plane='xz', draw_edges=True)
+        result = boundary.check_hits(
+            dendrite_tips,
+            min_distance=self._min_distance,
+            min_distance_z=self._min_distance_z,
+        )
 
         colors = dict(
             hits_zmax='red', hits_zmin='blue',
             hits_xmax='green', hits_xmin='orange',
             hits_ymax='purple', hits_ymin='brown',
         )
-        for side, color in colors.items():
-            hits = result[side]
-            if np.any(hits):
-                ax.scatter(
-                    dendrite_nodes[hits, 0],
-                    dendrite_nodes[hits, 2],
-                    s=20, label=side, alpha=0.6, color=color,
-                )
 
-        ax.legend()
-        return fig, ax
+        # (plane_name, col_h, col_v, xlabel, ylabel)
+        planes = [
+            ('xy', 0, 1, 'x (µm)', 'y (µm)'),
+            ('xz', 0, 2, 'x (µm)', 'z (µm)'),
+            ('yz', 1, 2, 'y (µm)', 'z (µm)'),
+        ]
+
+        fig, axes = plt.subplots(1, 3, figsize=(18, 6))
+
+        for ax, (plane, ci, cj, xlabel, ylabel) in zip(axes, planes):
+            sk.plot.projection(skel=skel, ax=ax, plane=plane, draw_edges=True)
+
+            for side, color in colors.items():
+                hits = result[side]
+                if np.any(hits):
+                    ax.scatter(
+                        dendrite_tips[hits, ci],
+                        dendrite_tips[hits, cj],
+                        s=30, label=side, alpha=0.6, color=color,
+                    )
+
+            ax.set_xlabel(xlabel)
+            ax.set_ylabel(ylabel)
+            ax.set_title(f'{plane} projection')
+            ax.legend(fontsize='small', loc='best')
+
+        # Build a summary annotation string
+        n = result['n_tips']
+        nh = result['n_hits_boundary']
+        ann_parts = [
+            f"dendrite nodes: {n}",
+            f"boundary hits: {nh} ({100 * nh / n:.1f}%)" if n else "boundary hits: 0",
+        ]
+        for side in ('zmax', 'zmin', 'xmax', 'xmin', 'ymax', 'ymin'):
+            cnt = result[f'n_hits_{side}']
+            ann_parts.append(f"  {side}: {cnt}")
+        fig.suptitle(
+            '  |  '.join(ann_parts[:2]) + '\n' + '   '.join(ann_parts[2:]),
+            fontsize=10,
+        )
+
+        return fig, axes
+
+
+def get_dendrite_tips(skel):
+    deg = np.bincount(skel.edges.flatten(), minlength=len(skel.nodes))
+    return skel.nodes[(deg == 1) & (skel.ntype == 3)].astype(np.float32)

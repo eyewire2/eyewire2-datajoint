@@ -268,5 +268,7 @@ class MorphoPyShollNF(tables.MorphoPyShollTemplate):
 
 @morph_schema
 class HitsEdge(tables.HitsEdgeTemplate):
-    _min_distance = 1.0  # um
-    tab_skel = Skel
+    _min_distance=50
+    _min_distance_z=10
+    _boundary_file = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/boundaries/volume_boundary_2026-03-25.npz"
+    tab_skel = SkelFinal
