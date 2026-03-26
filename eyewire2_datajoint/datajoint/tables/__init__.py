@@ -27,3 +27,4 @@ from .surface import SACSurfaceTemplate
 from .warper import WarperTemplate
 from .coord import AxonStemCoordTemplate
 from .ribbon_counts import RibbonCountsTemplate
+from .contact_area import ContactSitesApproxTemplate, ContactSitesMeshTemplate

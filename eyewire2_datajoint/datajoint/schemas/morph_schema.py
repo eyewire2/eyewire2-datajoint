@@ -268,7 +268,24 @@ class MorphoPyShollNF(tables.MorphoPyShollTemplate):
 
 @morph_schema
 class HitsEdge(tables.HitsEdgeTemplate):
-    _min_distance=50
-    _min_distance_z=10
+    _min_distance = 50
+    _min_distance_z = 10
     _boundary_file = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/boundaries/volume_boundary_2026-03-25.npz"
     tab_skel = SkelFinal
+
+
+@morph_schema
+class ContactSitesApprox(tables.ContactSitesApproxTemplate):
+    _tol_nm = 54.0
+    tab_skel = Skel
+
+
+@morph_schema
+class ContactSitesMesh(tables.ContactSitesMeshTemplate):
+    _aspect_max: float = 6.0
+    _roundness_min: float = 0.25
+    _normal_opposition_max: float = -0.2
+    _faces_min: int = 3
+    _normal_dispersion_max: float = 0.8
+    tab_skel = Skel
+    tab_mesh = Mesh
