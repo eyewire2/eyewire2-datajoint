@@ -69,8 +69,8 @@ class SpreadsheetCellTemplate(dj.Computed):
         status_alt = NULL: varchar(31)  # Raw label from the spreadsheet
         req_review = NULL: varchar(31)  # Review status from the spreadsheet
         ais = NULL : enum('Annotated', 'No Axon', 'AC', 'N/A')  # Whether the axon initial segment was annotated
-        cellclass = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia')  # Whether the axon initial segment was annotated
-        cellclass_alt = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia')  # Whether the axon initial segment was annotated
+        cellclass = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Other')
+        cellclass_alt = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Other')
         celltype = NULL: varchar(63)  # Raw label from the spreadsheet
         celltype_conf = NULL: varchar(8)  # Confidence in the celltype label
         ew2type = NULL: varchar(31)  # Raw label from the spreadsheet
@@ -184,7 +184,7 @@ class SpreadsheetCellTemplate(dj.Computed):
             ('nuc',           'nuc_col',           18),
             ('status',        'status_col',        31),
             ('status_alt',    'status_alt_col',    31),
-            ('req_review',    'req_review_col',     8),
+            ('req_review',    'req_review_col',    31),
             ('celltype',      'celltype_col',      63),
             ('celltype_conf', 'celltype_conf_col',  8),
             ('ew2type',       'ew2type_col',       31),
