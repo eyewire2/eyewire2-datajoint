@@ -20,7 +20,7 @@ _NG_LINK_PREFIX = (
 # Neuroglancer state helpers (module-level, private)
 # ---------------------------------------------------------------------------
 
-def _build_cells_layer(state_template, cell_ids, cell_colors, layer_name):
+def _build_cells_layer(state_template, cell_ids, cell_colors, layer_name, visible=True):
     """
     Build a segmentation layer containing all cells, each with its own colour.
 
@@ -40,7 +40,7 @@ def _build_cells_layer(state_template, cell_ids, cell_colors, layer_name):
     layer["segments"] = str_ids
     layer["segmentColors"] = dict(zip(str_ids, cell_colors))
     layer["name"] = layer_name
-    layer["visible"] = True
+    layer["visible"] = visible
     return layer
 
 
@@ -84,7 +84,7 @@ def _build_annotations_layer(centers_nm, descriptions, voxel_size_nm, layer_name
 # Base class
 # ---------------------------------------------------------------------------
 
-class _ContactSitesBase(dj.Computed):
+class _ContactSitesBase(dj.Manual):
     database = ""
 
     # Subclasses set this to convert stored `areas` to µm² for plotting.
@@ -96,7 +96,7 @@ class _ContactSitesBase(dj.Computed):
     _client = None
 
     # Neuroglancer template state ID and voxel size.
-    _ng_state_id: int = 6631492699553792
+    _ng_state_id: int = 5261085937500160
     _voxel_size_nm: np.ndarray = np.array([16, 16, 40])
 
     @property
@@ -122,6 +122,7 @@ class _ContactSitesBase(dj.Computed):
         """Load skeleton in µm (required by sk.pair functions)."""
         skel = sk.io.load_npz(path)
         skel.convert_unit(target_unit="um")
+
         return skel
 
     # ------------------------------------------------------------------
@@ -134,18 +135,20 @@ class _ContactSitesBase(dj.Computed):
             partner, partner_skel_file, centers (nm), areas (stored units), total_area (µm²)
         Returns (None, []) if no contacts are found.
         """
-        joined = self._tab_skel1() * self._tab_skel2() * self
+        joined = (self & {"cell1": cell} & "n_sites > 0") * self._tab_skel1() * self._tab_skel2()
         if restriction is not None:
             joined = joined & restriction
 
         entries = []
         target_skel_file = None
 
-        rows_as1 = (joined & {"cell1": cell}).fetch(
+        rows_as1 = joined.fetch(
             "cell2", "skel_file1", "skel_file2", "centers", "areas", "total_area",
             as_dict=True,
         )
         for r in rows_as1:
+            if len(r["centers"]) == 0:
+                continue
             if target_skel_file is None:
                 target_skel_file = r["skel_file1"]
             entries.append(dict(
@@ -156,11 +159,13 @@ class _ContactSitesBase(dj.Computed):
                 total_area=r["total_area"],
             ))
 
-        rows_as2 = (joined & {"cell2": cell}).fetch(
+        rows_as2 = (joined & {"cell2": cell} & "n_sites > 0").fetch(
             "cell1", "skel_file1", "skel_file2", "centers", "areas", "total_area",
             as_dict=True,
         )
         for r in rows_as2:
+            if len(r["centers"]) == 0:
+                continue
             if target_skel_file is None:
                 target_skel_file = r["skel_file2"]
             entries.append(dict(
@@ -172,6 +177,46 @@ class _ContactSitesBase(dj.Computed):
             ))
 
         return target_skel_file, entries
+
+    # ------------------------------------------------------------------
+    # Colour helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _angle_colors(target_soma_xy, partner_soma_xys, cmap_name="hsv"):
+        """
+        Map each partner to a colour based on its XY angle w.r.t. the target soma.
+
+        Parameters
+        ----------
+        target_soma_xy : array-like, shape (2,)
+            XY position of the target cell's soma (any unit, must match partners).
+        partner_soma_xys : array-like, shape (N, 2)
+            XY positions of partner somas.
+        cmap_name : str
+            Name of a cyclic matplotlib colormap (default ``"hsv"``).
+
+        Returns
+        -------
+        rgba_colors : list[tuple]
+            RGBA tuples (one per partner).
+        hex_colors : list[str]
+            Hex colour strings (one per partner).
+        angles_deg : np.ndarray
+            Angles in degrees [0, 360) (one per partner).
+        """
+        target = np.asarray(target_soma_xy, dtype=float)
+        partners = np.atleast_2d(partner_soma_xys).astype(float)
+        dx = partners[:, 0] - target[0]
+        dy = partners[:, 1] - target[1]
+        angles = np.arctan2(dy, dx)          # radians, range [-π, π]
+        angles_01 = (angles + np.pi) / (2 * np.pi)  # → [0, 1)
+
+        cmap = colormaps.get_cmap(cmap_name)
+        rgba_colors = [cmap(a) for a in angles_01]
+        hex_colors = [mcolors.to_hex(c) for c in rgba_colors]
+        angles_deg = np.degrees(angles) % 360
+        return rgba_colors, hex_colors, angles_deg
 
     # ------------------------------------------------------------------
     # Plotting helpers
@@ -187,8 +232,39 @@ class _ContactSitesBase(dj.Computed):
             zorder=5, label=label,
         )
 
-    def plot1(self, key=None):
-        """Plot the two skeletons and their pairwise contact sites."""
+    @staticmethod
+    def _compute_data_lims(node_arrays_um, centers_nm=None, plane="xy", pad_um=20.0):
+        """
+        Return ``(xlim, ylim)`` covering all skeleton nodes and contact-site centres.
+
+        Parameters
+        ----------
+        node_arrays_um : list of np.ndarray, shape (N, 3)
+            Skeleton node coordinates in µm.
+        centers_nm : np.ndarray | None
+            Contact-site centres in nm; converted to µm internally.
+        plane : str
+            ``"xy"`` or ``"xz"``.
+        pad_um : float
+            Padding added on each side of the bounding box (µm).
+        """
+        dim0, dim1 = {"xy": (0, 1), "xz": (0, 2)}[plane]
+        all_pts = np.vstack(node_arrays_um)
+        if centers_nm is not None and len(centers_nm) > 0:
+            all_pts = np.vstack([all_pts, np.asarray(centers_nm) * 1e-3])
+        xlim = (all_pts[:, dim0].min() - pad_um, all_pts[:, dim0].max() + pad_um)
+        ylim = (all_pts[:, dim1].min() - pad_um, all_pts[:, dim1].max() + pad_um)
+        return xlim, ylim
+
+    def plot1(self, key=None, planes=("xy",)):
+        """Plot the two skeletons and their pairwise contact sites.
+
+        Parameters
+        ----------
+        planes : tuple[str]
+            Which projection planes to show. Each element must be ``"xy"`` or
+            ``"xz"``. Defaults to ``("xy",)``.
+        """
         if key is None:
             key = np.random.choice(self.fetch("KEY"))
 
@@ -201,13 +277,23 @@ class _ContactSitesBase(dj.Computed):
         centers_nm, areas = (self & key).fetch1("centers", "areas")
         areas_um2 = areas * self._area_to_um2
 
-        fig, axs = plt.subplots(1, 2, figsize=(14, 6))
+        n_planes = len(planes)
+        fig, axs = plt.subplots(1, n_planes, figsize=(12, 12))
+        if n_planes == 1:
+            axs = [axs]
 
-        for plane, ax in zip(("xy", "xz"), axs):
-            sk.plot.projection(ax=ax, skel=skel1, plane=plane, draw_skel=True, circle_alpha=0.0)
-            sk.plot.projection(ax=ax, skel=skel2, plane=plane, draw_skel=True, circle_alpha=0.0)
-            self._scatter_sites(ax, centers_nm, areas_um2, plane,
-                                color="tab:orange", label="contact sites")
+        for plane, ax in zip(planes, axs):
+            sk.plot.projection(ax=ax, skel=skel1, plane=plane, color_by='ntype', skel_cmap=["tab:blue"]*8, circle_alpha=0.5, draw_skel=True)
+            sk.plot.projection(ax=ax, skel=skel2, plane=plane, color_by='ntype', skel_cmap=["tab:green"]*8, circle_alpha=0.5, draw_skel=True)
+
+            self._scatter_sites(ax, centers_nm, areas_um2, plane, color="red", label="contact sites")
+
+            xlim, ylim = self._compute_data_lims(
+                [skel1.nodes[skel1.ntype!=2], skel2.nodes[skel2.ntype!=2]],
+                centers_nm=centers_nm, plane=plane
+            )
+            ax.set_xlim(xlim)
+            ax.set_ylim(ylim)
             ax.set_aspect("equal", "box")
             ax.set_title(f"{plane.upper()} — {len(centers_nm)} sites, "
                          f"total {areas_um2.sum():.2f} µm²")
@@ -222,11 +308,13 @@ class _ContactSitesBase(dj.Computed):
         plt.show()
         return fig, axs
 
-    def plot_contacts_to_cell(self, cell, restriction=None):
+    def plot_contacts_to_cell(self, cell, restriction=None, planes=("xy",)):
         """
         Plot all partner cells that have contact sites with `cell`.
 
-        The target cell is drawn in black; each partner gets a distinct colour.
+        The target cell is drawn in gray; each partner is coloured by the XY
+        angle from the target soma to the partner soma (cyclic ``hsv`` colormap),
+        so that direction selectivity can be read from the hue.
         Contact-site scatter points are coloured to match their partner and sized
         proportionally to area.
 
@@ -237,6 +325,9 @@ class _ContactSitesBase(dj.Computed):
         restriction : dict | str | None
             Optional extra DataJoint restriction applied before querying
             (e.g. ``{"skel_kws_id1": 1, "skel_kws_id2": 1}``).
+        planes : tuple[str]
+            Which projection planes to show. Each element must be ``"xy"`` or
+            ``"xz"``. Defaults to ``("xy",)``.
         """
         target_skel_file, entries = self._collect_entries(cell, restriction)
 
@@ -246,28 +337,45 @@ class _ContactSitesBase(dj.Computed):
 
         target_skel = self._load_skel(target_skel_file)
 
-        cmap = colormaps.get_cmap("tab10")
-        colors = [cmap(i % 10) for i in range(len(entries))]
+        # Pre-load partner skeletons once so they can be reused across planes
+        # and to collect node arrays for data-limit computation.
+        partner_skels = [self._load_skel(e["partner_skel_file"])
+                         for e in entries]
 
-        fig, axs = plt.subplots(1, 2, figsize=(14, 6))
+        # Angle-based cyclic colouring (soma → partner direction in XY)
+        target_soma_xy = target_skel.soma.center[:2]
+        partner_soma_xys = np.array([s.soma.center[:2] for s in partner_skels])
+        colors, _, _ = self._angle_colors(target_soma_xy, partner_soma_xys)
 
-        for plane, ax in zip(("xy", "xz"), axs):
-            sk.plot.projection(
-                ax=ax, skel=target_skel, plane=plane,
-                draw_skel=True, circle_alpha=0.0,
-                skel_color="black",
-            )
+        all_node_arrays = [target_skel.nodes[target_skel.ntype!=2]] + [s.nodes[s.ntype!=2] for s in partner_skels]
+        all_centers_nm = np.vstack([e["centers"] for e in entries])
 
-            for entry, color in zip(entries, colors):
-                partner_skel = self._load_skel(entry["partner_skel_file"])
+        n_planes = len(planes)
+        fig, axs = plt.subplots(1, n_planes, figsize=(12, 12))
+        if n_planes == 1:
+            axs = [axs]
+
+        for plane, ax in zip(planes, axs):
+            for entry, color, partner_skel in zip(entries, colors, partner_skels):
                 sk.plot.projection(
                     ax=ax, skel=partner_skel, plane=plane,
-                    draw_skel=True, circle_alpha=0.0,
-                    skel_color=color,
+                    draw_skel=True, circle_alpha=0.2,
+                    color_by='ntype', skel_cmap=[color] * 8,
                 )
                 areas_um2 = entry["areas"] * self._area_to_um2
                 self._scatter_sites(ax, entry["centers"], areas_um2, plane, color=color)
 
+            sk.plot.projection(
+                ax=ax, skel=target_skel, plane=plane,
+                draw_skel=True, circle_alpha=0.5,
+                color_by='ntype', skel_cmap='gray',
+            )
+
+            xlim, ylim = self._compute_data_lims(
+                all_node_arrays, centers_nm=all_centers_nm, plane=plane
+            )
+            ax.set_xlim(xlim)
+            ax.set_ylim(ylim)
             ax.set_aspect("equal", "box")
             ax.set_xlabel(f"{plane[0]} (µm)")
             ax.set_ylabel(f"{plane[1]} (µm)")
@@ -284,9 +392,9 @@ class _ContactSitesBase(dj.Computed):
             markerfacecolor="black", markersize=8,
             label=f"cell {cell}  (target)",
         ))
-        axs[0].legend(handles=handles, loc="upper right", fontsize=7, framealpha=0.8)
-        axs[0].set_title(f"XY — {len(entries)} partner(s)")
-        axs[1].set_title("XZ")
+        axs[-1].legend(handles=handles, loc="upper left", fontsize=7, framealpha=0.8, bbox_to_anchor=(1, 1))
+        for ax, plane in zip(axs, planes):
+            ax.set_title(f"{plane.upper()} — {len(entries)} partner(s)")
         fig.suptitle(f"Contacts to cell {cell}", fontsize=11)
         plt.tight_layout()
         plt.show()
@@ -297,8 +405,12 @@ class _ContactSitesBase(dj.Computed):
         Build and upload a neuroglancer state showing `cell` and all partner cells
         that have recorded contact sites with it.
 
-        The target cell is shown in gray; each partner cell gets a distinct tab10
-        colour. All contact-site centres are shown as a point-annotation layer.
+        The target cell is shown in gray (layer ``"Target"``).  Each partner gets
+        its own segmentation layer (``"C0"``, ``"C1"``, …) coloured by the XY
+        angle from the target soma to the partner soma using a cyclic colormap,
+        so that direction selectivity can be read from the hue.  Each partner
+        also gets a matching point-annotation layer (``"aC0"``, ``"aC1"``, …)
+        showing its contact-site centres.
 
         Requires ``_client`` to be set on the concrete table class.
 
@@ -326,45 +438,55 @@ class _ContactSitesBase(dj.Computed):
             print(f"No contact sites found for cell {cell}.")
             return None
 
-        # --- Assign colours -------------------------------------------
-        cmap = colormaps.get_cmap("tab10")
-        partner_hex_colors = [
-            mcolors.to_hex(cmap(i % 10)) for i in range(len(entries))
-        ]
-        target_hex_color = "#808080"
+        # --- Load skeletons for soma positions ------------------------
+        target_skel = self._load_skel(
+            self._collect_entries(cell, restriction)[0]
+        )
+        partner_skels = [self._load_skel(e["partner_skel_file"]) for e in entries]
 
-        all_cell_ids = [cell] + [e["partner"] for e in entries]
-        all_hex_colors = [target_hex_color] + partner_hex_colors
+        # --- Angle-based cyclic colouring -----------------------------
+        target_soma_xy = target_skel.soma.center[:2]
+        partner_soma_xys = np.array([s.soma.center[:2] for s in partner_skels])
+        _, partner_hex_colors, _ = self._angle_colors(target_soma_xy, partner_soma_xys)
+        target_hex_color = "#E8E8E8"
 
-        # --- Build state ----------------------------------------------
+        # --- Build state — one layer per cell -------------------------
         state = self._client.state.get_state_json(self._ng_state_id)
 
-        cells_layer = _build_cells_layer(
+        # Target cell
+        target_layer = _build_cells_layer(
             state_template=state,
-            cell_ids=all_cell_ids,
-            cell_colors=all_hex_colors,
-            layer_name=f"cell {cell} + contacts",
+            cell_ids=[cell],
+            cell_colors=[target_hex_color],
+            layer_name="Target",
         )
-        state["layers"].append(cells_layer)
+        state["layers"].append(target_layer)
 
-        # Collect all contact-site centres and per-site descriptions
-        all_centers_nm = []
-        all_descriptions = []
-        for entry in entries:
+        # Partner cells + per-partner annotation layers
+        for i, (entry, hex_color) in enumerate(zip(entries, partner_hex_colors)):
+            # Segmentation layer
+            partner_layer = _build_cells_layer(
+                state_template=state,
+                cell_ids=[entry["partner"]],
+                cell_colors=[hex_color],
+                layer_name=f"C{i}",
+                visible=False,
+            )
+            state["layers"].append(partner_layer)
+
+            # Annotation layer for this partner's contact sites
             areas_um2 = entry["areas"] * self._area_to_um2
-            for pos, area in zip(entry["centers"], areas_um2):
-                all_centers_nm.append(pos)
-                all_descriptions.append(
-                    f"partner: {entry['partner']} | {area:.3f} µm²"
-                )
-
-        ann_layer = _build_annotations_layer(
-            centers_nm=np.array(all_centers_nm),
-            descriptions=all_descriptions,
-            voxel_size_nm=self._voxel_size_nm,
-            layer_name="contact sites",
-        )
-        state["layers"].append(ann_layer)
+            descriptions = [
+                f"partner: {entry['partner']} | {a:.3f} µm²" for a in areas_um2
+            ]
+            ann_layer = _build_annotations_layer(
+                centers_nm=np.asarray(entry["centers"]),
+                descriptions=descriptions,
+                voxel_size_nm=self._voxel_size_nm,
+                layer_name=f"aC{i}",
+            )
+            ann_layer["annotationColor"] = hex_color
+            state["layers"].append(ann_layer)
 
         # --- Upload and return link -----------------------------------
         new_id = self._client.state.upload_state_json(state)
@@ -397,8 +519,8 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
     @property
     def definition(self):
         return f"""
-        -> self._tab_skel1()
-        -> self._tab_skel2()
+        -> self.tab_skel.proj(cell1="cell", skel_kws_id1="skel_kws_id", skel_file1="skel_file")
+        -> self.tab_skel.proj(cell2="cell", skel_kws_id2="skel_kws_id", skel_file2="skel_file")
         ---
         n_seeds     : int           # contact seeds found from skeleton pair
         n_sites     : int           # contact sites after approximation
@@ -407,10 +529,16 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
         areas       : longblob      # (N,) contact site areas in µm²
         """
 
-    def make(self, key):
-        skel_file1, skel_file2 = (self._tab_skel1() * self._tab_skel2() & key).fetch1(
-            "skel_file1", "skel_file2"
-        )
+    def add1(self, key1, key2):
+        skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
+        skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
+
+        key = key1
+        key.update(key2)
+
+        if len(self & key) != 0:
+            return
+
         skel1 = self._load_skel(skel_file1)  # µm
         skel2 = self._load_skel(skel_file2)  # µm
 
@@ -498,8 +626,8 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
     @property
     def definition(self):
         return f"""
-        -> self._tab_skel1()
-        -> self._tab_skel2()
+        -> self.tab_skel.proj(cell1="cell", skel_kws_id1="skel_kws_id", skel_file1="skel_file")
+        -> self.tab_skel.proj(cell2="cell", skel_kws_id2="skel_kws_id", skel_file2="skel_file")
         ---
         n_seeds     : int           # contact seeds found from skeleton pair
         n_sites_raw : int           # contact sites before quality filtering
@@ -518,13 +646,18 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             normal_dispersion_max=self._normal_dispersion_max,
         )
 
-    def make(self, key):
-        skel_file1, skel_file2 = (self._tab_skel1() * self._tab_skel2() & key).fetch1(
-            "skel_file1", "skel_file2"
-        )
-        mesh_file1, mesh_file2 = (self._tab_mesh1() * self._tab_mesh2() & key).fetch1(
-            "mesh_file1", "mesh_file2"
-        )
+    def add1(self, key1, key2):
+        skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
+        skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
+
+        key = key1
+        key.update(key2)
+
+        if len(self & key) != 0:
+            return
+
+        mesh_file1 = (self._tab_mesh1() & key1).fetch1("mesh_file1")
+        mesh_file2 = (self._tab_mesh2() & key2).fetch1("mesh_file2")
 
         skel1 = self._load_skel(skel_file1)  # µm
         skel2 = self._load_skel(skel_file2)  # µm

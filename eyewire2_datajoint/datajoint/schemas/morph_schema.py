@@ -276,16 +276,18 @@ class HitsEdge(tables.HitsEdgeTemplate):
 
 @morph_schema
 class ContactSitesApprox(tables.ContactSitesApproxTemplate):
+    _client = cave_client
     _tol_nm = 54.0
     tab_skel = Skel
 
 
 @morph_schema
 class ContactSitesMesh(tables.ContactSitesMeshTemplate):
-    _aspect_max: float = 6.0
-    _roundness_min: float = 0.25
-    _normal_opposition_max: float = -0.2
-    _faces_min: int = 3
-    _normal_dispersion_max: float = 0.8
+    _client = cave_client
+    _aspect_max = 6.0
+    _roundness_min = 0.25
+    _normal_opposition_max = -0.2
+    _faces_min = 3
+    _normal_dispersion_max = 0.8
     tab_skel = Skel
     tab_mesh = Mesh
