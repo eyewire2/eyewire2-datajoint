@@ -100,6 +100,18 @@ class Skel(tables.SkelTemplate):
 
 
 @morph_schema
+class RawDensityPolarParams(tables.DensityPolarParamsTemplate):
+    pass
+
+
+@morph_schema
+class RawDensityPolar(tables.DensityPolarTemplate):
+    _metric = 'histogram'
+    tab_polar_dens_params = RawDensityPolarParams
+    tab_skel_final = Skel
+
+
+@morph_schema
 class AxonStemCoord(tables.AxonStemCoordTemplate):
     _cv = cv
     _client = cave_client

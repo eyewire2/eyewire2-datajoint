@@ -1,0 +1,61 @@
+"""
+Cross-schema contact computation.
+
+This schema computes contact sites between cells that live in *different*
+schemas — for example, postsynaptic cells from ``bc_schema`` and
+presynaptic cells from ``sac_schema``.
+
+Convention
+----------
+cell1 : local schema cell  (bc_schema — target / postsynaptic)
+cell2 : other schema cell  (sac_schema   — partner / presynaptic)
+"""
+
+import datajoint as dj
+
+from eyewire2_datajoint.datajoint import tables
+
+# -- Import concrete tables from the two schemas we bridge -----------------
+from eyewire2_datajoint.datajoint.schemas.morph_schema import (
+    Skel,
+    Mesh,
+    cave_client,
+)
+from eyewire2_datajoint.datajoint.schemas.bc_schema import (
+    Skel as BcSkel,
+    Mesh as BcMesh,
+)
+
+cross_schema = dj.Schema()
+
+
+# --------------------------------------------------------------------------
+# Approximate (skeleton-only) contact sites
+# --------------------------------------------------------------------------
+
+@cross_schema
+class CrossContactSitesApprox(tables.CrossContactSitesApproxTemplate):
+    _client = cave_client
+    _tol_nm = 54.0
+    tab_skel1 = Skel   # local  (postsynaptic)
+    tab_skel2 = BcSkel      # other  (presynaptic)
+
+
+# --------------------------------------------------------------------------
+# Mesh-based contact sites
+# --------------------------------------------------------------------------
+
+@cross_schema
+class CrossContactSitesMesh(tables.CrossContactSitesMeshTemplate):
+    _client = cave_client
+    _aspect_max = 6.0
+    _roundness_min = 0.25
+    _normal_opposition_max = -0.2
+    _faces_min = 3
+    _normal_dispersion_max = 0.8
+    tab_skel1 = Skel    # local  (postsynaptic)
+    tab_skel2 = BcSkel      # other  (presynaptic)
+    tab_mesh1 = Mesh    # local
+    tab_mesh2 = BcMesh      # other
+
+

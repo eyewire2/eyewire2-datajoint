@@ -529,7 +529,7 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
         areas       : longblob      # (N,) contact site areas in µm²
         """
 
-    def add1(self, key1, key2):
+    def add1(self, key1, key2, add_if_empty=True):
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
         skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
 
@@ -543,7 +543,8 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
         skel2 = self._load_skel(skel_file2)  # µm
 
         seeds = sk.pair.find_contact_seeds(skel1, skel2)
-        if len(seeds.pos) == 0:
+
+        if not add_if_empty and len(seeds.pos) == 0:
             return
 
         approx = sk.pair.approximate_contact_sites(
@@ -553,20 +554,21 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
             area_unit="um^2",
         )
 
-        if len(approx.area_A) == 0:
+        if not add_if_empty and len(approx.area_A) == 0:
             return
 
         # approx.center is in µm → convert to nm for storage
         centers_nm = approx.center * 1e3
 
-        self.insert1(dict(
+        row = dict(
             **key,
             n_seeds=len(seeds.pos),
             n_sites=len(approx.area_A),
             total_area=float(approx.area_A.sum()),
             centers=centers_nm.astype(np.float32),
             areas=approx.area_A.astype(np.float32),
-        ))
+        )
+        self.insert1(row)
 
 
 # ---------------------------------------------------------------------------
@@ -646,14 +648,14 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             normal_dispersion_max=self._normal_dispersion_max,
         )
 
-    def add1(self, key1, key2):
+    def add1(self, key1, key2, add_if_empty=True):
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
         skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
 
         key = key1
         key.update(key2)
 
-        if len(self & key) != 0:
+        if not add_if_empty and len(self & key) != 0:
             return
 
         mesh_file1 = (self._tab_mesh1() & key1).fetch1("mesh_file1")
@@ -673,7 +675,7 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
         sites = sk.pair.map_contact_sites(mesh1, mesh2, seeds.pos * 1e3)
         n_sites_raw = len(sites.area_A)
 
-        if n_sites_raw == 0:
+        if not add_if_empty and n_sites_raw == 0:
             return
 
         sites_with_stats = sk.pair.compute_contact_stats(mesh1, mesh2, sites)
@@ -700,3 +702,188 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             centers=centers_nm.astype(np.float32),
             areas=sites_filtered.area_A.astype(np.float32),
         ))
+
+
+# ===========================================================================
+# Cross-schema variants
+# ===========================================================================
+# The templates above assume both cells live in the *same* schema (single
+# ``tab_skel`` / ``tab_mesh``).  The "Cross" variants below support
+# directional pairs where cell1 comes from one schema and cell2 from another
+# (e.g. postsynaptic cells in the local schema, presynaptic cells from a
+# different layer).
+#
+# Convention:  cell1 = local schema  ("target")
+#              cell2 = other schema  ("partner / presynaptic")
+# ===========================================================================
+
+
+# ---------------------------------------------------------------------------
+# Cross-schema base
+# ---------------------------------------------------------------------------
+
+class _CrossContactSitesBase(_ContactSitesBase):
+    """
+    Base for cross-schema contact tables where cell1 and cell2 come from
+    different schemas (e.g. postsynaptic and presynaptic layers).
+
+    Pairs are directional: cell1 is always from the *local* schema
+    (``tab_skel1``), cell2 from the *other* schema (``tab_skel2``).
+    """
+
+    @property
+    @abstractmethod
+    def tab_skel1(self):
+        pass
+
+    @property
+    @abstractmethod
+    def tab_skel2(self):
+        pass
+
+    # Satisfy the base-class abstract ``tab_skel``; default to local table.
+    @property
+    def tab_skel(self):
+        return self.tab_skel1
+
+    # -- projections use separate tables for each side -------------------
+
+    def _tab_skel1(self):
+        return self.tab_skel1.proj(
+            cell1="cell", skel_kws_id1="skel_kws_id", skel_file1="skel_file",
+        )
+
+    def _tab_skel2(self):
+        return self.tab_skel2.proj(
+            cell2="cell", skel_kws_id2="skel_kws_id", skel_file2="skel_file",
+        )
+
+    # -- key_source: directional (no "cell1 < cell2") -------------------
+
+    @property
+    def key_source(self):
+        try:
+            return (self._tab_skel1() * self._tab_skel2()).proj()
+        except (AttributeError, TypeError):
+            pass
+
+    # -- _collect_entries: cell is always cell1 (local schema) -----------
+
+    def _collect_entries(self, cell, restriction=None):
+        """Directional variant: *cell* is always cell1 (local schema).
+
+        Partners are always cell2 (other schema).
+        """
+        joined = (
+            (self & {"cell1": cell} & "n_sites > 0")
+            * self._tab_skel1()
+            * self._tab_skel2()
+        )
+        if restriction is not None:
+            joined = joined & restriction
+
+        entries = []
+        target_skel_file = None
+
+        rows = joined.fetch(
+            "cell2", "skel_file1", "skel_file2",
+            "centers", "areas", "total_area",
+            as_dict=True,
+        )
+        for r in rows:
+            if len(r["centers"]) == 0:
+                continue
+            if target_skel_file is None:
+                target_skel_file = r["skel_file1"]
+            entries.append(dict(
+                partner=r["cell2"],
+                partner_skel_file=r["skel_file2"],
+                centers=r["centers"],
+                areas=r["areas"],
+                total_area=r["total_area"],
+            ))
+
+        return target_skel_file, entries
+
+
+# ---------------------------------------------------------------------------
+# Cross-schema approximate (skeleton-only) template
+# ---------------------------------------------------------------------------
+
+class CrossContactSitesApproxTemplate(_CrossContactSitesBase, ContactSitesApproxTemplate):
+    """
+    Cross-schema skeleton-based (approximate) contact sites.
+
+    Like :class:`ContactSitesApproxTemplate` but cell1 and cell2 come from
+    different schemas.  Provide ``tab_skel1`` (local) and ``tab_skel2``
+    (other schema) instead of a single ``tab_skel``.
+    """
+
+    @property
+    def definition(self):
+        return f"""
+        cell1 : varchar(18)
+        cell2 : varchar(18)
+        skel_kws_id1 : tinyint unsigned
+        skel_kws_id2 : tinyint unsigned
+        ew : tinyint unsigned
+        ---
+        n_seeds     : int           # contact seeds found from skeleton pair
+        n_sites     : int           # contact sites after approximation
+        total_area  : float         # total contact area (µm²)
+        centers     : longblob      # (N, 3) contact site centres in nm
+        areas       : longblob      # (N,) contact site areas in µm²
+        """
+
+
+# ---------------------------------------------------------------------------
+# Cross-schema mesh-based template
+# ---------------------------------------------------------------------------
+
+class CrossContactSitesMeshTemplate(_CrossContactSitesBase, ContactSitesMeshTemplate):
+    """
+    Cross-schema mesh-based contact sites.
+
+    Like :class:`ContactSitesMeshTemplate` but cell1 and cell2 come from
+    different schemas.  Provide ``tab_skel1`` / ``tab_skel2`` and
+    ``tab_mesh1`` / ``tab_mesh2`` instead of single ``tab_skel`` / ``tab_mesh``.
+    """
+
+    @property
+    @abstractmethod
+    def tab_mesh1(self):
+        pass
+
+    @property
+    @abstractmethod
+    def tab_mesh2(self):
+        pass
+
+    # Satisfy the base-class abstract ``tab_mesh``.
+    @property
+    def tab_mesh(self):
+        return self.tab_mesh1
+
+    def _tab_mesh1(self):
+        return self.tab_mesh1.proj(cell1="cell", mesh_file1="mesh_file")
+
+    def _tab_mesh2(self):
+        return self.tab_mesh2.proj(cell2="cell", mesh_file2="mesh_file")
+
+    @property
+    def definition(self):
+        return f"""
+        cell1 : varchar(18)
+        cell2 : varchar(18)
+        skel_kws_id1 : tinyint unsigned
+        skel_kws_id2 : tinyint unsigned
+        ew : tinyint unsigned
+        ---
+        n_seeds     : int           # contact seeds found from skeleton pair
+        n_sites_raw : int           # contact sites before quality filtering
+        n_sites     : int           # contact sites after quality filtering
+        total_area  : float         # total contact area across filtered sites (µm²)
+        centers     : longblob      # (N, 3) contact site centres in nm  (filtered)
+        areas       : longblob      # (N,) contact site areas in nm²  (filtered)
+        """
+
