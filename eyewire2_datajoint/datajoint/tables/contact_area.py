@@ -7,6 +7,7 @@ import numpy as np
 import skeliner as sk
 from matplotlib import pyplot as plt
 from matplotlib import colormaps
+from tqdm.notebook import tqdm
 
 from eyewire2_datajoint.utils.io import load_mesh
 
@@ -400,17 +401,23 @@ class _ContactSitesBase(dj.Manual):
         plt.show()
         return fig, axs
 
-    def neuroglancer_contacts_to_cell(self, cell, restriction=None):
+    def neuroglancer_contacts_to_cell(self, cell, restriction=None, groups=None):
         """
         Build and upload a neuroglancer state showing `cell` and all partner cells
         that have recorded contact sites with it.
 
-        The target cell is shown in gray (layer ``"Target"``).  Each partner gets
-        its own segmentation layer (``"C0"``, ``"C1"``, …) coloured by the XY
-        angle from the target soma to the partner soma using a cyclic colormap,
-        so that direction selectivity can be read from the hue.  Each partner
-        also gets a matching point-annotation layer (``"aC0"``, ``"aC1"``, …)
-        showing its contact-site centres.
+        The target cell is shown in gray (layer ``"Target"``).
+
+        **Default behaviour** (``groups=None``):  Each partner gets its own
+        segmentation layer (``"C0"``, ``"C1"``, …) coloured by the XY angle
+        from the target soma to the partner soma using a cyclic colormap.
+        Each partner also gets a matching point-annotation layer
+        (``"aC0"``, ``"aC1"``, …) showing its contact-site centres.
+
+        **Grouped behaviour** (``groups`` provided):  Partners are grouped by
+        the supplied mapping.  Each group gets one segmentation layer (named
+        after the group) and one annotation layer (``"a<group>"``), all
+        sharing a single colour per group drawn from a qualitative colormap.
 
         Requires ``_client`` to be set on the concrete table class.
 
@@ -420,6 +427,11 @@ class _ContactSitesBase(dj.Manual):
             Primary key value of the target cell.
         restriction : dict | str | None
             Optional extra DataJoint restriction (same as in plot_contacts_to_cell).
+        groups : dict[int, str] | None
+            Optional mapping of partner cell IDs to group names.  When
+            provided, partners that share the same group name are merged into
+            a single neuroglancer layer coloured uniformly.  Partners not
+            present in the dict are collected into an ``"other"`` group.
 
         Returns
         -------
@@ -438,19 +450,9 @@ class _ContactSitesBase(dj.Manual):
             print(f"No contact sites found for cell {cell}.")
             return None
 
-        # --- Load skeletons for soma positions ------------------------
-        target_skel = self._load_skel(
-            self._collect_entries(cell, restriction)[0]
-        )
-        partner_skels = [self._load_skel(e["partner_skel_file"]) for e in entries]
-
-        # --- Angle-based cyclic colouring -----------------------------
-        target_soma_xy = target_skel.soma.center[:2]
-        partner_soma_xys = np.array([s.soma.center[:2] for s in partner_skels])
-        _, partner_hex_colors, _ = self._angle_colors(target_soma_xy, partner_soma_xys)
         target_hex_color = "#E8E8E8"
 
-        # --- Build state — one layer per cell -------------------------
+        # --- Build state ----------------------------------------------
         state = self._client.state.get_state_json(self._ng_state_id)
 
         # Target cell
@@ -462,31 +464,96 @@ class _ContactSitesBase(dj.Manual):
         )
         state["layers"].append(target_layer)
 
-        # Partner cells + per-partner annotation layers
-        for i, (entry, hex_color) in enumerate(zip(entries, partner_hex_colors)):
-            # Segmentation layer
-            partner_layer = _build_cells_layer(
-                state_template=state,
-                cell_ids=[entry["partner"]],
-                cell_colors=[hex_color],
-                layer_name=f"C{i}",
-                visible=False,
-            )
-            state["layers"].append(partner_layer)
+        if groups is not None:
+            # ---- Grouped mode ----------------------------------------
+            # Organise entries by group name
+            grouped: dict[str, list[dict]] = {}
+            for entry in entries:
+                gname = groups.get(entry["partner"], "other")
+                grouped.setdefault(gname, []).append(entry)
 
-            # Annotation layer for this partner's contact sites
-            areas_um2 = entry["areas"] * self._area_to_um2
-            descriptions = [
-                f"partner: {entry['partner']} | {a:.3f} µm²" for a in areas_um2
-            ]
-            ann_layer = _build_annotations_layer(
-                centers_nm=np.asarray(entry["centers"]),
-                descriptions=descriptions,
-                voxel_size_nm=self._voxel_size_nm,
-                layer_name=f"aC{i}",
+            # One distinct colour per group (qualitative tab10 palette)
+            group_names = list(grouped.keys())
+            cmap = colormaps.get_cmap("tab10")
+            group_colors = {
+                name: mcolors.to_hex(cmap(i % cmap.N))
+                for i, name in enumerate(group_names)
+            }
+
+            for gname in group_names:
+                g_entries = grouped[gname]
+                hex_color = group_colors[gname]
+
+                # Segmentation layer with all cells in this group
+                g_cell_ids = [e["partner"] for e in g_entries]
+                g_cell_colors = [hex_color] * len(g_cell_ids)
+                seg_layer = _build_cells_layer(
+                    state_template=state,
+                    cell_ids=g_cell_ids,
+                    cell_colors=g_cell_colors,
+                    layer_name=gname,
+                    visible=False,
+                )
+                state["layers"].append(seg_layer)
+
+                # Annotation layer with all contact sites in this group
+                all_centers = []
+                all_descriptions = []
+                for e in g_entries:
+                    areas_um2 = e["areas"] * self._area_to_um2
+                    all_centers.append(np.asarray(e["centers"]))
+                    all_descriptions.extend(
+                        f"partner: {e['partner']} | {a:.3f} µm²"
+                        for a in areas_um2
+                    )
+                all_centers = np.vstack(all_centers)
+
+                ann_layer = _build_annotations_layer(
+                    centers_nm=all_centers,
+                    descriptions=all_descriptions,
+                    voxel_size_nm=self._voxel_size_nm,
+                    layer_name=f"a{gname}",
+                )
+                ann_layer["annotationColor"] = hex_color
+                state["layers"].append(ann_layer)
+
+        else:
+            # ---- Per-partner mode (original behaviour) ---------------
+            # Load skeletons for soma positions
+            target_skel = self._load_skel(
+                self._collect_entries(cell, restriction)[0]
             )
-            ann_layer["annotationColor"] = hex_color
-            state["layers"].append(ann_layer)
+            partner_skels = [self._load_skel(e["partner_skel_file"]) for e in entries]
+
+            # Angle-based cyclic colouring
+            target_soma_xy = target_skel.soma.center[:2]
+            partner_soma_xys = np.array([s.soma.center[:2] for s in partner_skels])
+            _, partner_hex_colors, _ = self._angle_colors(target_soma_xy, partner_soma_xys)
+
+            for i, (entry, hex_color) in enumerate(zip(entries, partner_hex_colors)):
+                # Segmentation layer
+                partner_layer = _build_cells_layer(
+                    state_template=state,
+                    cell_ids=[entry["partner"]],
+                    cell_colors=[hex_color],
+                    layer_name=f"C{i}",
+                    visible=False,
+                )
+                state["layers"].append(partner_layer)
+
+                # Annotation layer for this partner's contact sites
+                areas_um2 = entry["areas"] * self._area_to_um2
+                descriptions = [
+                    f"partner: {entry['partner']} | {a:.3f} µm²" for a in areas_um2
+                ]
+                ann_layer = _build_annotations_layer(
+                    centers_nm=np.asarray(entry["centers"]),
+                    descriptions=descriptions,
+                    voxel_size_nm=self._voxel_size_nm,
+                    layer_name=f"aC{i}",
+                )
+                ann_layer["annotationColor"] = hex_color
+                state["layers"].append(ann_layer)
 
         # --- Upload and return link -----------------------------------
         new_id = self._client.state.upload_state_json(state)
@@ -529,17 +596,15 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
         areas       : longblob      # (N,) contact site areas in µm²
         """
 
-    def add1(self, key1, key2, add_if_empty=True):
-        skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
+    def _add1_core(self, key1, skel1, key2, add_if_empty=True):
+        """Core logic for a single cell1–cell2 pair (skel1 already loaded)."""
         skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
 
-        key = key1
-        key.update(key2)
+        key = {**key1, **key2}
 
         if len(self & key) != 0:
             return
 
-        skel1 = self._load_skel(skel_file1)  # µm
         skel2 = self._load_skel(skel_file2)  # µm
 
         seeds = sk.pair.find_contact_seeds(skel1, skel2)
@@ -569,6 +634,29 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
             areas=approx.area_A.astype(np.float32),
         )
         self.insert1(row)
+
+    def add1(self, key1, key2, add_if_empty=True):
+        skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
+        skel1 = self._load_skel(skel_file1)
+        self._add1_core(key1, skel1, key2, add_if_empty=add_if_empty)
+
+    def add(self, key1, key2s, add_if_empty=True):
+        """Batch variant of :meth:`add1`.
+
+        Parameters
+        ----------
+        key1 : dict
+            Primary-key restriction for cell1 (loaded once).
+        key2s : list[dict]
+            List of primary-key restrictions for cell2.
+        add_if_empty : bool
+            Passed through to the per-pair logic.
+        """
+        skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
+        skel1 = self._load_skel(skel_file1)
+
+        for key2 in tqdm(key2s):
+            self._add1_core(key1, skel1, key2, add_if_empty=add_if_empty)
 
 
 # ---------------------------------------------------------------------------
@@ -648,27 +736,23 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             normal_dispersion_max=self._normal_dispersion_max,
         )
 
-    def add1(self, key1, key2, add_if_empty=True):
-        skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
+    def _add1_core(self, key1, skel1, mesh1, key2, add_if_empty=True):
+        """Core logic for a single cell1–cell2 pair (skel1 and mesh1 already loaded)."""
         skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
 
-        key = key1
-        key.update(key2)
+        key = {**key1, **key2}
 
         if not add_if_empty and len(self & key) != 0:
             return
 
-        mesh_file1 = (self._tab_mesh1() & key1).fetch1("mesh_file1")
         mesh_file2 = (self._tab_mesh2() & key2).fetch1("mesh_file2")
 
-        skel1 = self._load_skel(skel_file1)  # µm
         skel2 = self._load_skel(skel_file2)  # µm
 
         seeds = sk.pair.find_contact_seeds(skel1, skel2)
         if len(seeds.pos) == 0:
             return
 
-        mesh1 = load_mesh(mesh_file1)
         mesh2 = load_mesh(mesh_file2)
 
         # sk.pair.map_contact_sites expects seed positions in nm
@@ -702,6 +786,33 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             centers=centers_nm.astype(np.float32),
             areas=sites_filtered.area_A.astype(np.float32),
         ))
+
+    def add1(self, key1, key2, add_if_empty=True):
+        skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
+        mesh_file1 = (self._tab_mesh1() & key1).fetch1("mesh_file1")
+        skel1 = self._load_skel(skel_file1)
+        mesh1 = load_mesh(mesh_file1)
+        self._add1_core(key1, skel1, mesh1, key2, add_if_empty=add_if_empty)
+
+    def add(self, key1, key2s, add_if_empty=True):
+        """Batch variant of :meth:`add1`.
+
+        Parameters
+        ----------
+        key1 : dict
+            Primary-key restriction for cell1 (skeleton and mesh loaded once).
+        key2s : list[dict]
+            List of primary-key restrictions for cell2.
+        add_if_empty : bool
+            Passed through to the per-pair logic.
+        """
+        skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
+        mesh_file1 = (self._tab_mesh1() & key1).fetch1("mesh_file1")
+        skel1 = self._load_skel(skel_file1)
+        mesh1 = load_mesh(mesh_file1)
+
+        for key2 in tqdm(key2s):
+            self._add1_core(key1, skel1, mesh1, key2, add_if_empty=add_if_empty)
 
 
 # ===========================================================================
