@@ -29,3 +29,4 @@ from .coord import AxonStemCoordTemplate
 from .ribbon_counts import RibbonCountsTemplate
 from .contact_area import ContactSitesApproxTemplate, ContactSitesMeshTemplate
 from .contact_area import CrossContactSitesApproxTemplate, CrossContactSitesMeshTemplate
+from .contact_ribbons import ContactRibbonTemplate

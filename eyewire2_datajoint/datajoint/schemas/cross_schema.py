@@ -67,3 +67,14 @@ class CrossHullOverlap(tables.CrossHullOverlapTemplate):
     tab_hull2 = BcConvexHull     # other schema hull table
 
 
+# --------------------------------------------------------------------------
+# Contact ↔ Ribbon association
+# --------------------------------------------------------------------------
+
+@cross_schema
+class ContactRibbonMesh(tables.ContactRibbonTemplate):
+    """Closest ribbon for each *mesh-based* cross-schema contact site."""
+    _client = cave_client
+    _max_ribbon_dist = 5.0  # µm
+    _ribbon_file = '/gpfs01/berens/data/data/Eyewire2/ribbons/2026-02-24_ribbon_from_ribbon_schema_v3.pickle'
+    tab_contact = CrossContactSitesMesh

@@ -1,3 +1,4 @@
+import warnings
 from abc import abstractmethod
 
 import datajoint as dj
@@ -7,6 +8,8 @@ from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from shapely import Polygon
 from tqdm.notebook import tqdm
+
+from eyewire2_datajoint.utils.color import build_pair_colors
 
 
 class HullOverlapTemplate(dj.Manual):
@@ -65,7 +68,7 @@ class HullOverlapTemplate(dj.Manual):
 
         inter, union = polygon_iou(hull_points1, hull_points2)
 
-        if inter == 0.:
+        if not add_if_empty and inter == 0.:
             return
 
         self.insert1(dict(
@@ -188,14 +191,20 @@ class HullOverlapTemplate(dj.Manual):
 
         plt.show()
 
-    def plot_overlaps_to_cell(self, cell, restriction=None, planes=("xy",)):
+    def plot_overlaps_to_cell(
+            self,
+            cell,
+            restriction=None,
+            draw_partner_skels=False,
+            groups=None,
+            hull_alpha=0.0,
+    ):
         """
-        Plot one cell and all convex hulls with which it overlaps.
+        Plot one cell and all convex hulls with which it overlaps (XY plane).
 
-        The target cell is drawn in gray; each partner is coloured by the XY
-        angle from the target soma to the partner soma (cyclic ``hsv``
-        colormap).  Convex hulls are shown as filled polygons in XY planes;
-        intersection regions are highlighted with increased opacity.
+        By default only the target cell's skeleton is drawn; partner cells
+        are represented by their convex-hull outlines only.  Set
+        *draw_partner_skels* to ``True`` to also render partner skeletons.
 
         Parameters
         ----------
@@ -203,166 +212,164 @@ class HullOverlapTemplate(dj.Manual):
             Primary key value of the target cell.
         restriction : dict | str | None
             Optional extra DataJoint restriction applied before querying.
-        planes : tuple[str]
-            Which projection planes to show.  Each element must be ``"xy"``
-            or ``"xz"``.  Defaults to ``("xy",)``.
+        draw_partner_skels : bool
+            If ``True``, draw skeletons for every partner cell in addition
+            to their hulls.  Defaults to ``False`` (hull outlines only).
+        groups : dict[str | int, str] | None
+            Optional mapping ``{cell_id: group_name}``.  Cells that share
+            the same group name (typically a cell type) receive the same
+            colour and a single shared legend entry.  When ``None``
+            (default), each partner gets an individual colour derived from
+            its angular position relative to the target soma.
+        hull_alpha : float
+            Face alpha for partner convex-hull polygons.  Defaults to
+            ``0.0`` (outline only, no fill).
 
         Returns
         -------
         fig : matplotlib.figure.Figure | None
-        axs : list[matplotlib.axes.Axes] | None
+        ax : matplotlib.axes.Axes | None
         """
-        # -- Collect all overlap entries involving *cell* -----------------
-        q1 = self & {"cell1": cell}
-        q2 = self & {"cell2": cell}
-        if restriction is not None:
-            q1 = q1 & restriction
-            q2 = q2 & restriction
+        if restriction is None:
+            restriction = {}
 
-        keys1 = q1.fetch("KEY")  # cell is cell1, partner is cell2
-        keys2 = q2.fetch("KEY")  # cell is cell2, partner is cell1
+        tab = self & {"cell1": cell} & restriction & self._tab_hull2()
 
-        if len(keys1) == 0 and len(keys2) == 0:
-            print(f"No hull overlaps found for cell {cell}.")
-            return None, None
+        target_key = (self._tab_hull1() & f"cell1='{cell}'" & restriction).fetch1("KEY")
+        target_key["cell"] = cell
 
-        # -- Load target hull & skeleton ---------------------------------
-        if len(keys1) > 0:
-            ref_key = keys1[0]
-            target_hull = (self._tab_hull1() & ref_key).fetch1("hull_points1")
-            tkey = ref_key.copy()
-            tkey["cell"] = tkey.pop("cell1")
-        else:
-            ref_key = keys2[0]
-            target_hull = (self._tab_hull2() & ref_key).fetch1("hull_points2")
-            tkey = ref_key.copy()
-            tkey["cell"] = tkey.pop("cell2")
-
-        target_skel_file = (self.tab_hull.tab_skel_final & tkey).fetch1("skel_file")
-        target_skel = self.tab_hull().load_skel(target_skel_file)
+        # Get target cell
+        target_skel_file = (self._tab_hull1().tab_skel_final & target_key).fetch1("skel_file")
+        target_skel = self._tab_hull1().load_skel(target_skel_file)
+        target_hull = (self._tab_hull1() & target_key).fetch1("hull_points1")
         target_poly = Polygon(target_hull)
 
-        # -- Load partner hulls & skeletons ------------------------------
-        entries = []
-        for key in keys1:
-            partner_hull = (self._tab_hull2() & key).fetch1("hull_points2")
-            iou = (self & key).fetch1("hulls_iou")
-            pkey = key.copy()
-            pkey["cell"] = pkey.pop("cell2")
-            psf = (self._tab_hull2().tab_skel_final & pkey).fetch1("skel_file")
-            pskel = self.tab_hull().load_skel(psf)
-            entries.append(dict(partner=key["cell2"], hull=partner_hull, skel=pskel, iou=iou))
+        # Load partner cells
+        iou = tab.fetch("hulls_iou")
+        partner_hulls, partner_keys = (self._tab_hull2() & tab).fetch("hull_points2", "KEY")
 
-        for key in keys2:
-            partner_hull = (self._tab_hull1() & key).fetch1("hull_points1")
-            iou = (self & key).fetch1("hulls_iou")
-            pkey = key.copy()
-            pkey["cell"] = pkey.pop("cell1")
-            psf = (self.tab_hull.tab_skel_final & pkey).fetch1("skel_file")
-            pskel = self.tab_hull().load_skel(psf)
-            entries.append(dict(partner=key["cell1"], hull=partner_hull, skel=pskel, iou=iou))
+        partner_entries = []
+        for i, key in enumerate(partner_keys):
+            if draw_partner_skels:
+                pkey = key.copy()
+                pkey["cell"] = key["cell2"]
+                partner_skel_file = (self._tab_hull2().tab_skel_final & pkey).fetch1("skel_file")
+                partner_skel = self._tab_hull2().load_skel(partner_skel_file) if partner_skel_file is not None else None
+            else:
+                partner_skel = None
 
-        # -- Angle-based cyclic colouring (soma → partner in XY) ---------
-        target_soma_xy = target_skel.soma.center[:2]
-        partner_soma_xys = np.array([e["skel"].soma.center[:2] for e in entries])
-        dx = partner_soma_xys[:, 0] - target_soma_xy[0]
-        dy = partner_soma_xys[:, 1] - target_soma_xy[1]
-        angles_01 = (np.arctan2(dy, dx) + np.pi) / (2 * np.pi)
-        cmap = colormaps.get_cmap("hsv")
-        colors = [cmap(a) for a in angles_01]
+            partner_entries.append(dict(partner=key["cell2"], hull=partner_hulls[i], iou=iou[i], skel=partner_skel))
+
+        n_partners = len(partner_entries)
+
+        # -- Warn if too many partner skeletons requested ----------------
+        if draw_partner_skels and n_partners > 10:
+            warnings.warn(
+                f"Drawing skeletons for {n_partners} partner cells — "
+                "this may be slow and produce a cluttered plot. "
+                "Consider using draw_partner_skels=False.",
+                stacklevel=2,
+            )
+
+        # -- Colouring ---------------------------------------------------
+        if groups is not None:
+            colors, _, grouped, group_colors = build_pair_colors(
+                partner_entries, groups=groups,
+            )
+            group_names = list(grouped.keys())
+        else:
+            cmap = colormaps.get_cmap("hsv")
+            colors = [cmap(i / (n_partners - 1)) for i in range(n_partners)]
 
         # -- Collect arrays for axis-limit computation -------------------
-        all_node_arrays = [target_skel.nodes[target_skel.ntype != 2]]
         all_hull_pts = [target_hull]
-        for e in entries:
-            s = e["skel"]
-            all_node_arrays.append(s.nodes[s.ntype != 2])
+        for e in partner_entries:
             all_hull_pts.append(e["hull"])
 
         # -- Plot --------------------------------------------------------
-        n_planes = len(planes)
-        fig, axs = plt.subplots(1, n_planes, figsize=(12, 12))
-        if n_planes == 1:
-            axs = [axs]
+        fig, ax = plt.subplots(1, 1, figsize=(12, 12))
 
-        for plane, ax in zip(planes, axs):
-            # Partner skeletons (+ hulls in XY)
-            for entry, color in zip(entries, colors):
+        # Partner hulls (+ optional skeletons)
+        for entry, color in zip(partner_entries, colors):
+            if draw_partner_skels:
                 sk.plot.projection(
-                    ax=ax, skel=entry["skel"], plane=plane,
+                    ax=ax, skel=entry["skel"], plane="xy",
                     draw_skel=True, circle_alpha=0.2,
                     color_by="ntype", skel_cmap=[color] * 8,
                 )
-                if plane == "xy":
-                    poly = Polygon(entry["hull"])
-                    px, py = poly.exterior.xy
-                    ax.fill(px, py, alpha=0.3, fc=color, ec="black", linewidth=0.5)
-                    # Highlight intersection region
-                    inter_geom = target_poly.intersection(poly)
-                    if not inter_geom.is_empty:
-                        geoms = (
-                            inter_geom.geoms
-                            if inter_geom.geom_type == "MultiPolygon"
-                            else [inter_geom]
-                        )
-                        for geom in geoms:
-                            ix, iy = geom.exterior.xy
-                            ax.fill(ix, iy, alpha=0.5, fc=color, ec="black", linewidth=1)
+            poly = Polygon(entry["hull"])
+            px, py = poly.exterior.xy
 
-            # Target skeleton + hull (drawn on top)
-            sk.plot.projection(
-                ax=ax, skel=target_skel, plane=plane,
-                draw_skel=True, circle_alpha=0.5,
-                color_by="ntype", skel_cmap="gray",
-            )
-            if plane == "xy":
-                tx, ty = target_poly.exterior.xy
-                ax.fill(tx, ty, alpha=0.3, fc="gray", ec="black", linewidth=0.5)
+            if hull_alpha > 0:
+                ax.fill(px, py, fc=color, alpha=hull_alpha, ec="none")
+            ax.plot(px, py, color=color, alpha=1.0, linewidth=2)
 
-            # Axis limits
-            dim0, dim1 = {"xy": (0, 1), "xz": (0, 2)}[plane]
-            all_nodes = np.vstack(all_node_arrays)
-            if plane == "xy":
-                all_hp = np.vstack(all_hull_pts)
-                lo0 = min(all_nodes[:, dim0].min(), all_hp[:, 0].min())
-                hi0 = max(all_nodes[:, dim0].max(), all_hp[:, 0].max())
-                lo1 = min(all_nodes[:, dim1].min(), all_hp[:, 1].min())
-                hi1 = max(all_nodes[:, dim1].max(), all_hp[:, 1].max())
-            else:
-                lo0, hi0 = all_nodes[:, dim0].min(), all_nodes[:, dim0].max()
-                lo1, hi1 = all_nodes[:, dim1].min(), all_nodes[:, dim1].max()
+            # Highlight intersection region
+            inter_geom = target_poly.intersection(poly)
+            if not inter_geom.is_empty:
+                geoms = (
+                    inter_geom.geoms
+                    if inter_geom.geom_type == "MultiPolygon"
+                    else [inter_geom]
+                )
+                for geom in geoms:
+                    ix, iy = geom.exterior.xy
+                    if hull_alpha > 0:
+                        ax.fill(ix, iy, fc=color, alpha=hull_alpha, ec="none")
+                    ax.plot(ix, iy, color=color, alpha=1.0, linewidth=1)
 
-            pad_x, pad_z = 50, 2
-            pad0 = pad_x
-            pad1 = pad_x if plane == "xy" else pad_z
-            ax.set_xlim(lo0 - pad0, hi0 + pad0)
-            ax.set_ylim(lo1 - pad1, hi1 + pad1)
-            ax.set_aspect("equal", "box")
-            ax.set_xlabel(f"{plane[0]} (µm)")
-            ax.set_ylabel(f"{plane[1]} (µm)")
-            ax.set_title(f"{plane.upper()} — {len(entries)} overlapping hull(s)")
+        # Target skeleton + hull (drawn on top)
+        sk.plot.projection(
+            ax=ax, skel=target_skel, plane="xy",
+            draw_skel=True, circle_alpha=0.5,
+            color_by="ntype", skel_cmap="gray",
+        )
+        tx, ty = target_poly.exterior.xy
+        ax.fill(tx, ty, alpha=0.3, fc="gray", ec="black", linewidth=0.5)
+
+        # Axis limits
+        all_hp = np.vstack(all_hull_pts)
+        lo0 = all_hp[:, 0].min()
+        hi0 = all_hp[:, 0].max()
+        lo1 = all_hp[:, 1].min()
+        hi1 = all_hp[:, 1].max()
+
+        pad = 50
+        ax.set_xlim(lo0 - pad, hi0 + pad)
+        ax.set_ylim(lo1 - pad, hi1 + pad)
+        ax.set_aspect("equal", "box")
+        ax.set_xlabel("x (µm)")
+        ax.set_ylabel("y (µm)")
+        ax.set_title(f"XY — {n_partners} overlapping hull(s)")
 
         # -- Legend ------------------------------------------------------
         handles = []
-        for entry, color in zip(entries, colors):
+        if groups is not None:
+            # One legend entry per group
+            for gname in group_names:
+                hex_color = group_colors[gname]
+                g_entries = grouped[gname]
+                mean_iou = np.mean([e["iou"] for e in g_entries])
+                handles.append(plt.Line2D(
+                    [0], [0], marker="o", color="w",
+                    markerfacecolor=hex_color, markersize=8,
+                    label=f"{gname}  (n={len(g_entries)}, mean IoU={mean_iou:.4f})",
+                ))
+
             handles.append(plt.Line2D(
                 [0], [0], marker="o", color="w",
-                markerfacecolor=color, markersize=8,
-                label=f"cell {entry['partner']}  (IoU={entry['iou']:.4f})",
+                markerfacecolor="gray", markersize=8,
+                label=f"cell {cell}  (target)",
             ))
-        handles.append(plt.Line2D(
-            [0], [0], marker="o", color="w",
-            markerfacecolor="gray", markersize=8,
-            label=f"cell {cell}  (target)",
-        ))
-        axs[-1].legend(
-            handles=handles, loc="upper left", fontsize=7,
-            framealpha=0.8, bbox_to_anchor=(1, 1),
-        )
+
+            ax.legend(
+                handles=handles, loc="upper left", fontsize=7,
+                framealpha=0.8, bbox_to_anchor=(1, 1),
+            )
         fig.suptitle(f"Hull overlaps to cell {cell}", fontsize=11)
         plt.tight_layout()
         plt.show()
-        return fig, axs
+        return fig, ax
 
 
 # ===========================================================================

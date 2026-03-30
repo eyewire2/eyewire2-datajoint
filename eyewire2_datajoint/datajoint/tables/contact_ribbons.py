@@ -1,0 +1,433 @@
+"""
+Contact ↔ Ribbon association table.
+
+For every contact site stored in a cross-schema contact table
+(:class:`CrossContactSitesMeshTemplate` or
+:class:`CrossContactSitesApproxTemplate`), find the closest ribbon synapse
+from a :class:`RibbonTemplate` table within a configurable Euclidean
+distance threshold (``_max_ribbon_dist``, in µm).
+"""
+
+from abc import abstractmethod
+
+import datajoint as dj
+import numpy as np
+import pandas as pd
+from scipy.spatial.distance import cdist
+
+from eyewire2_datajoint.datajoint.tables.contact_area import (
+    _build_cells_layer,
+    _build_annotations_layer,
+    _NG_LINK_PREFIX,
+)
+from eyewire2_datajoint.utils.color import build_pair_colors
+
+
+class ContactRibbonTemplate(dj.Computed):
+    """
+    Closest ribbon for each contact site (within ``_max_ribbon_dist`` µm).
+
+    Class attributes
+    ----------------
+    _max_ribbon_dist : float
+        Maximum allowed Euclidean distance (µm) between a contact-site
+        centre and the nearest ribbon centroid.  Contacts whose nearest
+        ribbon is farther away are still stored with ``rb_id = -1`` and
+        ``dist_um = -1`` so that the table stays in sync with
+        ``tab_contact``.
+    _ribbon_file : str
+        Path to ribbon file (if not stored in a separate table). If None,
+        ribbons are expected to be stored in a separate table linked via
+        ``tab_ribbon``.
+
+    """
+
+    database = ""
+
+    # -- class attribute (override in concrete subclass) --------------------
+    _max_ribbon_dist: float = 5.0  # µm
+    _ribbon_file: str | None = None  # Path to ribbon file
+    _voxel_size: np.ndarray = np.array([16, 16, 40])  # nm per voxel
+
+    # -- abstract table links -----------------------------------------------
+
+    @property
+    @abstractmethod
+    def tab_contact(self):
+        """Cross-schema contact-sites table."""
+
+    # -- definition ----------------------------------------------------------
+    @property
+    def definition(self):
+        return f"""
+        -> self.tab_contact
+        ---
+        num_ribbons      : int
+        ribbon_sites : mediumblob     # (N, 1) distance between ribbon centre and contact in nm
+        ribbon_distances_nm  : mediumblob      # (N, 1) distance between ribbon centre and contact in nm
+        ribbon_xyz_centers_nm : longblob      # (N, 3) closest ribbons contact site centres in nm, NaN if no match
+        """
+
+    @property
+    def key_source(self):
+        try:
+            return self.tab_contact.proj()
+        except (AttributeError, TypeError):
+            pass
+
+    def populate(
+        self,
+        *restrictions,
+        keys=None,
+        suppress_errors=False,
+        return_exception_objects=False,
+        reserve_jobs=False,
+        order="original",
+        limit=None,
+        max_calls=None,
+        display_progress=False,
+        processes=1,
+        make_kwargs=None,
+    ):
+        if make_kwargs is None:
+            make_kwargs = dict()
+
+        if 'ribbon_centers' not in make_kwargs:
+            df_ribbons = pd.read_pickle(self._ribbon_file)
+            # Convert from voxel to nm using self._voxel_size
+            ribbon_centers = (
+                df_ribbons[['centroid_x', 'centroid_y', 'centroid_z']]
+                .values
+                * self._voxel_size
+            )
+            make_kwargs['ribbon_centers'] = ribbon_centers
+
+        super().populate(
+            *restrictions,
+            keys=keys,
+            suppress_errors=suppress_errors,
+            return_exception_objects=return_exception_objects,
+            reserve_jobs=reserve_jobs,
+            order=order,
+            limit=limit,
+            max_calls=max_calls,
+            display_progress=display_progress,
+            processes=processes,
+            make_kwargs=make_kwargs,
+        )
+
+    def make(self, key, ribbon_centers: np.ndarray):
+        """Find the closest ribbon(s) for every contact-site centre.
+
+        Parameters
+        ----------
+        key : dict
+            Primary key of the contact row.
+        ribbon_centers : np.ndarray
+            (M, 3) array of all ribbon centroid positions in **nm**.
+        """
+        # Fetch the contact-site centres (N, 3) in **nm**.
+        centers, areas = (self.tab_contact & key).fetch1('centers', 'areas')
+        centers = np.atleast_2d(np.asarray(centers, dtype=np.float64))
+
+        n_sites = len(centers)
+        max_dist_nm = self._max_ribbon_dist * 1e3  # µm → nm
+
+        # (N_sites, M_ribbons) pairwise Euclidean distances – one call
+        dist_matrix = cdist(centers, ribbon_centers)
+
+        # Per-site: count of ribbons within threshold
+        within_mask = dist_matrix <= max_dist_nm          # (N_sites, M_ribbons)
+        ribbon_sites = within_mask.sum(axis=1).astype(np.int32)  # (N_sites,)
+
+        # Collect matched ribbon centres and distances across all sites
+        all_centers = []
+        all_dists = []
+        for i in range(n_sites):
+            idx = np.where(within_mask[i])[0]
+            if len(idx) == 0:
+                continue
+            d = dist_matrix[i, idx]
+            order = np.argsort(d)
+            all_dists.append(d[order])
+            all_centers.append(ribbon_centers[idx[order]])
+
+        if all_dists:
+            matched_dists = np.concatenate(all_dists).astype(np.float32)
+            matched_centers = np.vstack(all_centers).astype(np.float32)
+        else:
+            matched_dists = np.empty((0,), dtype=np.float32)
+            matched_centers = np.empty((0, 3), dtype=np.float32)
+
+        self.insert1(dict(
+            **key,
+            num_ribbons=int(matched_dists.shape[0]),
+            ribbon_sites=ribbon_sites,
+            ribbon_distances_nm=matched_dists,
+            ribbon_xyz_centers_nm=matched_centers,
+        ))
+
+    # ------------------------------------------------------------------
+    # Neuroglancer helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _build_ribbon_lines_layer(
+        contact_centers_nm, ribbon_sites, ribbon_centers_nm,
+        voxel_size_nm, layer_name, color="#ff4444",
+    ):
+        """Build a neuroglancer *line*-annotation layer connecting each
+        contact-site centre to its closest ribbon (if one was matched).
+
+        Parameters
+        ----------
+        contact_centers_nm : np.ndarray, shape (N, 3)
+        ribbon_sites : np.ndarray, shape (N,)
+            Number of ribbons matched for each contact site.
+        ribbon_centers_nm : np.ndarray, shape (M, 3)
+            Flat/stacked ribbon centres (grouped by site, sorted by distance).
+        voxel_size_nm : array-like, shape (3,)
+        layer_name : str
+        color : str
+            Hex colour for the annotation lines.
+        """
+        voxel_size = np.asarray(voxel_size_nm, dtype=float)
+        offsets = np.concatenate([[0], np.cumsum(ribbon_sites)])
+
+        annotations = []
+        ann_id = 0
+        for i, n_rb in enumerate(ribbon_sites):
+            if n_rb == 0:
+                continue
+            contact_vox = contact_centers_nm[i] / voxel_size
+            ribbon_vox = ribbon_centers_nm[offsets[i]] / voxel_size  # closest
+            dist_nm = np.linalg.norm(
+                contact_centers_nm[i] - ribbon_centers_nm[offsets[i]]
+            )
+            annotations.append({
+                "id": str(ann_id),
+                "type": "line",
+                "pointA": [float(contact_vox[0]), float(contact_vox[1]), float(contact_vox[2])],
+                "pointB": [float(ribbon_vox[0]), float(ribbon_vox[1]), float(ribbon_vox[2])],
+                "description": f"site {i} → ribbon ({dist_nm:.0f} nm)",
+            })
+            ann_id += 1
+
+        return {
+            "type": "annotation",
+            "name": layer_name,
+            "source": "local://annotations",
+            "annotationColor": color,
+            "annotations": annotations,
+            "visible": True,
+        }
+
+    # ------------------------------------------------------------------
+    # Neuroglancer visualisation
+    # ------------------------------------------------------------------
+
+    def neuroglancer_contacts_to_cell(self, cell, restriction=None, groups=None):
+        """
+        Build and upload a neuroglancer state showing *cell* and all partner
+        cells that have recorded contact sites, with line annotations
+        connecting each contact centre to its closest ribbon synapse.
+
+        Behaves identically to
+        :meth:`~contact_area._ContactSitesBase.neuroglancer_contacts_to_cell`
+        (target cell in gray, partners coloured by angle or group, contact
+        point annotations per partner), plus an additional layer of *line*
+        annotations (one per contact site that has a ribbon match) drawn from
+        the contact centre to the nearest ribbon centroid.
+
+        Parameters
+        ----------
+        cell : int
+            Primary key value of the target cell (cell1).
+        restriction : dict | str | None
+            Optional extra DataJoint restriction.
+        groups : dict[int, str] | None
+            Optional mapping of partner cell IDs to group names.
+
+        Returns
+        -------
+        str
+            Neuroglancer link URL.
+        """
+        tab = self.tab_contact
+
+        if tab._client is None:
+            raise RuntimeError(
+                f"{type(self).__name__}: tab_contact._client is not set. "
+                "Assign a CAVEclient instance to the class attribute `_client`."
+            )
+
+        # -- Fetch contact + ribbon data in one pass --------------------
+        base = (self * tab & {"cell1": cell} & "n_sites > 0")
+        if restriction is not None:
+            base = base & restriction
+
+        joined = base * tab()._tab_skel1() * tab()._tab_skel2()
+
+        rows = joined.fetch(
+            "cell2", "skel_file1", "skel_file2",
+            "centers", "areas", "total_area",
+            "ribbon_sites", "ribbon_xyz_centers_nm",
+            as_dict=True,
+        )
+
+        if not rows:
+            print(f"No contact sites found for cell {cell}.")
+            return None
+
+        entries = []
+        target_skel_file = None
+        for r in rows:
+            if len(r["centers"]) == 0:
+                continue
+            if target_skel_file is None:
+                target_skel_file = r["skel_file1"]
+            entries.append(dict(
+                partner=r["cell2"],
+                partner_skel_file=r["skel_file2"],
+                centers=r["centers"],
+                areas=r["areas"],
+                total_area=r["total_area"],
+                ribbon_sites=r["ribbon_sites"],
+                ribbon_xyz_centers_nm=r["ribbon_xyz_centers_nm"],
+            ))
+
+        if not entries:
+            print(f"No contact sites found for cell {cell}.")
+            return None
+
+        # -- Colours ----------------------------------------------------
+        target_hex_color = "#E8E8E8"
+        voxel_size_nm = tab._voxel_size_nm
+
+        if groups is not None:
+            _, entry_hex, grouped, group_hex = build_pair_colors(
+                entries, groups=groups,
+            )
+        else:
+            target_skel = tab._load_skel(target_skel_file)
+            partner_skels = [tab._load_skel(e["partner_skel_file"])
+                             for e in entries]
+            target_soma_xy = target_skel.soma.center[:2]
+            partner_soma_xys = np.array(
+                [s.soma.center[:2] for s in partner_skels]
+            )
+            _, entry_hex, grouped, group_hex = build_pair_colors(
+                entries,
+                target_soma_xy=target_soma_xy,
+                partner_soma_xys=partner_soma_xys,
+            )
+
+        # -- Build state ------------------------------------------------
+        state = tab._client.state.get_state_json(tab._ng_state_id)
+
+        # Target cell layer
+        target_layer = _build_cells_layer(
+            state_template=state,
+            cell_ids=[cell],
+            cell_colors=[target_hex_color],
+            layer_name="Target",
+        )
+        state["layers"].append(target_layer)
+
+        if grouped is not None:
+            # ---- Grouped mode ----------------------------------------
+            for gname, g_entries in grouped.items():
+                hex_color = group_hex[gname]
+                area_to_um2 = tab._area_to_um2
+
+                # Segmentation layer
+                g_cell_ids = [e["partner"] for e in g_entries]
+                seg_layer = _build_cells_layer(
+                    state_template=state,
+                    cell_ids=g_cell_ids,
+                    cell_colors=[hex_color] * len(g_cell_ids),
+                    layer_name=gname,
+                    visible=False,
+                )
+                state["layers"].append(seg_layer)
+
+                # Contact point annotations
+                all_centers = []
+                all_descriptions = []
+                for e in g_entries:
+                    areas_um2 = e["areas"] * area_to_um2
+                    all_centers.append(np.asarray(e["centers"]))
+                    all_descriptions.extend(
+                        f"partner: {e['partner']} | {a:.3f} µm²"
+                        for a in areas_um2
+                    )
+                all_centers = np.vstack(all_centers)
+
+                ann_layer = _build_annotations_layer(
+                    centers_nm=all_centers,
+                    descriptions=all_descriptions,
+                    voxel_size_nm=voxel_size_nm,
+                    layer_name=f"a{gname}",
+                )
+                ann_layer["annotationColor"] = hex_color
+                state["layers"].append(ann_layer)
+
+                # Ribbon-line annotations for entire group
+                for e in g_entries:
+                    lines_layer = self._build_ribbon_lines_layer(
+                        contact_centers_nm=np.asarray(e["centers"]),
+                        ribbon_sites=e["ribbon_sites"],
+                        ribbon_centers_nm=np.asarray(e["ribbon_xyz_centers_nm"]),
+                        voxel_size_nm=voxel_size_nm,
+                        layer_name=f"r{gname}_{e['partner']}",
+                        color=hex_color,
+                    )
+                    state["layers"].append(lines_layer)
+
+        else:
+            # ---- Per-partner mode ------------------------------------
+            for i, (entry, hex_color) in enumerate(zip(entries, entry_hex)):
+                area_to_um2 = tab._area_to_um2
+
+                # Segmentation layer
+                partner_layer = _build_cells_layer(
+                    state_template=state,
+                    cell_ids=[entry["partner"]],
+                    cell_colors=[hex_color],
+                    layer_name=f"C{i}",
+                    visible=False,
+                )
+                state["layers"].append(partner_layer)
+
+                # Contact point annotations
+                areas_um2 = entry["areas"] * area_to_um2
+                descriptions = [
+                    f"partner: {entry['partner']} | {a:.3f} µm²"
+                    for a in areas_um2
+                ]
+                ann_layer = _build_annotations_layer(
+                    centers_nm=np.asarray(entry["centers"]),
+                    descriptions=descriptions,
+                    voxel_size_nm=voxel_size_nm,
+                    layer_name=f"aC{i}",
+                )
+                ann_layer["annotationColor"] = hex_color
+                state["layers"].append(ann_layer)
+
+                # Ribbon-line annotations
+                lines_layer = self._build_ribbon_lines_layer(
+                    contact_centers_nm=np.asarray(entry["centers"]),
+                    ribbon_sites=entry["ribbon_sites"],
+                    ribbon_centers_nm=np.asarray(entry["ribbon_xyz_centers_nm"]),
+                    voxel_size_nm=voxel_size_nm,
+                    layer_name=f"rC{i}",
+                    color=hex_color,
+                )
+                state["layers"].append(lines_layer)
+
+        # -- Upload and return link ------------------------------------
+        new_id = tab._client.state.upload_state_json(state)
+        link = f"{_NG_LINK_PREFIX}{new_id}"
+        print(link)
+        return link
+
