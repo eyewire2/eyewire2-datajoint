@@ -240,7 +240,7 @@ class SkelFinalTemplate(dj.Computed):
             run_stage_soma=True,
             run_stage_warp=True,
             run_stage_class=True,
-            run_stage_radii=run_stage_radii,
+            run_stage_radii=run_stage_radii and (cellclass in ['RGC', 'AC']),
         )
         return skel_final, modification_info
 

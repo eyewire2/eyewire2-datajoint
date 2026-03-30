@@ -11,7 +11,8 @@ def get_xyz_profile(
         edges: list,
         *,
         coordinate_system: str = "cartesian",  # {"cartesian", "polar"}
-        center: str | tuple[float, float] | None = 'soma',  # [x0, y0] center for polar coords, "tree" or "soma"
+        center: str | tuple[float, float] | None = 'soma',  # [x0, y0] center for polar coords, "tree" or "soma" or "median"
+        auto_center_z: bool = False,  # Center skeleton in z?
         measure: str = "length",
         radius_metric: str | None = None,
         blur_sigma: float | tuple[float, float, float] | None = 1.0,
@@ -41,7 +42,10 @@ def get_xyz_profile(
     else:
         raise ValueError("measure must be one of {'length','volume'}")
 
-    center = get_skel_center(center, skel, density, nodes)
+    if center == 'median':
+        center = np.median(nodes[:, :2], axis=0)
+    else:
+        center = get_skel_center(center, skel, density, nodes)
 
     # -------------------------------
     # 2) Coordinate transform
@@ -49,6 +53,9 @@ def get_xyz_profile(
     dxs = nodes[:, 0] - center[0]
     dys = nodes[:, 1] - center[1]
     zs = nodes[:, 2]
+
+    if auto_center_z:
+        zs = zs - np.mean(zs)
 
     if coordinate_system == "polar":
         rs = np.sqrt(dxs ** 2 + dys ** 2)

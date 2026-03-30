@@ -174,7 +174,8 @@ class DensityPolarTemplate(dj.Computed):
         ax3 = fig.add_subplot(gs[:, 3])
         projection(ax=ax3, skel=skel, plane="xz", draw_edges=True, color_by="ntype")
         ax3.set_aspect("auto", "box")
-        ax3.set_ylim(z_edges[0], z_edges[-1])
+        if not polar_dens_kws.get('auto_center_z', False):
+            ax3.set_ylim(z_edges[0], z_edges[-1])
         ax3.axvline(polar_center_x_um, color="red", ls="--")
 
         # R-Z density plot with marginals
