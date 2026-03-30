@@ -633,7 +633,7 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
             centers=centers_nm.astype(np.float32),
             areas=approx.area_A.astype(np.float32),
         )
-        self.insert1(row)
+        self.insert1(row, skip_duplicates=True)
 
     def add1(self, key1, key2, add_if_empty=True):
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
@@ -861,12 +861,12 @@ class _CrossContactSitesBase(_ContactSitesBase):
 
     def _tab_skel1(self):
         return self.tab_skel1.proj(
-            cell1="cell", skel_kws_id1="skel_kws_id", skel_file1="skel_file",
+            cell1="cell", skel_file1="skel_file",
         )
 
     def _tab_skel2(self):
         return self.tab_skel2.proj(
-            cell2="cell", skel_kws_id2="skel_kws_id", skel_file2="skel_file",
+            cell2="cell", skel_file2="skel_file",
         )
 
     # -- key_source: directional (no "cell1 < cell2") -------------------
@@ -935,8 +935,7 @@ class CrossContactSitesApproxTemplate(_CrossContactSitesBase, ContactSitesApprox
         return f"""
         cell1 : varchar(18)
         cell2 : varchar(18)
-        skel_kws_id1 : tinyint unsigned
-        skel_kws_id2 : tinyint unsigned
+        skel_kws_id : tinyint unsigned
         ew : tinyint unsigned
         ---
         n_seeds     : int           # contact seeds found from skeleton pair
@@ -986,8 +985,7 @@ class CrossContactSitesMeshTemplate(_CrossContactSitesBase, ContactSitesMeshTemp
         return f"""
         cell1 : varchar(18)
         cell2 : varchar(18)
-        skel_kws_id1 : tinyint unsigned
-        skel_kws_id2 : tinyint unsigned
+        skel_kws_id : tinyint unsigned
         ew : tinyint unsigned
         ---
         n_seeds     : int           # contact seeds found from skeleton pair

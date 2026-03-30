@@ -19,11 +19,13 @@ from eyewire2_datajoint.datajoint import tables
 from eyewire2_datajoint.datajoint.schemas.morph_schema import (
     Skel,
     Mesh,
+    ConvexHull,
     cave_client,
 )
 from eyewire2_datajoint.datajoint.schemas.bc_schema import (
     Skel as BcSkel,
     Mesh as BcMesh,
+    ConvexHullBCs as BcConvexHull,
 )
 
 cross_schema = dj.Schema()
@@ -57,5 +59,11 @@ class CrossContactSitesMesh(tables.CrossContactSitesMeshTemplate):
     tab_skel2 = BcSkel      # other  (presynaptic)
     tab_mesh1 = Mesh    # local
     tab_mesh2 = BcMesh      # other
+
+
+@cross_schema
+class CrossHullOverlap(tables.CrossHullOverlapTemplate):
+    tab_hull1 = ConvexHull       # local schema hull table
+    tab_hull2 = BcConvexHull     # other schema hull table
 
 

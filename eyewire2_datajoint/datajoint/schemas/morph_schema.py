@@ -1,7 +1,6 @@
 import datajoint as dj
 import numpy as np
 
-import eyewire2_datajoint.datajoint.tables.pairwise_dist
 from eyewire2_datajoint.datajoint import tables
 from eyewire2_datajoint.utils.lazy_client import LazyCaveClient, LazyCloudVolume
 
@@ -78,11 +77,6 @@ class CellClass(tables.LabelsTemplate):
     tab_cellclass = SpreadsheetCell
 
 
-@morph_schema
-class RibbonCounts(tables.RibbonCountsTemplate):
-    tab_cell = Cell
-
-
 ##########################################################################
 # Skeletons
 ##########################################################################
@@ -97,30 +91,6 @@ class Skel(tables.SkelTemplate):
     tab_mesh = Mesh
     tab_skel_params = SkelParams
     tab_soma_annotated = SpreadsheetCell
-
-
-@morph_schema
-class RawDensityPolarParams(tables.DensityPolarParamsTemplate):
-    pass
-
-
-@morph_schema
-class RawDensityPolar(tables.DensityPolarTemplate):
-    _metric = 'histogram'
-    tab_polar_dens_params = RawDensityPolarParams
-    tab_skel_final = Skel
-
-
-@morph_schema
-class AxonStemCoord(tables.AxonStemCoordTemplate):
-    _cv = cv
-    _client = cave_client
-    tab_mesh = Mesh
-    tab_skel = Skel
-    _voxel_size: np.ndarray = np.array([16, 16, 40])  # nm per voxel
-    _voxel_bounds: np.ndarray = np.array(  # voxel space
-        [[0, 0, 0], [81919, 81919, 2064]]
-    )
 
 
 @morph_schema
@@ -235,13 +205,6 @@ class MorphoPyStatsV2(tables.MorphoPyStatsV2Template):
 
 
 @morph_schema
-class MorphoPyStatsBCs(tables.MorphoPyStatsV2Template):
-    _zlim = (-20, 25)
-    _use_dendrites = True
-    tab_skel_final = SkelFinal
-
-
-@morph_schema
 class MorphoPyDists(tables.MorphoPyDistsTemplate):
     _use_dendrites = True
     tab_skel_final = SkelFinal
@@ -254,27 +217,9 @@ class ConvexHull(tables.ConvexHullTemplate):
 
 
 @morph_schema
-class ConvexHullBCs(tables.ConvexHullTemplate):
-    _zlim = (-20, 25)
-    tab_skel_final = SkelFinal
-
-
-@morph_schema
-class HullOverlap(eyewire2_datajoint.datajoint.tables.pairwise_dist.HullOverlapTemplate):
-    tab_hull = ConvexHull
-
-
-@morph_schema
 class MorphoPySholl(tables.MorphoPyShollTemplate):
     _use_dendrites = True
     _radii = 10 ** np.arange(0.1, 3 + 0.1, 0.2)
-    tab_skel_final = SkelFinal
-
-
-@morph_schema
-class MorphoPyShollNF(tables.MorphoPyShollTemplate):
-    _use_dendrites = True
-    _radii = np.array([5, 10, 20, 30, 40, 50, 60, 80, 100, 130, 160, 200])
     tab_skel_final = SkelFinal
 
 
@@ -284,6 +229,11 @@ class HitsEdge(tables.HitsEdgeTemplate):
     _min_distance_z = 10
     _boundary_file = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/boundaries/volume_boundary_2026-03-25.npz"
     tab_skel = SkelFinal
+
+
+@morph_schema
+class HullOverlap(tables.HullOverlapTemplate):
+    tab_hull = ConvexHull
 
 
 @morph_schema
