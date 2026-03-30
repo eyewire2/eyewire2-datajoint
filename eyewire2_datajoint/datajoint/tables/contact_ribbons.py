@@ -372,17 +372,30 @@ class ContactRibbonTemplate(dj.Computed):
                 ann_layer["annotationColor"] = hex_color
                 state["layers"].append(ann_layer)
 
-                # Ribbon-line annotations for entire group
+                # Ribbon-line annotations – single layer per group
+                g_contact_centers = []
+                g_ribbon_sites = []
+                g_ribbon_centers = []
                 for e in g_entries:
-                    lines_layer = self._build_ribbon_lines_layer(
-                        contact_centers_nm=np.asarray(e["centers"]),
-                        ribbon_sites=e["ribbon_sites"],
-                        ribbon_centers_nm=np.asarray(e["ribbon_xyz_centers_nm"]),
-                        voxel_size_nm=voxel_size_nm,
-                        layer_name=f"r{gname}_{e['partner']}",
-                        color=hex_color,
-                    )
-                    state["layers"].append(lines_layer)
+                    g_contact_centers.append(np.asarray(e["centers"]))
+                    g_ribbon_sites.append(e["ribbon_sites"])
+                    rc = np.asarray(e["ribbon_xyz_centers_nm"])
+                    if rc.size > 0:
+                        g_ribbon_centers.append(rc)
+
+                lines_layer = self._build_ribbon_lines_layer(
+                    contact_centers_nm=np.vstack(g_contact_centers),
+                    ribbon_sites=np.concatenate(g_ribbon_sites),
+                    ribbon_centers_nm=(
+                        np.vstack(g_ribbon_centers)
+                        if g_ribbon_centers
+                        else np.empty((0, 3), dtype=np.float32)
+                    ),
+                    voxel_size_nm=voxel_size_nm,
+                    layer_name=f"r{gname}",
+                    color=hex_color,
+                )
+                state["layers"].append(lines_layer)
 
         else:
             # ---- Per-partner mode ------------------------------------
