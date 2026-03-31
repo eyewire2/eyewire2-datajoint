@@ -39,11 +39,6 @@ class JsonState(tables.JsonStateTemplate):
     tab_spreadsheet_cell = SpreadsheetCell
 
 
-# @bc_schema
-# class Ais(tables.AisTemplate):
-#     tab_json_state = JsonState
-
-
 @bc_schema
 class Mesh(tables.MeshTemplate):
     _cv = cv
@@ -97,18 +92,6 @@ class Skel(tables.SkelTemplate):
     tab_mesh = Mesh
     tab_skel_params = SkelParams
     tab_soma_annotated = SpreadsheetCell
-
-
-@bc_schema
-class RawDensityPolarParams(tables.DensityPolarParamsTemplate):
-    pass
-
-
-@bc_schema
-class RawDensityPolar(tables.DensityPolarTemplate):
-    _metric = 'histogram'
-    tab_polar_dens_params = RawDensityPolarParams
-    tab_skel_final = Skel
 
 
 @bc_schema
@@ -198,17 +181,6 @@ class PercentilesZ(tables.PercentilesZTemplate):
 
 
 @bc_schema
-class DensityXYZParams(tables.DensityXYZParamsTemplate):
-    pass
-
-
-@bc_schema
-class DensityXYZ(tables.DensityXYZTemplate):
-    tab_xyz_dens_params = DensityXYZParams
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
 class DensityPolarParams(tables.DensityPolarParamsTemplate):
     pass
 
@@ -221,35 +193,9 @@ class DensityPolar(tables.DensityPolarTemplate):
 
 
 @bc_schema
-class MorphoPyStats(tables.MorphoPyStatsTemplate):
-    _zlim = None
-    _use_dendrites = True
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
-class MorphoPyStatsV2(tables.MorphoPyStatsV2Template):
-    _zlim = None
-    _use_dendrites = True
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
 class MorphoPyStatsBCs(tables.MorphoPyStatsV2Template):
     _zlim = (-20, 25)
     _use_dendrites = True
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
-class MorphoPyDists(tables.MorphoPyDistsTemplate):
-    _use_dendrites = True
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
-class ConvexHull(tables.ConvexHullTemplate):
-    _zlim = None
     tab_skel_final = SkelFinal
 
 
@@ -261,7 +207,7 @@ class ConvexHullBCs(tables.ConvexHullTemplate):
 
 @bc_schema
 class HullOverlap(eyewire2_datajoint.datajoint.tables.pairwise_dist.HullOverlapTemplate):
-    tab_hull = ConvexHull
+    tab_hull = ConvexHullBCs
 
 
 @bc_schema
@@ -272,34 +218,8 @@ class MorphoPySholl(tables.MorphoPyShollTemplate):
 
 
 @bc_schema
-class MorphoPyShollNF(tables.MorphoPyShollTemplate):
-    _use_dendrites = True
-    _radii = np.array([5, 10, 20, 30, 40, 50, 60, 80, 100, 130, 160, 200])
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
 class HitsEdge(tables.HitsEdgeTemplate):
     _min_distance = 50
     _min_distance_z = 10
     _boundary_file = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/boundaries/volume_boundary_2026-03-25.npz"
     tab_skel = SkelFinal
-
-
-@bc_schema
-class ContactSitesApprox(tables.ContactSitesApproxTemplate):
-    _client = cave_client
-    _tol_nm = 54.0
-    tab_skel = Skel
-
-
-@bc_schema
-class ContactSitesMesh(tables.ContactSitesMeshTemplate):
-    _client = cave_client
-    _aspect_max = 6.0
-    _roundness_min = 0.25
-    _normal_opposition_max = -0.2
-    _faces_min = 3
-    _normal_dispersion_max = 0.8
-    tab_skel = Skel
-    tab_mesh = Mesh
