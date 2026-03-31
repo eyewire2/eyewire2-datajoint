@@ -13,6 +13,7 @@ from abc import abstractmethod
 import datajoint as dj
 import numpy as np
 import pandas as pd
+from matplotlib import colors as mcolors
 from scipy.spatial.distance import cdist
 
 from eyewire2_datajoint.datajoint.tables.contact_area import (
@@ -21,7 +22,6 @@ from eyewire2_datajoint.datajoint.tables.contact_area import (
     _NG_LINK_PREFIX,
 )
 from eyewire2_datajoint.utils.color import build_pair_colors
-from eyewire2_datajoint.utils.skel import get_skel_center
 
 
 class ContactRibbonTemplate(dj.Computed):
@@ -576,6 +576,13 @@ class ContactRibbonTemplate(dj.Computed):
             ))
         else:
             group_order = [g for g in group_order if g in groups.values()]
+
+        # Ensure palette has a colour for every group in group_order
+        # (some groups may have no entries but were requested via group_order).
+        cmap = plt.colormaps.get_cmap("tab20")
+        for i, g in enumerate(group_order):
+            if g not in palette:
+                palette[g] = mcolors.to_hex(cmap((len(palette) + i) % cmap.N))
 
         # -- Figure with two subplots -----------------------------------
         fig, (ax_count, ax_dist) = plt.subplots(1, 2, figsize=(12, 4))
