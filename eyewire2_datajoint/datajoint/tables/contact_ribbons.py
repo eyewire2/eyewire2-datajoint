@@ -36,9 +36,11 @@ class ContactRibbonTemplate(dj.Computed):
         ``dist_um = -1`` so that the table stays in sync with
         ``tab_contact``.
     _ribbon_file : str
-        Path to ribbon file (if not stored in a separate table). If None,
-        ribbons are expected to be stored in a separate table linked via
-        ``tab_ribbon``.
+        Path to ribbon file.
+        Among others, it has columns: 'rb_id', 'size', 'centroid_x', 'centroid_y', 'centroid_z'
+    _ribbon_cell_file : str
+        Path to ribbon-to-cell mapping file.
+        After reset_index, the columns are: 'rb_id', 'ew', 'cell'
 
     """
 
@@ -47,6 +49,7 @@ class ContactRibbonTemplate(dj.Computed):
     # -- class attribute (override in concrete subclass) --------------------
     _max_ribbon_dist: float = 5.0  # µm
     _ribbon_file: str | None = None  # Path to ribbon file
+    _ribbon_cell_file : str | None = None  # Path to ribbon to cell mapping file
     _voxel_size: np.ndarray = np.array([16, 16, 40])  # nm per voxel
 
     # -- abstract table links -----------------------------------------------
@@ -92,15 +95,18 @@ class ContactRibbonTemplate(dj.Computed):
         if make_kwargs is None:
             make_kwargs = dict()
 
-        if 'ribbon_centers' not in make_kwargs:
-            df_ribbons = pd.read_pickle(self._ribbon_file)
-            # Convert from voxel to nm using self._voxel_size
-            ribbon_centers = (
-                df_ribbons[['centroid_x', 'centroid_y', 'centroid_z']]
-                .values
-                * self._voxel_size
-            )
-            make_kwargs['ribbon_centers'] = ribbon_centers
+        print(f"Loading {self._ribbon_file} ...")
+        df_ribbons = pd.read_pickle(self._ribbon_file).astype(dtype={
+            'rb_id': int, 'centroid_x': int, 'centroid_y': int, 'centroid_z': int})
+
+        print(f"Loading {self._ribbon_cell_file} ...")
+        df_cells = pd.read_pickle(self._ribbon_cell_file).reset_index().astype(
+            dtype={'rb_id': int, 'cell': str})
+
+        print(f"Building df_mapping ...")
+        df_mapping = df_cells.merge(df_ribbons, on='rb_id', how='left').set_index('cell')
+
+        make_kwargs['df_mapping'] = df_mapping
 
         super().populate(
             *restrictions,
@@ -116,25 +122,33 @@ class ContactRibbonTemplate(dj.Computed):
             make_kwargs=make_kwargs,
         )
 
-    def make(self, key, ribbon_centers: np.ndarray):
+    def make(self, key, df_mapping: pd.DataFrame):
         """Find the closest ribbon(s) for every contact-site centre.
 
         Parameters
         ----------
         key : dict
             Primary key of the contact row.
-        ribbon_centers : np.ndarray
-            (M, 3) array of all ribbon centroid positions in **nm**.
+        df_mapping : pd.DataFrame
+            DataFrame mapping cell-IDs to ribbons.
         """
         # Fetch the contact-site centres (N, 3) in **nm**.
         centers, areas = (self.tab_contact & key).fetch1('centers', 'areas')
         centers = np.atleast_2d(np.asarray(centers, dtype=np.float64))
-
+        
         n_sites = len(centers)
         max_dist_nm = self._max_ribbon_dist * 1e3  # µm → nm
 
+        bc_cell = key['cell2']
+        try:
+            cell_ribbon_centers_nm = df_mapping.loc[bc_cell, [
+                'centroid_x', 'centroid_y', 'centroid_z']].values.astype(np.float64) * self._voxel_size
+        except KeyError as e:
+            print(f"Failed with {e}, did not find cell in mapping. Ignoring.")
+            cell_ribbon_centers_nm = np.empty((0, 3), dtype=np.float64)
+
         # (N_sites, M_ribbons) pairwise Euclidean distances – one call
-        dist_matrix = cdist(centers, ribbon_centers)
+        dist_matrix = cdist(centers, cell_ribbon_centers_nm)
 
         # Per-site: count of ribbons within threshold
         within_mask = dist_matrix <= max_dist_nm          # (N_sites, M_ribbons)
@@ -150,7 +164,7 @@ class ContactRibbonTemplate(dj.Computed):
             d = dist_matrix[i, idx]
             order = np.argsort(d)
             all_dists.append(d[order])
-            all_centers.append(ribbon_centers[idx[order]])
+            all_centers.append(cell_ribbon_centers_nm[idx[order]])
 
         if all_dists:
             matched_dists = np.concatenate(all_dists).astype(np.float32)
@@ -226,7 +240,7 @@ class ContactRibbonTemplate(dj.Computed):
     # Neuroglancer visualisation
     # ------------------------------------------------------------------
 
-    def neuroglancer_contacts_to_cell(self, cell, restriction=None, groups=None):
+    def neuroglancer_contacts_to_cell(self, cell, restriction=None, show_contacts=False, groups=None):
         """
         Build and upload a neuroglancer state showing *cell* and all partner
         cells that have recorded contact sites, with line annotations
@@ -300,6 +314,16 @@ class ContactRibbonTemplate(dj.Computed):
             print(f"No contact sites found for cell {cell}.")
             return None
 
+        # -- Filter to ribbon-matched partners when contacts hidden -----
+        if not show_contacts:
+            entries = [
+                e for e in entries
+                if np.asarray(e["ribbon_sites"]).sum() > 0
+            ]
+            if not entries:
+                print(f"No ribbon-matched contact sites found for cell {cell}.")
+                return None
+
         # -- Colours ----------------------------------------------------
         target_hex_color = "#E8E8E8"
         voxel_size_nm = tab._voxel_size_nm
@@ -352,25 +376,27 @@ class ContactRibbonTemplate(dj.Computed):
                 state["layers"].append(seg_layer)
 
                 # Contact point annotations
-                all_centers = []
-                all_descriptions = []
-                for e in g_entries:
-                    areas_um2 = e["areas"] * area_to_um2
-                    all_centers.append(np.asarray(e["centers"]))
-                    all_descriptions.extend(
-                        f"partner: {e['partner']} | {a:.3f} µm²"
-                        for a in areas_um2
-                    )
-                all_centers = np.vstack(all_centers)
+                if show_contacts:
+                    all_centers = []
+                    all_descriptions = []
+                    for e in g_entries:
+                        areas_um2 = e["areas"] * area_to_um2
+                        all_centers.append(np.asarray(e["centers"]))
+                        all_descriptions.extend(
+                            f"partner: {e['partner']} | {a:.3f} µm²"
+                            for a in areas_um2
+                        )
+                    all_centers = np.vstack(all_centers)
 
-                ann_layer = _build_annotations_layer(
-                    centers_nm=all_centers,
-                    descriptions=all_descriptions,
-                    voxel_size_nm=voxel_size_nm,
-                    layer_name=f"a{gname}",
-                )
-                ann_layer["annotationColor"] = hex_color
-                state["layers"].append(ann_layer)
+                    ann_layer = _build_annotations_layer(
+                        centers_nm=all_centers,
+                        descriptions=all_descriptions,
+                        voxel_size_nm=voxel_size_nm,
+                        layer_name=f"a{gname}",
+                        visible=False,
+                    )
+                    ann_layer["annotationColor"] = hex_color
+                    state["layers"].append(ann_layer)
 
                 # Ribbon-line annotations – single layer per group
                 g_contact_centers = []

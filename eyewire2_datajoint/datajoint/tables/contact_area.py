@@ -44,7 +44,7 @@ def _build_cells_layer(state_template, cell_ids, cell_colors, layer_name, visibl
     return layer
 
 
-def _build_annotations_layer(centers_nm, descriptions, voxel_size_nm, layer_name):
+def _build_annotations_layer(centers_nm, descriptions, voxel_size_nm, layer_name, visible=True):
     """
     Build a neuroglancer point-annotation layer from contact-site centres.
 
@@ -76,7 +76,7 @@ def _build_annotations_layer(centers_nm, descriptions, voxel_size_nm, layer_name
         "source": "local://annotations",
         "annotationColor": "#ffdd44",
         "annotations": annotations,
-        "visible": True,
+        "visible": visible,
     }
 
 
@@ -244,13 +244,15 @@ class _ContactSitesBase(dj.Manual):
             axs = [axs]
 
         for plane, ax in zip(planes, axs):
-            sk.plot.projection(ax=ax, skel=skel1, plane=plane, color_by='ntype', skel_cmap=["tab:blue"]*8, circle_alpha=0.5, draw_skel=True)
-            sk.plot.projection(ax=ax, skel=skel2, plane=plane, color_by='ntype', skel_cmap=["tab:green"]*8, circle_alpha=0.5, draw_skel=True)
+            sk.plot.projection(ax=ax, skel=skel1, plane=plane, color_by='ntype', skel_cmap=["tab:blue"] * 8,
+                               circle_alpha=0.5, draw_skel=True)
+            sk.plot.projection(ax=ax, skel=skel2, plane=plane, color_by='ntype', skel_cmap=["tab:green"] * 8,
+                               circle_alpha=0.5, draw_skel=True)
 
             self._scatter_sites(ax, centers_nm, areas_um2, plane, color="red", label="contact sites")
 
             xlim, ylim = self._compute_data_lims(
-                [skel1.nodes[skel1.ntype!=2], skel2.nodes[skel2.ntype!=2]],
+                [skel1.nodes[skel1.ntype != 2], skel2.nodes[skel2.ntype != 2]],
                 centers_nm=centers_nm, plane=plane
             )
             ax.set_xlim(xlim)
@@ -322,7 +324,7 @@ class _ContactSitesBase(dj.Manual):
             groups=groups,
         )
 
-        all_node_arrays = [target_skel.nodes[target_skel.ntype!=2]] + [s.nodes[s.ntype!=2] for s in partner_skels]
+        all_node_arrays = [target_skel.nodes[target_skel.ntype != 2]] + [s.nodes[s.ntype != 2] for s in partner_skels]
         all_centers_nm = np.vstack([e["centers"] for e in entries])
 
         n_planes = len(planes)
@@ -762,7 +764,9 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             return
 
         filter_params = self._filter_params()
-        if any(v is not None for v in filter_params.values()):
+        if (any(v is not None for v in filter_params.values())
+                and (sites_with_stats.pairs_AB is not None)
+                and len(sites_with_stats.pairs_AB) > 0):
             try:
                 sites_filtered = sk.pair.filter_contact_sites(sites_with_stats, **filter_params)
             except Exception as e:
@@ -887,9 +891,9 @@ class _CrossContactSitesBase(_ContactSitesBase):
         Partners are always cell2 (other schema).
         """
         joined = (
-            (self & {"cell1": cell} & "n_sites > 0")
-            * self._tab_skel1()
-            * self._tab_skel2()
+                (self & {"cell1": cell} & "n_sites > 0")
+                * self._tab_skel1()
+                * self._tab_skel2()
         )
         if restriction is not None:
             joined = joined & restriction
@@ -996,4 +1000,3 @@ class CrossContactSitesMeshTemplate(_CrossContactSitesBase, ContactSitesMeshTemp
         centers     : longblob      # (N, 3) contact site centres in nm  (filtered)
         areas       : longblob      # (N,) contact site areas in nm²  (filtered)
         """
-

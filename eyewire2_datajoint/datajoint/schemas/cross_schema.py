@@ -50,10 +50,10 @@ class CrossContactSitesApprox(tables.CrossContactSitesApproxTemplate):
 @cross_schema
 class CrossContactSitesMesh(tables.CrossContactSitesMeshTemplate):
     _client = cave_client
-    _aspect_max = 6.0
-    _roundness_min = 0.25
+    _aspect_max = 5.0
+    _roundness_min = 0.4
     _normal_opposition_max = -0.2
-    _faces_min = 3
+    _faces_min = 5
     _normal_dispersion_max = 0.8
     tab_skel1 = Skel    # local  (postsynaptic)
     tab_skel2 = BcSkel      # other  (presynaptic)
@@ -75,6 +75,7 @@ class CrossHullOverlap(tables.CrossHullOverlapTemplate):
 class ContactRibbonMesh(tables.ContactRibbonTemplate):
     """Closest ribbon for each *mesh-based* cross-schema contact site."""
     _client = cave_client
-    _max_ribbon_dist = 5.0  # µm
+    _max_ribbon_dist = 1.0  # µm
     _ribbon_file = '/gpfs01/berens/data/data/Eyewire2/ribbons/2026-02-24_ribbon_from_ribbon_schema_v3.pickle'
+    _ribbon_cell_file = '/gpfs01/berens/data/data/Eyewire2/ribbons/2026-02-24_ribbon_cell_from_ribbon_schema_v3.pickle'
     tab_contact = CrossContactSitesMesh
