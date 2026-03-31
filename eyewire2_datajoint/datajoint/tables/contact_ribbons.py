@@ -21,6 +21,7 @@ from eyewire2_datajoint.datajoint.tables.contact_area import (
     _NG_LINK_PREFIX,
 )
 from eyewire2_datajoint.utils.color import build_pair_colors
+from eyewire2_datajoint.utils.skel import get_skel_center
 
 
 class ContactRibbonTemplate(dj.Computed):
@@ -49,7 +50,7 @@ class ContactRibbonTemplate(dj.Computed):
     # -- class attribute (override in concrete subclass) --------------------
     _max_ribbon_dist: float = 5.0  # µm
     _ribbon_file: str | None = None  # Path to ribbon file
-    _ribbon_cell_file : str | None = None  # Path to ribbon to cell mapping file
+    _ribbon_cell_file: str | None = None  # Path to ribbon to cell mapping file
     _voxel_size: np.ndarray = np.array([16, 16, 40])  # nm per voxel
 
     # -- abstract table links -----------------------------------------------
@@ -79,18 +80,18 @@ class ContactRibbonTemplate(dj.Computed):
             pass
 
     def populate(
-        self,
-        *restrictions,
-        keys=None,
-        suppress_errors=False,
-        return_exception_objects=False,
-        reserve_jobs=False,
-        order="original",
-        limit=None,
-        max_calls=None,
-        display_progress=False,
-        processes=1,
-        make_kwargs=None,
+            self,
+            *restrictions,
+            keys=None,
+            suppress_errors=False,
+            return_exception_objects=False,
+            reserve_jobs=False,
+            order="original",
+            limit=None,
+            max_calls=None,
+            display_progress=False,
+            processes=1,
+            make_kwargs=None,
     ):
         if make_kwargs is None:
             make_kwargs = dict()
@@ -135,7 +136,7 @@ class ContactRibbonTemplate(dj.Computed):
         # Fetch the contact-site centres (N, 3) in **nm**.
         centers, areas = (self.tab_contact & key).fetch1('centers', 'areas')
         centers = np.atleast_2d(np.asarray(centers, dtype=np.float64))
-        
+
         n_sites = len(centers)
         max_dist_nm = self._max_ribbon_dist * 1e3  # µm → nm
 
@@ -151,7 +152,7 @@ class ContactRibbonTemplate(dj.Computed):
         dist_matrix = cdist(centers, cell_ribbon_centers_nm)
 
         # Per-site: count of ribbons within threshold
-        within_mask = dist_matrix <= max_dist_nm          # (N_sites, M_ribbons)
+        within_mask = dist_matrix <= max_dist_nm  # (N_sites, M_ribbons)
         ribbon_sites = within_mask.sum(axis=1).astype(np.int32)  # (N_sites,)
 
         # Collect matched ribbon centres and distances across all sites
@@ -187,8 +188,8 @@ class ContactRibbonTemplate(dj.Computed):
 
     @staticmethod
     def _build_ribbon_lines_layer(
-        contact_centers_nm, ribbon_sites, ribbon_centers_nm,
-        voxel_size_nm, layer_name, color="#ff4444",
+            contact_centers_nm, ribbon_sites, ribbon_centers_nm,
+            voxel_size_nm, layer_name, color="#ff4444",
     ):
         """Build a neuroglancer *line*-annotation layer connecting each
         contact-site centre to its closest ribbon (if one was matched).
@@ -470,3 +471,143 @@ class ContactRibbonTemplate(dj.Computed):
         print(link)
         return link
 
+    # ------------------------------------------------------------------
+    # Plotting
+    # ------------------------------------------------------------------
+
+    def plot_contact_stats_to_cell(self, cell, groups, group_order=None, restriction=None, distance_bins=10):
+        """
+        Create a two-panel figure for ribbon-matched contact sites.
+
+        **Left axis** – seaborn countplot: number of ribbon-matched contact
+        sites per group.
+
+        **Right axis** – seaborn histplot: ribbon-matched contact sites
+        binned by Euclidean distance to the target-cell soma, coloured
+        (``hue``) by group.
+
+        Uses the same data-fetching logic as
+        :meth:`neuroglancer_contacts_to_cell`.
+
+        Parameters
+        ----------
+        cell : int
+            Primary key value of the target cell (cell1).
+        groups : dict[int, str]
+            Mapping of partner cell IDs to group names.
+        restriction : dict | str | None
+            Optional extra DataJoint restriction.
+        distance_bins : int
+            Number of bins for the distance histogram (default 10).
+
+        Returns
+        -------
+        tuple[matplotlib.axes.Axes, matplotlib.axes.Axes]
+            ``(ax_count, ax_dist)`` – the two axes objects.
+        """
+        import matplotlib.pyplot as plt
+        import seaborn as sns
+
+        tab = self.tab_contact
+
+        # -- Fetch contact + ribbon data --------------------------------
+        base = (self * tab & {"cell1": cell} & "n_sites > 0")
+        if restriction is not None:
+            base = base & restriction
+
+        joined = base * tab()._tab_skel1()
+
+        rows = joined.fetch(
+            "cell2", "skel_file1", "centers", "ribbon_sites",
+            as_dict=True,
+        )
+
+        if not rows:
+            print(f"No contact sites found for cell {cell}.")
+            return None
+
+        # -- Load target soma position (µm → nm) -----------------------
+        target_skel_file = rows[0]["skel_file1"]
+        target_skel = tab._load_skel(target_skel_file)
+        target_skel.convert_unit(target_unit="nm")
+        center_nm = np.median(target_skel.nodes, axis=0)[:2]
+
+        # -- Build entries -----------------------------------------------
+        entries = []
+        for r in rows:
+            if len(r["centers"]) == 0:
+                continue
+            entries.append(dict(
+                partner=r["cell2"],
+                centers=r["centers"],
+                ribbon_sites=r["ribbon_sites"],
+            ))
+
+        if not entries:
+            print(f"No contact sites found for cell {cell}.")
+            return None
+
+        # -- Assign groups, count ribbon contacts, compute distances ----
+        # Each observation = one contact site with ≥1 matched ribbon.
+        records = []
+
+        for entry in entries:
+            gname = groups.get(entry["partner"], "other")
+            centers = np.atleast_2d(np.asarray(entry["centers"], dtype=np.float64))
+            ribbon_sites = np.asarray(entry["ribbon_sites"])
+            for idx in np.where(ribbon_sites > 0)[0]:
+                dist_um = float(np.linalg.norm(centers[idx, :2] - center_nm)) / 1e3
+                records.append({"group": gname, "dist_to_soma_um": dist_um})
+
+        if not records:
+            print(f"No ribbon-matched contact sites found for cell {cell}.")
+            return None
+
+        df = pd.DataFrame(records)
+
+        # -- Colour palette (consistent with build_pair_colors) ---------
+        _, _, _, group_hex = build_pair_colors(entries, groups=groups)
+        palette = group_hex  # dict[group_name → hex_color]
+
+        # Preserve group insertion order for the x-axis
+        if group_order is None:
+            group_order = list(dict.fromkeys(
+                groups.get(e["partner"], "other") for e in entries
+            ))
+        else:
+            group_order = [g for g in group_order if g in groups.values()]
+
+        # -- Figure with two subplots -----------------------------------
+        fig, (ax_count, ax_dist) = plt.subplots(1, 2, figsize=(12, 4))
+
+        # Left: countplot per group
+        sns.countplot(
+            data=df,
+            x="group",
+            palette=palette,
+            order=group_order,
+            ax=ax_count,
+        )
+        ax_count.set_xlabel("Group")
+        ax_count.set_ylabel("Ribbon contacts")
+        ax_count.set_title(f"Ribbon contacts to\ncell={cell}")
+
+        # Right: histogram by distance to soma, hue = group
+        sns.histplot(
+            data=df,
+            x="dist_to_soma_um",
+            hue="group",
+            hue_order=group_order,
+            palette=palette,
+            bins=distance_bins,
+            multiple="stack",
+            ax=ax_dist,
+            legend=False,
+        )
+        ax_dist.set_xlabel("Distance to soma (µm)")
+        ax_dist.set_ylabel("Ribbon contacts")
+        ax_dist.set_title(f"Ribbon contacts vs. distance\ncell={cell}")
+
+        fig.tight_layout()
+
+        return ax_count, ax_dist

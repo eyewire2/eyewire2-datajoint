@@ -15,7 +15,7 @@ from .morphopy_dists import MorphoPyDistsTemplate
 from .morphopy_sholl import MorphoPyShollTemplate
 from .morphopy_stats import MorphoPyStatsTemplate
 from .morphopy_stats_v2 import MorphoPyStatsV2Template
-from .pairwise_dist import HullOverlapTemplate, CrossHullOverlapTemplate
+from .pairwise_dist import HullOverlapTemplate, CrossHullOverlapTemplate, CrossSkelHullOverlapTemplate
 from .percentiles_z import PercentilesZTemplate
 from .ribbon import RibbonTemplate, RibbonCellTemplate, RibbonFinalTemplate, RibbonCellUpdateTemplate
 from .sac import SACTemplate

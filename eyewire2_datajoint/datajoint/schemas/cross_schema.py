@@ -14,21 +14,33 @@ cell2 : other schema cell  (sac_schema   — partner / presynaptic)
 import datajoint as dj
 
 from eyewire2_datajoint.datajoint import tables
-
-# -- Import concrete tables from the two schemas we bridge -----------------
-from eyewire2_datajoint.datajoint.schemas.morph_schema import (
-    Skel,
-    Mesh,
-    ConvexHull,
-    cave_client,
-)
 from eyewire2_datajoint.datajoint.schemas.bc_schema import (
     Skel as BcSkel,
     Mesh as BcMesh,
     ConvexHullBCs as BcConvexHull,
 )
+# -- Import concrete tables from the two schemas we bridge -----------------
+from eyewire2_datajoint.datajoint.schemas.morph_schema import (
+    Skel,
+    SkelFinal,
+    Mesh,
+    ConvexHull,
+    cave_client,
+)
 
 cross_schema = dj.Schema()
+
+
+@cross_schema
+class CrossHullOverlap(tables.CrossHullOverlapTemplate):
+    tab_hull1 = ConvexHull  # local schema hull table
+    tab_hull2 = BcConvexHull  # other schema hull table
+
+
+@cross_schema
+class CrossSkelHullOverlap(tables.CrossSkelHullOverlapTemplate):
+    tab_skel1 = SkelFinal  # local schema hull table
+    tab_hull2 = BcConvexHull  # other schema hull table
 
 
 # --------------------------------------------------------------------------
@@ -39,8 +51,8 @@ cross_schema = dj.Schema()
 class CrossContactSitesApprox(tables.CrossContactSitesApproxTemplate):
     _client = cave_client
     _tol_nm = 54.0
-    tab_skel1 = Skel   # local  (postsynaptic)
-    tab_skel2 = BcSkel      # other  (presynaptic)
+    tab_skel1 = Skel  # local  (postsynaptic)
+    tab_skel2 = BcSkel  # other  (presynaptic)
 
 
 # --------------------------------------------------------------------------
@@ -55,16 +67,10 @@ class CrossContactSitesMesh(tables.CrossContactSitesMeshTemplate):
     _normal_opposition_max = -0.2
     _faces_min = 5
     _normal_dispersion_max = 0.8
-    tab_skel1 = Skel    # local  (postsynaptic)
-    tab_skel2 = BcSkel      # other  (presynaptic)
-    tab_mesh1 = Mesh    # local
-    tab_mesh2 = BcMesh      # other
-
-
-@cross_schema
-class CrossHullOverlap(tables.CrossHullOverlapTemplate):
-    tab_hull1 = ConvexHull       # local schema hull table
-    tab_hull2 = BcConvexHull     # other schema hull table
+    tab_skel1 = Skel  # local  (postsynaptic)
+    tab_skel2 = BcSkel  # other  (presynaptic)
+    tab_mesh1 = Mesh  # local
+    tab_mesh2 = BcMesh  # other
 
 
 # --------------------------------------------------------------------------
@@ -75,7 +81,7 @@ class CrossHullOverlap(tables.CrossHullOverlapTemplate):
 class ContactRibbonMesh(tables.ContactRibbonTemplate):
     """Closest ribbon for each *mesh-based* cross-schema contact site."""
     _client = cave_client
-    _max_ribbon_dist = 1.0  # µm
+    _max_ribbon_dist = 0.5  # µm
     _ribbon_file = '/gpfs01/berens/data/data/Eyewire2/ribbons/2026-02-24_ribbon_from_ribbon_schema_v3.pickle'
     _ribbon_cell_file = '/gpfs01/berens/data/data/Eyewire2/ribbons/2026-02-24_ribbon_cell_from_ribbon_schema_v3.pickle'
     tab_contact = CrossContactSitesMesh

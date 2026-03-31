@@ -9,6 +9,7 @@ from tqdm.notebook import tqdm
 
 from eyewire2_datajoint.utils.color import build_pair_colors
 from eyewire2_datajoint.utils.io import load_mesh
+from eyewire2_datajoint.utils.skel import get_skel_center
 
 _NG_LINK_PREFIX = (
     "https://spelunker.cave-explorer.org/#!"
@@ -385,6 +386,113 @@ class _ContactSitesBase(dj.Manual):
         plt.tight_layout()
         plt.show()
         return fig, axs
+
+    def plot_contact_stats_to_cell(self, cell, groups, group_order=None, restriction=None, distance_bins=10):
+        """
+        Create a two-panel figure for contact sites.
+
+        **Left axis** – seaborn countplot: number of contact sites per group.
+
+        **Right axis** – seaborn histplot: contact sites binned by Euclidean
+        distance to the target-cell soma, coloured (``hue``) by group.
+
+        Uses the same data-fetching logic as
+        :meth:`neuroglancer_contacts_to_cell`.
+
+        Parameters
+        ----------
+        cell : int
+            Primary key value of the target cell (cell1).
+        groups : dict[int, str]
+            Mapping of partner cell IDs to group names.
+        restriction : dict | str | None
+            Optional extra DataJoint restriction.
+        distance_bins : int
+            Number of bins for the distance histogram (default 10).
+
+        Returns
+        -------
+        tuple[matplotlib.axes.Axes, matplotlib.axes.Axes]
+            ``(ax_count, ax_dist)`` – the two axes objects.
+        """
+        import matplotlib.pyplot as plt
+        import pandas as pd
+        import seaborn as sns
+
+        # -- Fetch contact data -----------------------------------------
+        target_skel_file, entries = self._collect_entries(cell, restriction)
+
+        if not entries:
+            print(f"No contact sites found for cell {cell}.")
+            return None
+
+        # -- Load target soma position ----------------------------------
+        target_skel = self._load_skel(target_skel_file)
+        target_skel.convert_unit(target_unit="nm")
+        center_nm = np.median(target_skel.nodes, axis=0)[:2]
+
+        # -- Assign groups, compute distances ---------------------------
+        # Each observation = one contact site.
+        records = []
+        for entry in entries:
+            gname = groups.get(entry["partner"], "other")
+            centers = np.atleast_2d(np.asarray(entry["centers"], dtype=np.float64))
+            for idx in range(len(centers)):
+                dist_um = float(np.linalg.norm(centers[idx, :2] - center_nm)) / 1e3
+                records.append({"group": gname, "dist_to_soma_um": dist_um})
+
+        if not records:
+            print(f"No contact sites found for cell {cell}.")
+            return None
+
+        df = pd.DataFrame(records)
+
+        # -- Colour palette (consistent with build_pair_colors) ---------
+        _, _, _, group_hex = build_pair_colors(entries, groups=groups)
+        palette = group_hex  # dict[group_name → hex_color]
+
+        # Preserve group insertion order for the x-axis
+        if group_order is None:
+            group_order = list(dict.fromkeys(
+                groups.get(e["partner"], "other") for e in entries
+            ))
+        else:
+            group_order = [g for g in group_order if g in groups.values()]
+
+        # -- Figure with two subplots -----------------------------------
+        fig, (ax_count, ax_dist) = plt.subplots(1, 2, figsize=(12, 4))
+
+        # Left: countplot per group
+        sns.countplot(
+            data=df,
+            x="group",
+            palette=palette,
+            order=group_order,
+            ax=ax_count,
+        )
+        ax_count.set_xlabel("Group")
+        ax_count.set_ylabel("Contact sites")
+        ax_count.set_title(f"Contact sites to\ncell={cell}")
+
+        # Right: histogram by distance to soma, hue = group
+        sns.histplot(
+            data=df,
+            x="dist_to_soma_um",
+            hue="group",
+            hue_order=group_order,
+            palette=palette,
+            bins=distance_bins,
+            multiple="stack",
+            ax=ax_dist,
+            legend=False,
+        )
+        ax_dist.set_xlabel("Distance to soma (µm)")
+        ax_dist.set_ylabel("Contact sites")
+        ax_dist.set_title(f"Contact sites vs. distance\ncell={cell}")
+
+        fig.tight_layout()
+
+        return ax_count, ax_dist
 
     def neuroglancer_contacts_to_cell(self, cell, restriction=None, groups=None):
         """
