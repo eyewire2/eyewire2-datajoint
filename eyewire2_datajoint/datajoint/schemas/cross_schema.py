@@ -81,7 +81,7 @@ class CrossContactSitesMesh(tables.CrossContactSitesMeshTemplate):
 class ContactRibbonMesh(tables.ContactRibbonTemplate):
     """Closest ribbon for each *mesh-based* cross-schema contact site."""
     _client = cave_client
-    _max_ribbon_dist = 0.5  # µm
+    _max_ribbon_dist = 0.35  # µm
     _ribbon_file = '/gpfs01/berens/data/data/Eyewire2/ribbons/2026-02-24_ribbon_from_ribbon_schema_v3.pickle'
     _ribbon_cell_file = '/gpfs01/berens/data/data/Eyewire2/ribbons/2026-02-24_ribbon_cell_from_ribbon_schema_v3.pickle'
     tab_contact = CrossContactSitesMesh

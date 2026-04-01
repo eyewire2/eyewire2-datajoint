@@ -19,7 +19,7 @@ from scipy.spatial.distance import cdist
 from eyewire2_datajoint.datajoint.tables.contact_area import (
     _build_cells_layer,
     _build_annotations_layer,
-    _NG_LINK_PREFIX,
+    _NG_LINK_PREFIX, plot_contact_stats,
 )
 from eyewire2_datajoint.utils.color import build_pair_colors
 
@@ -475,7 +475,7 @@ class ContactRibbonTemplate(dj.Computed):
     # Plotting
     # ------------------------------------------------------------------
 
-    def plot_contact_stats_to_cell(self, cell, groups, group_order=None, restriction=None, distance_bins=10):
+    def plot_contact_stats_to_cell(self, cell, groups, group_order=None, restriction=None, palette=None, distance_bins=10):
         """
         Create a two-panel figure for ribbon-matched contact sites.
 
@@ -499,6 +499,8 @@ class ContactRibbonTemplate(dj.Computed):
             Optional extra DataJoint restriction.
         distance_bins : int
             Number of bins for the distance histogram (default 10).
+        palette : dict | str | None
+            Color Palette
 
         Returns
         -------
@@ -565,11 +567,7 @@ class ContactRibbonTemplate(dj.Computed):
 
         df = pd.DataFrame(records)
 
-        # -- Colour palette (consistent with build_pair_colors) ---------
-        _, _, _, group_hex = build_pair_colors(entries, groups=groups)
-        palette = group_hex  # dict[group_name → hex_color]
-
-        # Preserve group insertion order for the x-axis
+         # Preserve group insertion order for the x-axis
         if group_order is None:
             group_order = list(dict.fromkeys(
                 groups.get(e["partner"], "other") for e in entries
@@ -577,44 +575,18 @@ class ContactRibbonTemplate(dj.Computed):
         else:
             group_order = [g for g in group_order if g in groups.values()]
 
-        # Ensure palette has a colour for every group in group_order
-        # (some groups may have no entries but were requested via group_order).
-        cmap = plt.colormaps.get_cmap("tab20")
-        for i, g in enumerate(group_order):
-            if g not in palette:
-                palette[g] = mcolors.to_hex(cmap((len(palette) + i) % cmap.N))
+        # -- Colour palette (consistent with build_pair_colors) ---------
+        if palette is None:
+            _, _, _, palette = build_pair_colors(entries, groups=groups)
+            cmap = plt.colormaps.get_cmap("tab20")
+            for i, g in enumerate(group_order):
+                if g not in palette:
+                    palette[g] = mcolors.to_hex(cmap((len(palette) + i) % cmap.N))
 
-        # -- Figure with two subplots -----------------------------------
-        fig, (ax_count, ax_dist) = plt.subplots(1, 2, figsize=(12, 4))
-
-        # Left: countplot per group
-        sns.countplot(
-            data=df,
-            x="group",
-            palette=palette,
-            order=group_order,
-            ax=ax_count,
+        return plot_contact_stats(
+            cell,
+            df,
+            palette,
+            group_order,
+            distance_bins,
         )
-        ax_count.set_xlabel("Group")
-        ax_count.set_ylabel("Ribbon contacts")
-        ax_count.set_title(f"Ribbon contacts to\ncell={cell}")
-
-        # Right: histogram by distance to soma, hue = group
-        sns.histplot(
-            data=df,
-            x="dist_to_soma_um",
-            hue="group",
-            hue_order=group_order,
-            palette=palette,
-            bins=distance_bins,
-            multiple="stack",
-            ax=ax_dist,
-            legend=False,
-        )
-        ax_dist.set_xlabel("Distance to soma (µm)")
-        ax_dist.set_ylabel("Ribbon contacts")
-        ax_dist.set_title(f"Ribbon contacts vs. distance\ncell={cell}")
-
-        fig.tight_layout()
-
-        return ax_count, ax_dist

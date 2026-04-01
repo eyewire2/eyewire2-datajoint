@@ -6,6 +6,7 @@ import numpy as np
 import skeliner as sk
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
+from pygments import highlight
 from shapely import MultiLineString, Polygon
 from tqdm.notebook import tqdm
 
@@ -101,21 +102,58 @@ class HullOverlapTemplate(dj.Manual):
         """Batch variant of :meth:`add1`.
 
         Hull points for *cell1* are loaded once and reused for every partner in
-        *key2s*.
+        *key2s*.  All partner hull points are fetched in a single query and
+        results are inserted in one batch call.
 
         Parameters
         ----------
         key1 : dict
             Primary-key restriction for cell1 (loaded once).
-        key2s : list[dict]
+        key2s : list[dict] | restriction
             List of primary-key restrictions for cell2.
         add_if_empty : bool
             Passed through to the per-pair logic.
         """
+        print('Fetching hull target ...')
         hull_points1, key1 = (self._tab_hull1() & key1).fetch1("hull_points1", "KEY")
 
-        for key2 in tqdm(key2s):
-            self._add1_core(key1, hull_points1, key2, add_if_empty=add_if_empty)
+        # Batch-fetch all cell2 hull points in one query
+        tab2 = self._tab_hull2() & key2s
+        print('Fetching hulls ...')
+        all_hp2, all_keys2 = tab2.fetch("hull_points2", "KEY")
+
+        if len(all_keys2) == 0:
+            return
+
+        # Build candidate combined keys and filter out already-existing ones
+        print('Finding existing keys ...')
+        candidate_keys = [{**key1, **k2} for k2 in all_keys2]
+        existing = set(map(_freeze_key, (self & key1).fetch("KEY")))
+
+        print('Iterate keys ...')
+        rows = []
+        n_skipped = 0
+        for hp2, ckey in tqdm(zip(all_hp2, candidate_keys), total=len(candidate_keys)):
+            if _freeze_key(ckey) in existing:
+                n_skipped += 1
+                continue
+
+            inter, union = polygon_iou(hull_points1, hp2)
+
+            if not add_if_empty and inter == 0.:
+                continue
+
+            rows.append(dict(
+                **ckey,
+                hulls_inter=inter,
+                hulls_union=union,
+                hulls_iou=inter / union if union > 0 else 0.0,
+            ))
+
+        print(f"Skipped {n_skipped} keys because they already existed.")
+
+        if rows:
+            self.insert(rows)
 
     # ------------------------------------------------------------------
     # Plotting
@@ -659,7 +697,8 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         """Batch variant of :meth:`add1`.
 
         The skeleton for *cell1* is loaded once and reused for every partner
-        in *key2s*.
+        in *key2s*.  All partner hull points are fetched in a single query
+        and results are inserted in one batch call.
 
         Parameters
         ----------
@@ -674,8 +713,44 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         if multiline is None:
             return
 
-        for key2 in tqdm(key2s):
-            self._add1_core(key1, multiline, key2, add_if_empty=add_if_empty)
+        # Batch-fetch all cell2 hull points in one query
+        tab2 = self._tab_hull2() & key2s
+        print('Fetching hulls ...')
+        all_hp2, all_keys2 = tab2.fetch("hull_points2", "KEY")
+
+        if len(all_keys2) == 0:
+            return
+
+        # Build candidate combined keys and filter out already-existing ones
+        print('Finding existing keys ...')
+        candidate_keys = [{**key1, **k2} for k2 in all_keys2]
+        existing = set(map(_freeze_key, (self & key1).fetch("KEY")))
+
+        print('Iterate keys ...')
+        rows = []
+        n_skipped = 0
+        for hp2, ckey in tqdm(zip(all_hp2, candidate_keys), total=len(candidate_keys)):
+            if _freeze_key(ckey) in existing:
+                n_skipped += 1
+                continue
+
+            length_inside, length_total = skel_hull_overlap(multiline, hp2)
+            frac = length_inside / length_total if length_total > 0 else 0.0
+
+            if not add_if_empty and length_inside == 0.0:
+                continue
+
+            rows.append(dict(
+                **ckey,
+                skel_frac_inside=frac,
+                skel_length_inside=length_inside,
+                skel_length_total=length_total,
+            ))
+
+        print(f"Skipped {n_skipped} keys because they already existed.")
+
+        if rows:
+            self.insert(rows)
 
     # ------------------------------------------------------------------
     # Plotting
@@ -747,6 +822,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
             cell,
             restriction=None,
             draw_partner_skels=False,
+            highlight_intersections=False,
             groups=None,
             hull_alpha=0.0,
     ):
@@ -761,6 +837,8 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
             Optional extra DataJoint restriction.
         draw_partner_skels : bool
             If ``True``, draw skeletons for every partner cell.
+        highlight_intersections : bool
+            Highlight intersetions between target skel and hulls
         groups : dict[str | int, str] | None
             Optional ``{cell_id: group_name}`` mapping for grouped colouring.
         hull_alpha : float
@@ -773,18 +851,22 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         if restriction is None:
             restriction = {}
 
-        tab = self & {"cell1": cell} & restriction & self._tab_hull2()
+        tab = self & f"cell1='{cell}' AND skel_frac_inside > 0" & restriction & self._tab_hull2()
 
         # Target skeleton
+        print(f"Get target skeleton ...")
         target_skel_key = (self._tab_skel1() & f"cell1='{cell}'" & restriction).fetch1("KEY")
         skel_file1 = (self._tab_skel1() & target_skel_key).fetch1("skel_file1")
         target_skel = self.tab_hull2.load_skel(skel_file1)
         target_multiline = skel_to_multiline_xy(target_skel, use_dendrites=self._use_dendrites)
 
         # Partner hulls
+        print(f"Get partner hulls ...")
         frac_vals = tab.fetch("skel_frac_inside")
         partner_hulls, partner_keys = (self._tab_hull2() & tab).fetch("hull_points2", "KEY")
 
+        if draw_partner_skels:
+            print(f"Get partner skels ...")
         partner_entries = []
         for i, pkey in enumerate(partner_keys):
             if draw_partner_skels:
@@ -809,6 +891,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
             )
 
         # Colouring
+        print(f"Get colors ...")
         if groups is not None:
             colors, _, grouped, group_colors = build_pair_colors(
                 partner_entries, groups=groups,
@@ -823,6 +906,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
             )
 
         # Collect hull points for axis limits
+        print(f"Create data lims ...")
         all_pts = []
         if target_multiline is not None:
             bounds = target_multiline.bounds  # (minx, miny, maxx, maxy)
@@ -830,6 +914,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         for e in partner_entries:
             all_pts.append(e["hull"])
 
+        print(f"Create plot ...")
         fig, ax = plt.subplots(1, 1, figsize=(12, 12))
 
         # Partner hulls (+ optional skeletons)
@@ -848,7 +933,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
             ax.plot(px, py, color=color, alpha=1.0, linewidth=2)
 
             # Highlight skeleton segments inside this hull
-            if target_multiline is not None:
+            if target_multiline is not None and highlight_intersections:
                 inside_geom = target_multiline.intersection(poly)
                 if not inside_geom.is_empty:
                     for geom in _iter_lines(inside_geom):
@@ -894,7 +979,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
                 framealpha=0.8, bbox_to_anchor=(1, 1),
             )
 
-        fig.suptitle(f"Skeleton-hull overlaps to cell {cell}", fontsize=11)
+        fig.suptitle(f"Skeleton-hull overlaps to\n{cell=}")
         plt.tight_layout()
         plt.show()
         return fig, ax
@@ -903,6 +988,11 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
 # ===========================================================================
 # Internal helpers
 # ===========================================================================
+
+
+def _freeze_key(d):
+    """Convert a dict to a frozenset of items for hashable set lookups."""
+    return frozenset(d.items())
 
 
 def _iter_lines(geom):

@@ -3,10 +3,12 @@ from abc import abstractmethod
 
 import datajoint as dj
 import numpy as np
+import seaborn as sns
 import skeliner as sk
 from matplotlib import colors as mcolors, pyplot as plt
 from tqdm.notebook import tqdm
 
+from eyewire2_datajoint.datajoint.tables.pairwise_dist import _freeze_key
 from eyewire2_datajoint.utils.color import build_pair_colors
 from eyewire2_datajoint.utils.io import load_mesh
 
@@ -83,6 +85,81 @@ def _build_annotations_layer(centers_nm, descriptions, voxel_size_nm, layer_name
 # ---------------------------------------------------------------------------
 # Base class
 # ---------------------------------------------------------------------------
+
+
+def plot_contact_stats(
+        cell,
+        df,
+        palette,
+        group_order,
+        distance_bins,
+):
+    # -- Figure with two subplots -----------------------------------
+    fig, (ax_count, ax_dist, ax_norm) = plt.subplots(1, 3, figsize=(15, 4), width_ratios=(3, 2, 2))
+
+    # Left: countplot per group
+    sns.countplot(
+        data=df,
+        x="group",
+        hue="group",
+        palette=palette,
+        hue_order=group_order,
+        order=group_order,
+        ax=ax_count,
+    )
+    ax_count.set_xlabel("Group")
+    ax_count.set_ylabel("Contact sites")
+    ax_count.set_title(f"Contact sites to\ncell={cell}")
+
+    # Right: histogram by distance to soma, hue = group
+    sns.histplot(
+        data=df,
+        x="dist_to_soma_um",
+        hue="group",
+        hue_order=group_order,
+        palette=palette,
+        bins=distance_bins,
+        multiple="stack",
+        ax=ax_dist,
+        legend=False,
+    )
+    ax_dist.set_xlabel("Distance to soma (µm)")
+    ax_dist.set_ylabel("Contact sites")
+    ax_dist.set_title(f"Contact sites vs. distance\ncell={cell}")
+
+    # Normalized stacked bar chart: fraction per group within each bin
+    all_dists = df["dist_to_soma_um"].values
+    bin_edges = np.linspace(all_dists.min(), all_dists.max(), distance_bins + 1)
+    bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
+    bin_width = bin_edges[1] - bin_edges[0]
+
+    group_counts = {}
+    for g in group_order:
+        g_dists = df.loc[df["group"] == g, "dist_to_soma_um"].values
+        counts, _ = np.histogram(g_dists, bins=bin_edges)
+        group_counts[g] = counts
+
+    counts_matrix = np.array([group_counts[g] for g in group_order], dtype=float)
+    totals = counts_matrix.sum(axis=0)
+    fractions = np.where(totals > 0, counts_matrix / totals, 0.0)
+
+    bottoms = np.zeros(len(bin_centers))
+    for g, frac in zip(group_order[::-1], fractions[::-1]):
+        ax_norm.bar(
+            bin_centers, frac, width=bin_width * 0.9,
+            bottom=bottoms, color=palette[g], label=g,
+        )
+        bottoms += frac
+
+    ax_norm.set_xlim(bin_edges[0], bin_edges[-1])
+    ax_norm.set_ylim(0, 1)
+    ax_norm.set_xlabel("Distance to soma (µm)")
+    ax_norm.set_ylabel("Fraction")
+    ax_norm.set_title(f"Contact sites fraction vs. distance\ncell={cell}")
+
+    fig.tight_layout()
+
+    return fig, (ax_count, ax_dist, ax_norm)
 
 
 class _ContactSitesBase(dj.Manual):
@@ -386,7 +463,7 @@ class _ContactSitesBase(dj.Manual):
         plt.show()
         return fig, axs
 
-    def plot_contact_stats_to_cell(self, cell, groups, group_order=None, restriction=None, distance_bins=10):
+    def plot_contact_stats_to_cell(self, cell, groups, group_order=None, restriction=None, distance_bins=10, palette=None):
         """
         Create a two-panel figure for contact sites.
 
@@ -408,6 +485,8 @@ class _ContactSitesBase(dj.Manual):
             Optional extra DataJoint restriction.
         distance_bins : int
             Number of bins for the distance histogram (default 10).
+        palette : dict | str | None
+            Colour palette for groups
 
         Returns
         -------
@@ -416,7 +495,6 @@ class _ContactSitesBase(dj.Manual):
         """
         import matplotlib.pyplot as plt
         import pandas as pd
-        import seaborn as sns
 
         # -- Fetch contact data -----------------------------------------
         target_skel_file, entries = self._collect_entries(cell, restriction)
@@ -446,10 +524,6 @@ class _ContactSitesBase(dj.Manual):
 
         df = pd.DataFrame(records)
 
-        # -- Colour palette (consistent with build_pair_colors) ---------
-        _, _, _, group_hex = build_pair_colors(entries, groups=groups)
-        palette = group_hex  # dict[group_name → hex_color]
-
         # Preserve group insertion order for the x-axis
         if group_order is None:
             group_order = list(dict.fromkeys(
@@ -458,47 +532,21 @@ class _ContactSitesBase(dj.Manual):
         else:
             group_order = [g for g in group_order if g in groups.values()]
 
-        # Ensure palette has a colour for every group in group_order
-        # (some groups may have no entries but were requested via group_order).
-        cmap = plt.colormaps.get_cmap("tab20")
-        for i, g in enumerate(group_order):
-            if g not in palette:
-                palette[g] = mcolors.to_hex(cmap((len(palette) + i) % cmap.N))
+        # Build color palette
+        if palette is None:
+            _, _, _, palette = build_pair_colors(entries, groups=groups)
+            cmap = plt.colormaps.get_cmap("tab20")
+            for i, g in enumerate(group_order):
+                if g not in palette:
+                    palette[g] = mcolors.to_hex(cmap((len(palette) + i) % cmap.N))
 
-        # -- Figure with two subplots -----------------------------------
-        fig, (ax_count, ax_dist) = plt.subplots(1, 2, figsize=(12, 4))
-
-        # Left: countplot per group
-        sns.countplot(
-            data=df,
-            x="group",
-            palette=palette,
-            order=group_order,
-            ax=ax_count,
+        return plot_contact_stats(
+            cell,
+            df,
+            palette,
+            group_order,
+            distance_bins,
         )
-        ax_count.set_xlabel("Group")
-        ax_count.set_ylabel("Contact sites")
-        ax_count.set_title(f"Contact sites to\ncell={cell}")
-
-        # Right: histogram by distance to soma, hue = group
-        sns.histplot(
-            data=df,
-            x="dist_to_soma_um",
-            hue="group",
-            hue_order=group_order,
-            palette=palette,
-            bins=distance_bins,
-            multiple="stack",
-            ax=ax_dist,
-            legend=False,
-        )
-        ax_dist.set_xlabel("Distance to soma (µm)")
-        ax_dist.set_ylabel("Contact sites")
-        ax_dist.set_title(f"Contact sites vs. distance\ncell={cell}")
-
-        fig.tight_layout()
-
-        return ax_count, ax_dist
 
     def neuroglancer_contacts_to_cell(self, cell, restriction=None, groups=None):
         """
@@ -687,25 +735,22 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
         areas       : longblob      # (N,) contact site areas in µm²
         """
 
-    def _add1_core(self, key1, skel1, key2, add_if_empty=True):
-        """Core logic for a single cell1–cell2 pair (skel1 already loaded)."""
-        skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
+    def _add1_core(self, key, skel1, skel_file2, add_if_empty=True):
+        """Pure computation for a single pair.
 
-        key = {**key1, **key2}
-
-        if len(self & key) != 0:
-            return
-
+        Returns a row dict ready for insertion, or *None* when the pair
+        should be skipped.  Does **no** database I/O.
+        """
         skel2 = self._load_skel(skel_file2)  # µm
 
         try:
             seeds = sk.pair.find_contact_seeds(skel1, skel2)
         except Exception as e:
             print(f"Error with find_contact_seeds: {e}")
-            return
+            return None
 
         if not add_if_empty and len(seeds.pos) == 0:
-            return
+            return None
 
         try:
             approx = sk.pair.approximate_contact_sites(
@@ -716,15 +761,15 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
             )
         except Exception as e:
             print(f"Error with approximate_contact_sites: {e}")
-            return
+            return None
 
         if not add_if_empty and len(approx.area_A) == 0:
-            return
+            return None
 
         # approx.center is in µm → convert to nm for storage
         centers_nm = approx.center * 1e3
 
-        row = dict(
+        return dict(
             **key,
             n_seeds=len(seeds.pos),
             n_sites=len(approx.area_A),
@@ -732,21 +777,29 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
             centers=centers_nm.astype(np.float32),
             areas=approx.area_A.astype(np.float32),
         )
-        self.insert1(row, skip_duplicates=True)
 
     def add1(self, key1, key2, add_if_empty=True):
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
+        skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
+        key = {**key1, **key2}
+        if len(self & key) != 0:
+            return
         skel1 = self._load_skel(skel_file1)
-        self._add1_core(key1, skel1, key2, add_if_empty=add_if_empty)
+        row = self._add1_core(key, skel1, skel_file2, add_if_empty=add_if_empty)
+        if row is not None:
+            self.insert1(row, skip_duplicates=True)
 
     def add(self, key1, key2s, add_if_empty=True):
         """Batch variant of :meth:`add1`.
+
+        Fetches all cell2 skeleton paths and checks for existing pairs in
+        single queries, then inserts all new rows at once.
 
         Parameters
         ----------
         key1 : dict
             Primary-key restriction for cell1 (loaded once).
-        key2s : list[dict]
+        key2s : list[dict] | restriction
             List of primary-key restrictions for cell2.
         add_if_empty : bool
             Passed through to the per-pair logic.
@@ -754,8 +807,26 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
         skel1 = self._load_skel(skel_file1)
 
-        for key2 in tqdm(key2s):
-            self._add1_core(key1, skel1, key2, add_if_empty=add_if_empty)
+        # Batch-fetch all cell2 skeleton paths and resolved keys
+        skel_files2, all_keys2 = (self._tab_skel2() & key2s).fetch("skel_file2", 'KEY')
+
+        # Determine which pairs already exist in one query
+        print('Finding existing keys ...')
+        candidate_keys = [{**key1, **k2} for k2 in all_keys2]
+        existing = set(map(_freeze_key, (self & key1).fetch("KEY")))
+
+        print('Iterate keys ...')
+        rows = []
+        for skel_file2, ckey in tqdm(zip(skel_files2, candidate_keys), total=len(candidate_keys)):
+            if _freeze_key(ckey) in existing:
+                continue
+
+            row = self._add1_core(ckey, skel1, skel_file2, add_if_empty=add_if_empty)
+            if row is not None:
+                rows.append(row)
+
+        if rows:
+            self.insert(rows, skip_duplicates=True)
 
 
 # ---------------------------------------------------------------------------
@@ -835,27 +906,22 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             normal_dispersion_max=self._normal_dispersion_max,
         )
 
-    def _add1_core(self, key1, skel1, mesh1, key2, add_if_empty=True):
-        """Core logic for a single cell1–cell2 pair (skel1 and mesh1 already loaded)."""
-        skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
+    def _add1_core(self, key, skel1, mesh1, skel_file2, mesh_file2, add_if_empty=True):
+        """Pure computation for a single pair.
 
-        key = {**key1, **key2}
-
-        if len(self & key) != 0:
-            return
-
-        mesh_file2 = (self._tab_mesh2() & key2).fetch1("mesh_file2")
-
+        Returns a row dict ready for insertion, or *None* when the pair
+        should be skipped.  Does **no** database I/O.
+        """
         skel2 = self._load_skel(skel_file2)  # µm
 
         try:
             seeds = sk.pair.find_contact_seeds(skel1, skel2)
         except Exception as e:
             print(f"Error with find_contact_seeds: {e}")
-            return
+            return None
 
         if len(seeds.pos) == 0:
-            return
+            return None
 
         mesh2 = load_mesh(mesh_file2)
 
@@ -864,18 +930,18 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             sites = sk.pair.map_contact_sites(mesh1, mesh2, seeds.pos * 1e3)
         except Exception as e:
             print(f"Failed to process contact sites: {e}")
-            return
+            return None
 
         n_sites_raw = len(sites.area_A)
 
         if not add_if_empty and n_sites_raw == 0:
-            return
+            return None
 
         try:
             sites_with_stats = sk.pair.compute_contact_stats(mesh1, mesh2, sites)
         except Exception as e:
             print(f"Error with compute_contact_stats: {e}")
-            return
+            return None
 
         filter_params = self._filter_params()
         if (any(v is not None for v in filter_params.values())
@@ -885,18 +951,18 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
                 sites_filtered = sk.pair.filter_contact_sites(sites_with_stats, **filter_params)
             except Exception as e:
                 print(f"Error with filter_contact_sites: {e}")
-                return
+                return None
         else:
             sites_filtered = sites_with_stats
 
         n_sites = len(sites_filtered.area_A)
         if n_sites == 0:
-            return
+            return None
 
         # seeds_A: mesh-mapped site positions in nm
         centers_nm = sites_filtered.seeds_A  # (N, 3), nm
 
-        self.insert1(dict(
+        return dict(
             **key,
             n_seeds=len(seeds.pos),
             n_sites_raw=n_sites_raw,
@@ -904,17 +970,28 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             total_area=float(sites_filtered.area_A.sum() * 1e-6),
             centers=centers_nm.astype(np.float32),
             areas=sites_filtered.area_A.astype(np.float32),
-        ))
+        )
 
     def add1(self, key1, key2, add_if_empty=True):
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
         mesh_file1 = (self._tab_mesh1() & key1).fetch1("mesh_file1")
+        skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
+        mesh_file2 = (self._tab_mesh2() & key2).fetch1("mesh_file2")
+        key = {**key1, **key2}
+        if len(self & key) != 0:
+            return
         skel1 = self._load_skel(skel_file1)
         mesh1 = load_mesh(mesh_file1)
-        self._add1_core(key1, skel1, mesh1, key2, add_if_empty=add_if_empty)
+        row = self._add1_core(key, skel1, mesh1, skel_file2, mesh_file2,
+                              add_if_empty=add_if_empty)
+        if row is not None:
+            self.insert1(row, skip_duplicates=True)
 
     def add(self, key1, key2s, add_if_empty=True):
         """Batch variant of :meth:`add1`.
+
+        Fetches all cell2 skeleton/mesh paths and checks for existing pairs
+        in single queries, then inserts all new rows at once.
 
         Parameters
         ----------
@@ -930,8 +1007,35 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
         skel1 = self._load_skel(skel_file1)
         mesh1 = load_mesh(mesh_file1)
 
-        for key2 in tqdm(key2s):
-            self._add1_core(key1, skel1, mesh1, key2, add_if_empty=add_if_empty)
+        # Batch-fetch all cell2 skeleton paths and resolved keys
+        skel_files2, all_keys2 = (self._tab_skel2() & key2s).fetch("skel_file2", "KEY")
+
+        # Batch-fetch all cell2 mesh paths and build a lookup by cell2
+        mesh_files2_arr, mesh_keys2 = (self._tab_mesh2() & key2s).fetch(
+            "mesh_file2", "KEY"
+        )
+        mesh_lookup = {k["cell2"]: f for k, f in zip(mesh_keys2, mesh_files2_arr)}
+
+        print('Finding existing keys ...')
+        candidate_keys = [{**key1, **k2} for k2 in all_keys2]
+        existing = set(map(_freeze_key, (self & key1).fetch("KEY")))
+
+        print('Iterate keys ...')
+        rows = []
+        for skel_file2, ckey in tqdm(zip(skel_files2, candidate_keys), total=len(candidate_keys)):
+            if _freeze_key(ckey) in existing:
+                continue
+
+            mesh_file2 = mesh_lookup.get(ckey["cell2"])
+            if mesh_file2 is None:
+                continue
+
+            row = self._add1_core(ckey, skel1, mesh1, skel_file2, mesh_file2, add_if_empty=add_if_empty)
+            if row is not None:
+                rows.append(row)
+
+        if rows:
+            self.insert(rows, skip_duplicates=True)
 
 
 # ===========================================================================
