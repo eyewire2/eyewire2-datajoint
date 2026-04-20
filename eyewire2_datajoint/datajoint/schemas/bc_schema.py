@@ -105,6 +105,23 @@ class AxonStemCoord(tables.AxonStemCoordTemplate):
         [[0, 0, 0], [81919, 81919, 2064]]
     )
 
+    class Lineage(tables.SupervoxelLineageTemplate.Lineage):
+        pass
+
+
+@bc_schema
+class SupervoxelList(tables.SupervoxelListTemplate):
+    pass
+
+
+@bc_schema
+class SupervoxelLineage(tables.SupervoxelLineageTemplate):
+    _client = cave_client
+    tab_sv = SupervoxelList
+
+    class Lineage(tables.SupervoxelLineageTemplate.Lineage):
+        pass
+
 
 @bc_schema
 class SACSurface(tables.SACSurfaceTemplate):

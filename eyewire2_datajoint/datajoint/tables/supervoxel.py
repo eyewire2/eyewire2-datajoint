@@ -1,0 +1,288 @@
+from abc import abstractmethod
+from datetime import datetime, timezone
+
+import datajoint as dj
+import numpy as np
+
+
+class SupervoxelFromCoordTemplate(dj.Manual):
+    """
+    Manual table holding supervoxel IDs together with the voxel
+    coordinate they were looked up from.
+
+    Rows are inserted via `insert_from_coord(vox, ...)`, which queries
+    the segmentation CloudVolume at `vox` to resolve the supervoxel ID.
+    The coordinate is stored alongside the ID for provenance.
+
+    Subclass must set `database` and `_cv` (a CloudVolume instance
+    pointing at the supervoxel/watershed layer).
+    """
+
+    database = ""
+
+    # --- subclass configuration -----------------------------------------
+    _cv = None  # cloudvolume.CloudVolume instance — set in subclass
+    # --------------------------------------------------------------------
+
+    @property
+    def definition(self):
+        return """
+        super_vox_id     : varchar(18)
+        ---
+        seg_vox_x        : int unsigned
+        seg_vox_y        : int unsigned
+        seg_vox_z        : int unsigned
+        """
+
+    def insert_from_coord(
+            self,
+            vox,
+            suppress_errors: bool = False,
+            skip_duplicates: bool = False,
+            verbose: bool = False,
+    ):
+        try:
+            vox = np.asarray(vox).astype(int)
+            if vox.shape != (3,):
+                raise ValueError(
+                    f"vox must be a length-3 coordinate, got shape {vox.shape}"
+                )
+
+            # Check for coordinate-based duplicate before the expensive CV lookup.
+            # Note: multiple supervoxel IDs could theoretically share the same coord
+            # (if rows were inserted via different paths), so we use len() rather
+            # than assuming a unique index on coords.
+            coord_exists = len(
+                self & {
+                    'seg_vox_x': int(vox[0]),
+                    'seg_vox_y': int(vox[1]),
+                    'seg_vox_z': int(vox[2]),
+                }
+            ) > 0
+
+            if coord_exists:
+                if skip_duplicates:
+                    if verbose:
+                        print(f"[insert_from_coord] skipping duplicate coord {vox.tolist()}")
+                    return None
+                raise dj.errors.DuplicateError(
+                    f"Row with coord {vox.tolist()} already exists."
+                )
+
+            sv_id = self._cv[vox[0], vox[1], vox[2]].item()
+            if sv_id == 0:
+                raise ValueError(
+                    f"Supervoxel ID is 0 at voxel {vox.tolist()} — "
+                    f"outside segmentation"
+                )
+
+            row = {
+                'super_vox_id': str(sv_id),
+                'seg_vox_x': int(vox[0]),
+                'seg_vox_y': int(vox[1]),
+                'seg_vox_z': int(vox[2]),
+            }
+            if verbose:
+                print(f"[insert_from_coord] {row}")
+
+            self.insert1(row, skip_duplicates=skip_duplicates)
+            return row
+
+        except Exception as e:
+            if suppress_errors:
+                print(f"[insert_from_coord] failed for vox {vox}: {e}")
+                return None
+            raise
+
+class SupervoxelListTemplate(dj.Manual):
+    """
+    Manual table holding a list of supervoxel IDs for which we want to
+    compute and track lineage. Subclass must set `database`.
+    """
+
+    database = ""
+
+    definition = """
+    super_vox_id : varchar(18)
+    """
+
+
+class SupervoxelLineageTemplate(dj.Computed):
+    """
+    Master/part table that fetches and stores the chunkedgraph lineage
+    for each supervoxel in the upstream manual table.
+
+    Master : diagnostics about the last fetch (current root, timestamp, size).
+    Lineage: every root ID that has ever contained this supervoxel.
+
+    Subclass must set `_client` (CAVEclient) and implement `tab_sv`.
+
+    Lineage for a fixed supervoxel is append-only: the set of root IDs it
+    has belonged to grows monotonically with edits. `update_lineage()` can
+    be called at any time to pull new nodes for existing rows.
+    """
+
+    database = ""
+
+    # --- subclass configuration -----------------------------------------
+    _client = None  # CAVEclient instance — set in subclass
+    # --------------------------------------------------------------------
+
+    @property
+    def definition(self):
+        return """
+        -> self.tab_sv
+        ---
+        current_root     : varchar(18)        # root ID at time of last fetch
+        fetched_at       : datetime           # UTC time of last successful fetch
+        n_nodes          : smallint unsigned  # number of nodes in lineage at last fetch
+        """
+
+    class Lineage(dj.Part):
+        definition = """
+        -> master
+        seg_id           : varchar(18)        # root ID (each edit creates a new one)
+        ---
+        seg_timestamp    : datetime           # when this root ID was created
+        """
+
+    @property
+    @abstractmethod
+    def tab_sv(self):
+        pass
+
+    @property
+    def key_source(self):
+        try:
+            return self.tab_sv.proj()
+        except (AttributeError, TypeError):
+            pass
+
+    # --- private helpers -------------------------------------------------
+
+    def _fetch_lineage(self, sv_id: str) -> tuple[str, list[dict]]:
+        """
+        Returns (current_root_id, lineage_nodes) for a supervoxel.
+
+        Nodes are dicts as returned by CAVE's chunkedgraph lineage graph,
+        each carrying at least 'id' (root ID) and 'timestamp' (unix seconds).
+        """
+        current_root = self._client.chunkedgraph.get_root_id(int(sv_id))
+        graph = self._client.chunkedgraph.get_lineage_graph(current_root)
+        return str(current_root), graph['nodes']
+
+    @staticmethod
+    def _node_to_row(key: dict, node: dict) -> dict:
+        return {
+            **key,
+            'seg_id': str(node['id']),
+            'seg_timestamp': datetime.fromtimestamp(
+                node['timestamp'], tz=timezone.utc
+            ),
+        }
+
+    # --- main entry point ------------------------------------------------
+
+    def make(self, key, verbose=False):
+        if verbose:
+            print(f"Fetching lineage for supervoxel {key['super_vox_id']}")
+
+        sv_id = key['super_vox_id']
+        current_root, nodes = self._fetch_lineage(sv_id)
+
+        master_row = {
+            **key,
+            'current_root': current_root,
+            'fetched_at': datetime.now(tz=timezone.utc),
+            'n_nodes': len(nodes),
+        }
+        lineage_rows = [self._node_to_row(key, node) for node in nodes]
+
+        self.insert1(master_row)
+        self.Lineage().insert(rows=lineage_rows)
+
+    # --- update path -----------------------------------------------------
+
+    def update_lineage(self, restriction=None, verbose=False):
+        """
+        Re-query CAVE for every row in `self & restriction` (default: all
+        rows) and append any new lineage nodes. Master diagnostics
+        (`current_root`, `fetched_at`, `n_nodes`) are refreshed when new
+        nodes are found.
+
+        Lineage for a fixed supervoxel is expected to be append-only. If a
+        previously-stored `seg_id` is missing from a fresh fetch, this
+        method raises — that indicates either a CAVE-side anomaly or a
+        bug in our model of chunkedgraph semantics, and should be
+        surfaced rather than silently papered over.
+
+        Per-key try/except: a CAVE failure on one supervoxel does not
+        abort the batch; the failure is printed and the next key is
+        processed.
+        """
+        target = self if restriction is None else (self & restriction)
+        keys = target.fetch('KEY')
+
+        n_checked = 0
+        n_updated = 0
+        n_failed = 0
+
+        for key in keys:
+            n_checked += 1
+            sv_id = key['super_vox_id']
+
+            try:
+                current_root, nodes = self._fetch_lineage(sv_id)
+            except Exception as e:
+                n_failed += 1
+                print(f"[update_lineage] CAVE fetch failed for sv {sv_id}: {e}")
+                continue
+
+            fresh_ids = {str(n['id']) for n in nodes}
+            stored_ids = set(
+                (self.Lineage & key).fetch('seg_id').tolist()
+            )
+
+            missing = stored_ids - fresh_ids
+            if missing:
+                raise RuntimeError(
+                    f"Supervoxel {sv_id}: {len(missing)} previously-stored "
+                    f"seg_id(s) are absent from the fresh lineage fetch "
+                    f"(e.g. {sorted(missing)[:3]}). Lineage should be "
+                    f"append-only for a fixed supervoxel — this indicates "
+                    f"either a CAVE-side change or a model bug."
+                )
+
+            new_ids = fresh_ids - stored_ids
+            if not new_ids:
+                if verbose:
+                    print(f"[update_lineage] sv {sv_id}: no new nodes")
+                continue
+
+            new_rows = [
+                self._node_to_row(key, node)
+                for node in nodes
+                if str(node['id']) in new_ids
+            ]
+
+            # Atomic per key: insert new part rows + refresh master diagnostics.
+            with self.connection.transaction:
+                self.Lineage().insert(rows=new_rows)
+                self.update1({
+                    **key,
+                    'current_root': current_root,
+                    'fetched_at': datetime.now(tz=timezone.utc),
+                    'n_nodes': len(fresh_ids),
+                })
+
+            n_updated += 1
+            if verbose:
+                print(
+                    f"[update_lineage] sv {sv_id}: +{len(new_ids)} node(s), "
+                    f"current_root now {current_root}"
+                )
+
+        print(
+            f"[update_lineage] checked={n_checked} updated={n_updated} "
+            f"failed={n_failed}"
+        )

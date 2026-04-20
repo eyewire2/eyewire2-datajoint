@@ -789,11 +789,12 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
         if row is not None:
             self.insert1(row, skip_duplicates=True)
 
-    def add(self, key1, key2s, add_if_empty=True):
+    def add(self, key1, key2s, add_if_empty=True, batchsize=50):
         """Batch variant of :meth:`add1`.
 
         Fetches all cell2 skeleton paths and checks for existing pairs in
-        single queries, then inserts all new rows at once.
+        single queries, then inserts rows in batches of *batchsize* to avoid
+        losing all progress if the run is interrupted.
 
         Parameters
         ----------
@@ -803,6 +804,10 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
             List of primary-key restrictions for cell2.
         add_if_empty : bool
             Passed through to the per-pair logic.
+        batchsize : int
+            Number of rows to accumulate before each intermediate insert.
+            Set to 0 or None to collect all rows and insert once at the end
+            (original behaviour).
         """
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
         skel1 = self._load_skel(skel_file1)
@@ -824,6 +829,10 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
             row = self._add1_core(ckey, skel1, skel_file2, add_if_empty=add_if_empty)
             if row is not None:
                 rows.append(row)
+
+            if batchsize and len(rows) >= batchsize:
+                self.insert(rows, skip_duplicates=True)
+                rows = []
 
         if rows:
             self.insert(rows, skip_duplicates=True)
@@ -987,11 +996,12 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
         if row is not None:
             self.insert1(row, skip_duplicates=True)
 
-    def add(self, key1, key2s, add_if_empty=True):
+    def add(self, key1, key2s, add_if_empty=True, batchsize=3):
         """Batch variant of :meth:`add1`.
 
         Fetches all cell2 skeleton/mesh paths and checks for existing pairs
-        in single queries, then inserts all new rows at once.
+        in single queries, then inserts rows in batches of *batchsize* to
+        avoid losing all progress if the run is interrupted.
 
         Parameters
         ----------
@@ -1001,6 +1011,10 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             List of primary-key restrictions for cell2.
         add_if_empty : bool
             Passed through to the per-pair logic.
+        batchsize : int
+            Number of rows to accumulate before each intermediate insert.
+            Set to 0 or None to collect all rows and insert once at the end
+            (original behaviour).
         """
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
         mesh_file1 = (self._tab_mesh1() & key1).fetch1("mesh_file1")
@@ -1033,6 +1047,10 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             row = self._add1_core(ckey, skel1, mesh1, skel_file2, mesh_file2, add_if_empty=add_if_empty)
             if row is not None:
                 rows.append(row)
+
+            if batchsize and len(rows) >= batchsize:
+                self.insert(rows, skip_duplicates=True)
+                rows = []
 
         if rows:
             self.insert(rows, skip_duplicates=True)

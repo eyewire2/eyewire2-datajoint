@@ -49,6 +49,20 @@ class Mesh(tables.MeshTemplate):
     tab_cell = Cell
 
 
+@morph_schema
+class SupervoxelFromCoord(tables.SupervoxelFromCoordTemplate):
+    _cv = cv
+
+
+@morph_schema
+class SupervoxelLineage(tables.SupervoxelLineageTemplate):
+    _client = cave_client
+    tab_sv = SupervoxelFromCoord
+
+    class Lineage(tables.SupervoxelLineageTemplate.Lineage):
+        pass
+
+
 ##########################################################################
 # Classifier
 ##########################################################################
