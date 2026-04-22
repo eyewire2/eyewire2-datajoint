@@ -244,7 +244,7 @@ class SkelFinalTemplate(dj.Computed):
         )
         return skel_final, modification_info
 
-    def make(self, key, cellclass=None, run_stage_radii: bool = True, exists: str = 'error', verbose: bool = False):
+    def make(self, key, cellclass=None, run_stage_radii: bool = False, exists: str = 'error', verbose: bool = False):
         if not exists in {'accept', 'error', 'skip', 'overwrite'}:
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'accept', 'error', or 'skip'.")
 
