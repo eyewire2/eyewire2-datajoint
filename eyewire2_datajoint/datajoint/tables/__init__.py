@@ -25,7 +25,7 @@ from .spline_z import SplineZTemplate
 from .spreadsheet import SpreadsheetTemplate, SpreadsheetCellTemplate
 from .surface import SACSurfaceTemplate
 from .warper import WarperTemplate
-from .coord import AxonStemCoordTemplate
+from .coord import CellCoordTemplate
 from .ribbon_counts import RibbonCountsTemplate
 from .contact_area import ContactSitesApproxTemplate, ContactSitesMeshTemplate
 from .contact_area import CrossContactSitesApproxTemplate, CrossContactSitesMeshTemplate

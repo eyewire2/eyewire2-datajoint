@@ -6,13 +6,13 @@ import numpy as np
 import skeliner as sk
 
 from eyewire2_datajoint.utils.io import load_mesh
-from eyewire2_datajoint.utils.stem_finder import find_axon_stem_coordinate
+from eyewire2_datajoint.utils.stem_finder import find_soma_coordinate
 
 
-class AxonStemCoordTemplate(dj.Computed):
+class CellCoordTemplate(dj.Computed):
     """
-    Master/part table that finds, validates, and stores the axon stem
-    coordinate for a bipolar cell in a single atomic make() call.
+    Master/part table that finds, validates, and stores soma or axon stem
+    coordinate.
 
     Master : validated voxel coordinate + supervoxel ID + diagnostics.
     Lineage: all root IDs in the supervoxel's edit history.
@@ -33,6 +33,8 @@ class AxonStemCoordTemplate(dj.Computed):
     _client = None  # CAVEclient instance — set in subclass
     _n_candidates: int = 100
     _n_candidates_per_slice : int = 5
+    _axon_direction: str = 'auto'
+    _z_step : int = 150
     _cell_id_field: str = 'cell'  # PK field holding the numeric cell ID
 
     # --------------------------------------------------------------------
@@ -115,7 +117,7 @@ class AxonStemCoordTemplate(dj.Computed):
 
     # --- main entry point ------------------------------------------------
 
-    def make(self, key, verbose=False):
+    def make(self, key, verbose=False, axon_direction=None):
         if verbose:
             print(f"Processing cell {key[self._cell_id_field]} with key {key}")
         cell_id = str(key[self._cell_id_field])
@@ -126,12 +128,15 @@ class AxonStemCoordTemplate(dj.Computed):
         mesh = load_mesh(mesh_file)
         skel = self._load_skel(skel_file, target_unit='nm')
 
+        if axon_direction is None:
+            axon_direction = self._axon_direction
+
         # 2. Generate ranked (coord_nm, n_contours) candidates
-        candidates, _ = find_axon_stem_coordinate(
+        candidates, _ = find_soma_coordinate(
             mesh=mesh,
             skel=skel,
-            k_steps=10,
-            z_step=150,
+            axon_direction=axon_direction,
+            z_step=self._z_step,
             n_candidates=self._n_candidates,
             points_per_slice=self._n_candidates_per_slice,
             verbose=verbose,

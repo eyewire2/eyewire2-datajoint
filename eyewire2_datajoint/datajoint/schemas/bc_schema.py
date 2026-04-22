@@ -95,7 +95,7 @@ class Skel(tables.SkelTemplate):
 
 
 @bc_schema
-class AxonStemCoord(tables.AxonStemCoordTemplate):
+class AxonStemCoord(tables.CellCoordTemplate):
     _cv = cv
     _client = cave_client
     tab_mesh = Mesh
@@ -104,6 +104,8 @@ class AxonStemCoord(tables.AxonStemCoordTemplate):
     _voxel_bounds: np.ndarray = np.array(  # voxel space
         [[0, 0, 0], [81919, 81919, 2064]]
     )
+    _axon_direction = 'down'
+    _z_step = 150
 
     class Lineage(tables.SupervoxelLineageTemplate.Lineage):
         pass

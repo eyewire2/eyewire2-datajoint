@@ -133,6 +133,27 @@ class SkelFinal(tables.SkelFinalTemplate):
 
 
 ##########################################################################
+# Coord finder
+##########################################################################
+
+@morph_schema
+class CellCoord(tables.CellCoordTemplate):
+    _cv = cv
+    _client = cave_client
+    tab_mesh = Mesh
+    tab_skel = Skel
+    _voxel_size: np.ndarray = np.array([16, 16, 40])  # nm per voxel
+    _voxel_bounds: np.ndarray = np.array(  # voxel space
+        [[0, 0, 0], [81919, 81919, 2064]]
+    )
+    _axon_direction = 'auto'
+    _z_step = 300
+
+    class Lineage(tables.SupervoxelLineageTemplate.Lineage):
+        pass
+
+
+##########################################################################
 # Feature tables
 ##########################################################################
 
