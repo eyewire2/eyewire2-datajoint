@@ -203,8 +203,8 @@ class SpreadsheetCellTemplate(dj.Computed):
         # Enum fields: (db_col, col_key, allowed_values)
         enum_fields = [
             ('ais',           'ais_col',           {'Annotated', 'No Axon', 'AC', 'N/A'}),
-            ('cellclass',     'cellclass_col',     {'RGC', 'AC', 'BC', 'HC', 'Glia'}),
-            ('cellclass_alt', 'cellclass_alt_col', {'RGC', 'AC', 'BC', 'HC', 'Glia'}),
+            ('cellclass',     'cellclass_col',     {'RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment'}),
+            ('cellclass_alt', 'cellclass_alt_col', {'RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment'}),
         ]
 
         for db_col, col_key, allowed_values in enum_fields:

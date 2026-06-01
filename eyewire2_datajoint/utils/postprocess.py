@@ -141,7 +141,7 @@ def class_postprocess_skeleton(
 ):
     if cellclass is not None:
         cellclass = cellclass.lower()
-        if not cellclass in ['rgc', 'bc', 'hc', 'ac', 'glia', 'nucleus']:
+        if not cellclass in ['rgc', 'bc', 'hc', 'ac', 'glia', 'nucleus', 'fragment']:
             raise ValueError(f"Unknown cellclass: {cellclass}")
     post_info = {}
     if ais_xyz_um is not None:

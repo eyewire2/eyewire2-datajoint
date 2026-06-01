@@ -227,8 +227,8 @@ class SkelFinalTemplate(dj.Computed):
         if key["ew"] == 1:
             mesh.vertices = mesh.vertices[:, [2, 1, 0]]
 
-        if len(skel.nodes) < 30:
-            return skel, {"ERROR": 'Too few nodes.'}
+        #if len(skel.nodes) < 30:
+        #    return skel, {"ERROR": 'Too few nodes.'}
 
         skel_final, modification_info = finalize_skel(
             skel=skel,
@@ -248,6 +248,9 @@ class SkelFinalTemplate(dj.Computed):
         if not exists in {'accept', 'error', 'skip', 'overwrite'}:
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'accept', 'error', or 'skip'.")
 
+        if verbose:
+            print('Processing:', key)
+        
         skel_hash = (self.tab_skel.tab_skel_params & key).fetch1('skel_hash')
         warper_hash = (self.tab_warper & key).fetch1('warper_hash')
 

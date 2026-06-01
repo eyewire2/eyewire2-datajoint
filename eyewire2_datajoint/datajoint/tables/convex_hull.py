@@ -61,17 +61,25 @@ class ConvexHullTemplate(dj.Computed):
             mask = skel.ntype == 2
 
         nodes = skel.nodes[mask, :2]
-        if nodes.shape[0] < 3:  # Need at least 3 points to compute a convex hull
-            return
-        hull_dict = compute_convex_hull_features(nodes)
-
-        row = dict(
-            **key,
-            hull_perimeter=hull_dict['hull_perimeter'],
-            hull_area=hull_dict['hull_area'],
-            hull_diameter=hull_dict['hull_diameter'],
-            hull_points=hull_dict['hull_points'].astype(np.float32),
-        )
+        if nodes.shape[0] >= 3:  # Need at least 3 points to compute a convex hull
+            
+            hull_dict = compute_convex_hull_features(nodes)
+    
+            row = dict(
+                **key,
+                hull_perimeter=hull_dict['hull_perimeter'],
+                hull_area=hull_dict['hull_area'],
+                hull_diameter=hull_dict['hull_diameter'],
+                hull_points=hull_dict['hull_points'].astype(np.float32),
+            )
+        else:
+            row = dict(
+                **key,
+                hull_perimeter=0,
+                hull_area=0,
+                hull_diameter=0,
+                hull_points=nodes.astype(np.float32),
+            )
 
         self.insert1(row)
 

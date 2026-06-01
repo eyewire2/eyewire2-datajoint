@@ -9,10 +9,9 @@ class RibbonCountsTemplate(dj.Manual):
     def definition(self):
         definition = f"""
         -> self.tab_cell
-        ---
-        ipl_count_z25 : int unsigned  # number of ribbon synapses in the inner plexiform layer (IPL) below z=25
-        ipl_count_z30 : int unsigned  # number of ribbon synapses in the inner plexiform layer (IPL) below z=30
-        total_count : int unsigned  # total number of ribbon synapses
+        --- 
+        ribbon_count : int unsigned  # total number of ribbons
+        ribbon_ipl_count : int unsigned  # number of ribbons in the IPL
         """
         return definition
 

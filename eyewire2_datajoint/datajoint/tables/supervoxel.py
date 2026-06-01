@@ -203,46 +203,66 @@ class SupervoxelLineageTemplate(dj.Computed):
 
     # --- update path -----------------------------------------------------
 
-    def update_lineage(self, restriction=None, verbose=False):
+    def update_lineage(self, restriction=None, verbose=0, display_progress=True):
         """
         Re-query CAVE for every row in `self & restriction` (default: all
         rows) and append any new lineage nodes. Master diagnostics
-        (`current_root`, `fetched_at`, `n_nodes`) are refreshed when new
-        nodes are found.
-
+        (`current_root`, `fetched_at`, `n_nodes`) are refreshed for every
+        successfully fetched key, regardless of whether new nodes were found.
+    
         Lineage for a fixed supervoxel is expected to be append-only. If a
         previously-stored `seg_id` is missing from a fresh fetch, this
         method raises — that indicates either a CAVE-side anomaly or a
         bug in our model of chunkedgraph semantics, and should be
         surfaced rather than silently papered over.
-
+    
         Per-key try/except: a CAVE failure on one supervoxel does not
         abort the batch; the failure is printed and the next key is
         processed.
+    
+        Parameters
+        ----------
+        restriction : DataJoint restriction, optional
+            Restrict which rows to refresh. Defaults to all rows.
+        verbose : int, default 0
+            0 — only the final summary and errors.
+            1 — also print one line per key where new nodes were added.
+            2 — also print one line per key with no changes.
         """
         target = self if restriction is None else (self & restriction)
         keys = target.fetch('KEY')
-
+    
+        print(f"[update_lineage] starting refresh for {len(keys)} key(s)")
+        if restriction is not None:
+            print(f"[update_lineage] restriction: {restriction}")
+    
         n_checked = 0
         n_updated = 0
+        n_unchanged = 0
         n_failed = 0
+        total_new_nodes = 0
 
-        for key in keys:
+        if display_progress:
+            from tqdm import tqdm
+        else:
+            tqdm = lambda x: x
+        
+        for key in tqdm(keys):
             n_checked += 1
             sv_id = key['super_vox_id']
-
+    
             try:
                 current_root, nodes = self._fetch_lineage(sv_id)
             except Exception as e:
                 n_failed += 1
                 print(f"[update_lineage] CAVE fetch failed for sv {sv_id}: {e}")
                 continue
-
+    
             fresh_ids = {str(n['id']) for n in nodes}
             stored_ids = set(
                 (self.Lineage & key).fetch('seg_id').tolist()
             )
-
+    
             missing = stored_ids - fresh_ids
             if missing:
                 raise RuntimeError(
@@ -252,37 +272,45 @@ class SupervoxelLineageTemplate(dj.Computed):
                     f"append-only for a fixed supervoxel — this indicates "
                     f"either a CAVE-side change or a model bug."
                 )
-
+    
             new_ids = fresh_ids - stored_ids
-            if not new_ids:
-                if verbose:
-                    print(f"[update_lineage] sv {sv_id}: no new nodes")
-                continue
-
             new_rows = [
                 self._node_to_row(key, node)
                 for node in nodes
                 if str(node['id']) in new_ids
             ]
-
-            # Atomic per key: insert new part rows + refresh master diagnostics.
+    
+            # Atomic per key: insert any new part rows + refresh master diagnostics.
+            # We always refresh `fetched_at` so users can tell when a row was last
+            # confirmed against CAVE, even if nothing changed.
             with self.connection.transaction:
-                self.Lineage().insert(rows=new_rows)
+                if new_rows:
+                    self.Lineage().insert(rows=new_rows)
                 self.update1({
                     **key,
                     'current_root': current_root,
                     'fetched_at': datetime.now(tz=timezone.utc),
                     'n_nodes': len(fresh_ids),
                 })
-
-            n_updated += 1
-            if verbose:
-                print(
-                    f"[update_lineage] sv {sv_id}: +{len(new_ids)} node(s), "
-                    f"current_root now {current_root}"
-                )
-
+    
+            if new_ids:
+                n_updated += 1
+                total_new_nodes += len(new_ids)
+                if verbose >= 1:
+                    print(
+                        f"[update_lineage] sv {sv_id}: +{len(new_ids)} node(s), "
+                        f"current_root now {current_root}"
+                    )
+            else:
+                n_unchanged += 1
+                if verbose >= 2:
+                    print(
+                        f"[update_lineage] sv {sv_id}: no new nodes "
+                        f"(fetched_at refreshed)"
+                    )
+    
         print(
-            f"[update_lineage] checked={n_checked} updated={n_updated} "
-            f"failed={n_failed}"
+            f"[update_lineage] done: checked={n_checked} "
+            f"updated={n_updated} (+{total_new_nodes} node(s)) "
+            f"unchanged={n_unchanged} failed={n_failed}"
         )
