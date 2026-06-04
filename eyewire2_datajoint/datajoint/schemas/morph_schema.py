@@ -203,6 +203,11 @@ class PercentilesZ(tables.PercentilesZTemplate):
 
 
 @morph_schema
+class LayerName(tables.LayerNameTemplate):
+    tab_z_dens = DensityZ
+
+
+@morph_schema
 class DensityXYZParams(tables.DensityXYZParamsTemplate):
     pass
 

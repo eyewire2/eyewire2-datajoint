@@ -171,7 +171,7 @@ class MeshTemplate(dj.Computed):
 
                     try:
                         mesh = self._cv.mesh.get(cells_to_download, remove_duplicate_vertices=True)
-                    except IndexError:
+                    except (IndexError, KeyError):
                         print(f"Error fetching meshes for cells: {cells_to_download}. Skipping this batch.")
                         continue
 

@@ -31,3 +31,4 @@ from .contact_area import ContactSitesApproxTemplate, ContactSitesMeshTemplate
 from .contact_area import CrossContactSitesApproxTemplate, CrossContactSitesMeshTemplate
 from .contact_ribbons import ContactRibbonTemplate
 from .supervoxel import SupervoxelListTemplate, SupervoxelLineageTemplate, SupervoxelFromCoordTemplate
+from .layer_name import LayerNameTemplate
