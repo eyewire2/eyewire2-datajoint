@@ -204,9 +204,14 @@ class DensityPolarParams(tables.DensityPolarParamsTemplate):
     pass
 
 
+# @bc_schema
+# class DensityPolar(tables.DensityPolarTemplate):
+#     tab_polar_dens_params = DensityPolarParams
+#     tab_skel_final = SkelFinal
+
+
 @bc_schema
-class DensityPolar(tables.DensityPolarTemplate):
-    _metric = 'histogram'
+class DensityPolarMarginals(tables.DensityPolarMarginalsTemplate):
     tab_polar_dens_params = DensityPolarParams
     tab_skel_final = SkelFinal
 

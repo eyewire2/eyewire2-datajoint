@@ -207,27 +207,20 @@ class LayerName(tables.LayerNameTemplate):
     tab_z_dens = DensityZ
 
 
-@morph_schema
-class DensityXYZParams(tables.DensityXYZParamsTemplate):
-    pass
+# @morph_schema
+# class DensityXYZParams(tables.DensityXYZParamsTemplate):
+#     pass
 
 
-@morph_schema
-class DensityXYZ(tables.DensityXYZTemplate):
-    tab_xyz_dens_params = DensityXYZParams
-    tab_skel_final = SkelFinal
+# @morph_schema
+# class DensityXYZ(tables.DensityXYZTemplate):
+#     tab_xyz_dens_params = DensityXYZParams
+#     tab_skel_final = SkelFinal
 
 
 @morph_schema
 class DensityPolarParams(tables.DensityPolarParamsTemplate):
     pass
-
-
-@morph_schema
-class DensityPolar(tables.DensityPolarTemplate):
-    tab_polar_dens_params = DensityPolarParams
-    tab_skel_final = SkelFinal
-
 
 @morph_schema
 class DensityPolarMarginals(tables.DensityPolarMarginalsTemplate):
