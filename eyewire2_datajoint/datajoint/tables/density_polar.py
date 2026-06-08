@@ -101,38 +101,6 @@ class DensityPolarTemplate(dj.Computed):
             ax.set_ylim(z_edges[0], z_edges[-1])
         ax.axvline(center_x, color="red", ls="--")
 
-    @staticmethod
-    def _plot_theta_marginal(ax, t_edges, theta_marginal):
-        theta_centers = (t_edges[:-1] + t_edges[1:]) / 2
-        ax.plot(theta_centers, theta_marginal)
-        ax.set_xlim(t_edges[0], t_edges[-1])
-        ax.set_ylabel('Density')
-        ax.grid(True, alpha=0.3)
-        xticks = [t_edges[0], 0, t_edges[-1]]
-        ax.set_xticks(xticks)
-        ax.set_xticklabels([f"{int(np.degrees(tick))}°" for tick in xticks])
-
-    @staticmethod
-    def _plot_r_marginal(ax, r_edges, r_marginal, r_scale, linthresh=None):
-        r_centers = (r_edges[:-1] + r_edges[1:]) / 2
-        ax.plot(r_centers, r_marginal)
-        if r_scale == "log":
-            ax.set_xscale("log")
-        elif r_scale == "symlog":
-            ax.set_xscale("symlog", linthresh=linthresh if linthresh is not None else r_edges[1])
-        ax.set_xlim(r_edges[0], r_edges[-1])
-        ax.set_ylabel('Density')
-        ax.set_xticklabels([])
-        ax.grid(True, alpha=0.3)
-
-    @staticmethod
-    def _plot_z_marginal(ax, z_edges, z_marginal):
-        z_centers = (z_edges[:-1] + z_edges[1:]) / 2
-        ax.plot(z_marginal, z_centers)
-        ax.set_ylim(z_edges[0], z_edges[-1])
-        ax.set_xlabel('Density')
-        ax.set_yticklabels([])
-        ax.grid(True, alpha=0.3)
 
     @property
     def key_source(self):
@@ -191,7 +159,7 @@ class DensityPolarTemplate(dj.Computed):
         self._plot_skel_xy(ax1, skel, polar_center_x_um, polar_center_y_um)
 
         ax_theta_marg = fig.add_subplot(gs[0, 1])
-        self._plot_theta_marginal(ax_theta_marg, t_edges, theta_marginal)
+        _plot_theta_marginal(ax_theta_marg, t_edges, theta_marginal)
 
         ax2 = fig.add_subplot(gs[1, 1], projection="polar")
         pcm = plot_polar_r_theta(
@@ -216,7 +184,7 @@ class DensityPolarTemplate(dj.Computed):
         ax4.set_title("")
 
         ax_z_marg = fig.add_subplot(gs_rz[1, 1])
-        self._plot_z_marginal(ax_z_marg, z_edges, z_marginal)
+        _plot_z_marginal(ax_z_marg, z_edges, z_marginal)
         plt.colorbar(im, ax=ax_z_marg)
 
         plt.show()
@@ -322,23 +290,23 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
             self.tab_polar_dens_params & key
         ).fetch1("r_edges", "t_edges", "z_edges", "polar_dens_kws")
 
-        skel = self.load_skel(skel_file, target_unit="um", drop_axon=False)
+        skel = self.load_skel(skel_file, target_unit="um", drop_axon=True)
 
         if r_scale == "auto":
             r_scale = self._infer_r_scale(r_edges)
 
         # 5 columns: XY skel | t | r | z | XZ skel
         # 3 rows:    1D marginals | 2D reconstructions | 2D residuals
-        fig = plt.figure(figsize=(22, 12), layout='tight')
-        gs = fig.add_gridspec(3, 5,
+        fig = plt.figure(figsize=(14, 8), layout='tight')
+        gs = fig.add_gridspec(3, 4,
                               height_ratios=[1.5, 4, 4],
-                              width_ratios=[3, 3, 3, 3, 3])
+                              width_ratios=[3, 3, 3, 3])
 
-        ax_xy = fig.add_subplot(gs[:, 0])
-        self._plot_skel_xy(ax_xy, skel, polar_center_x_um, polar_center_y_um)
-
-        ax_xz = fig.add_subplot(gs[:, 4])
+        ax_xz = fig.add_subplot(gs[1, 3])
         self._plot_skel_xz(ax_xz, skel, polar_center_x_um, z_edges, polar_dens_kws)
+
+        ax_xy = fig.add_subplot(gs[2, 3])
+        self._plot_skel_xy(ax_xy, skel, polar_center_x_um, polar_center_y_um)
 
         fig.suptitle(
             f"R² z-1D={var_expl_z1d:.3f}   R² 1D={var_expl_1d:.3f}   R² 2D={var_expl_2d:.3f}",
@@ -352,34 +320,18 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
             return
 
         r_centers = (r_edges[:-1] + r_edges[1:]) / 2
-        z_centers = (z_edges[:-1] + z_edges[1:]) / 2
         t_xticks = [t_edges[0], 0, t_edges[-1]]
         t_xticklabels = [f"{int(np.degrees(v))}°" for v in t_xticks]
 
         # --- Row 0: 1D marginals ---
-        ax_z1d = fig.add_subplot(gs[0, 1])
-        ax_z1d.plot(polar_dens_z, z_centers)
-        ax_z1d.set_ylim(z_edges[0], z_edges[-1])
-        ax_z1d.set_xlabel("density")
-        ax_z1d.set_ylabel("z [µm]")
-        ax_z1d.set_title("z marginal")
-        ax_z1d.grid(True, alpha=0.3)
+        ax_z1d = fig.add_subplot(gs[0, 0])
+        _plot_z_marginal(ax_z1d, z_edges, polar_dens_z)
+    
+        ax_r1d = fig.add_subplot(gs[0, 1])
+        _plot_r_marginal(ax_r1d, r_edges, polar_dens_r, r_scale=r_scale, linthresh=r_edges[1])
 
-        ax_r1d = fig.add_subplot(gs[0, 2])
-        ax_r1d.plot(r_centers, polar_dens_r)
-        if r_scale == "log":
-            ax_r1d.set_xscale("log")
-        elif r_scale == "symlog":
-            ax_r1d.set_xscale("symlog", linthresh=r_edges[1])
-        ax_r1d.set_xlim(r_edges[0], r_edges[-1])
-        ax_r1d.set_xlabel("r [µm]")
-        ax_r1d.set_ylabel("density")
-        ax_r1d.set_title("r marginal")
-        ax_r1d.grid(True, alpha=0.3)
-
-        ax_t1d = fig.add_subplot(gs[0, 3])
-        self._plot_theta_marginal(ax_t1d, t_edges, polar_dens_t)
-        ax_t1d.set_title("θ marginal")
+        ax_t1d = fig.add_subplot(gs[0, 2])
+        _plot_theta_marginal(ax_t1d, t_edges, polar_dens_t)
 
         # --- Row 1: 2D reconstructions ---
         mrt = polar_dens_rt_res + polar_dens_r[:, None] * polar_dens_t[None, :]  # (Nr, Nt)
@@ -387,7 +339,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         mtz = polar_dens_tz_res + polar_dens_t[:, None] * polar_dens_z[None, :]  # (Nt, Nz)
 
         # plot_polar_r_theta sums axis=2, so pass (Nr, Nt, 1)
-        ax_rt_recon = fig.add_subplot(gs[1, 1], projection="polar")
+        ax_rt_recon = fig.add_subplot(gs[1, 0], projection="polar")
         pcm_rt = plot_polar_r_theta(
             ax_rt_recon, mrt[:, :, None], r_edges, t_edges,
             r_scale=r_scale, r_linthresh=r_edges[1])
@@ -395,14 +347,14 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         plt.colorbar(pcm_rt, ax=ax_rt_recon)
 
         # plot_rz_density sums axis=1, so pass (Nr, 1, Nz)
-        ax_rz_recon = fig.add_subplot(gs[1, 2])
+        ax_rz_recon = fig.add_subplot(gs[1, 1])
         im_rz = plot_rz_density(
             ax_rz_recon, mrz[:, None, :], r_edges, z_edges,
             r_scale=r_scale, r_linthresh=r_edges[1])
         ax_rz_recon.set_title("r-z reconstruction")
         plt.colorbar(im_rz, ax=ax_rz_recon)
 
-        ax_tz_recon = fig.add_subplot(gs[1, 3])
+        ax_tz_recon = fig.add_subplot(gs[1, 2])
         im_tz = ax_tz_recon.pcolormesh(
             t_edges, z_edges, mtz.T, shading="flat", cmap="viridis")
         ax_tz_recon.set_xticks(t_xticks)
@@ -415,7 +367,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         # --- Row 2: 2D residuals ---
         t_centers = (t_edges[:-1] + t_edges[1:]) / 2
 
-        ax_rt_res = fig.add_subplot(gs[2, 1], projection="polar")
+        ax_rt_res = fig.add_subplot(gs[2, 0], projection="polar")
         vmax_rt = np.abs(polar_dens_rt_res).max() or 1.0
         Theta, R = np.meshgrid(t_centers, r_centers)
         pcm_rt_res = ax_rt_res.pcolormesh(
@@ -430,7 +382,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         ax_rt_res.set_title("r-θ residual")
         plt.colorbar(pcm_rt_res, ax=ax_rt_res)
 
-        ax_rz_res = fig.add_subplot(gs[2, 2])
+        ax_rz_res = fig.add_subplot(gs[2, 1])
         vmax_rz = np.abs(polar_dens_rz_res).max() or 1.0
         im_rz_res = ax_rz_res.pcolormesh(
             r_edges, z_edges, polar_dens_rz_res.T,
@@ -444,7 +396,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         ax_rz_res.set_title("r-z residual")
         plt.colorbar(im_rz_res, ax=ax_rz_res)
 
-        ax_tz_res = fig.add_subplot(gs[2, 3])
+        ax_tz_res = fig.add_subplot(gs[2, 2])
         vmax_tz = np.abs(polar_dens_tz_res).max() or 1.0
         im_tz_res = ax_tz_res.pcolormesh(
             t_edges, z_edges, polar_dens_tz_res.T,
@@ -457,4 +409,37 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         plt.colorbar(im_tz_res, ax=ax_tz_res)
 
         plt.tight_layout()
-        plt.show()
+        return fig
+
+    
+def _plot_1d_marginal(ax, edges, marginal):
+    centers = (edges[:-1] + edges[1:]) / 2
+    ax.fill_between(centers, 0, marginal, alpha=0.5, lw=2)
+    ax.set_ylabel('Density')
+    ax.set_ylim(0, marginal.max() * 1.1)
+    ax.grid(True, alpha=0.3)
+    ax.set_xlim(edges[0], edges[-1])
+
+def _plot_theta_marginal(ax, t_edges, theta_marginal):
+    _plot_1d_marginal(ax, t_edges, theta_marginal)
+    ax.set_xlim(t_edges[0], t_edges[-1])
+    xticks = [t_edges[0], 0, t_edges[-1]]
+    ax.set_xticks(xticks)
+    ax.set_xticklabels([f"{int(np.degrees(tick))}°" for tick in xticks])
+    ax.set_title("θ marginal")
+    ax.set_xlabel("θ")
+
+def _plot_r_marginal(ax, r_edges, r_marginal, r_scale, linthresh=None):
+    _plot_1d_marginal(ax, r_edges, r_marginal)
+    if r_scale == "log":
+        ax.set_xscale("log")
+    elif r_scale == "symlog":
+        ax.set_xscale("symlog", linthresh=linthresh if linthresh is not None else r_edges[1])
+    ax.set_title("r marginal")
+    ax.set_xlabel("r [µm]")
+
+def _plot_z_marginal(ax, z_edges, z_marginal):
+    _plot_1d_marginal(ax, z_edges, z_marginal)
+    ax.set_xlim(z_edges[0], z_edges[-1])
+    ax.set_title("z marginal")
+    ax.set_xlabel("z [µm]")

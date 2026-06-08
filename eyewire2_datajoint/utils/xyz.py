@@ -26,6 +26,8 @@ def get_xyz_profile(
     # -------------------------------
     # 1) Compute mass at node positions
     # -------------------------------
+    density, nodes = None, None  # To be filled in below
+
     if measure == "length":
         density, nodes = segment_lengths(skel)
         base_unit = skel.meta.get("unit", "µm")
@@ -39,13 +41,16 @@ def get_xyz_profile(
         )
         base_unit = skel.meta.get("unit", "µm")
         unit = f"{base_unit}³ / {base_unit}³"
+    elif measure in ("branch_points", "tips"):
+        deg = np.bincount(skel.edges.flatten(), minlength=len(skel.nodes))
+        nodes = np.asarray(skel.nodes, dtype=float)
+        density = (deg > 2).astype(float) if measure == "branch_points" else (deg == 1).astype(float)
+        base_unit = skel.meta.get("unit", "µm")
+        unit = f"count / {base_unit}³"
     else:
-        raise ValueError("measure must be one of {'length','volume'}")
+        raise ValueError("measure must be one of {'length','volume','branch_points','tips'}")
 
-    if center == 'median':
-        center = np.median(nodes[:, :2], axis=0)
-    else:
-        center = get_skel_center(center, skel, density, nodes)
+    center = get_skel_center(center, skel, density, nodes)
 
     # -------------------------------
     # 2) Coordinate transform

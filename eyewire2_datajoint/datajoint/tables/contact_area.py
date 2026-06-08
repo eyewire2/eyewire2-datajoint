@@ -548,7 +548,7 @@ class _ContactSitesBase(dj.Manual):
             distance_bins,
         )
 
-    def neuroglancer_contacts_to_cell(self, cell, restriction=None, groups=None):
+    def neuroglancer_contacts_to_cell(self, cell, restriction=None, groups=None, palette=None):
         """
         Build and upload a neuroglancer state showing `cell` and all partner cells
         that have recorded contact sites with it.
@@ -579,6 +579,14 @@ class _ContactSitesBase(dj.Manual):
             provided, partners that share the same group name are merged into
             a single neuroglancer layer coloured uniformly.  Partners not
             present in the dict are collected into an ``"other"`` group.
+        palette : dict[str, str] | None
+            Optional mapping of group names to hex colour strings (e.g.
+            ``{"ON": "#1f77b4", "OFF": "#ff7f0e"}``).  Only used when
+            *groups* is also provided.  When ``None``, colours are derived
+            automatically from :func:`build_pair_colors`, matching the
+            default behaviour of :meth:`plot_contact_stats_to_cell`.
+            Pass the palette returned by that method to keep link and
+            figure colours in sync.
 
         Returns
         -------
@@ -616,6 +624,11 @@ class _ContactSitesBase(dj.Manual):
             _, entry_hex, grouped, group_hex = build_pair_colors(
                 entries, groups=groups,
             )
+            if palette is not None and group_hex is not None:
+                group_hex.update({
+                    k: (v if isinstance(v, str) else mcolors.to_hex(v))
+                    for k, v in palette.items()
+                })
 
             for gname, g_entries in grouped.items():
                 hex_color = group_hex[gname]

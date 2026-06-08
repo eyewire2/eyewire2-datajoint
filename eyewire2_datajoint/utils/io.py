@@ -7,6 +7,7 @@ from collections import deque
 from pathlib import Path
 from typing import List, Set
 
+from eyewire2_datajoint.utils.skel import get_skel_center
 import numpy as np
 import pandas as pd
 import skeliner as sk
@@ -64,16 +65,58 @@ def reconstruct_warped_arbor(swc_file):
     return warped_arbor_normed
 
 
-def load_morph(path, target_unit='um', zlim=None, to_morphopy=False, morphopy_soma_center=True, verbose=False):
+def load_morph(
+        path,
+        target_unit='um',
+        zlim=None,
+        rlim=None,
+        r_center : str | tuple[float, float] | None='soma',
+        drop_axon: bool = False,
+        to_morphopy=False,
+        morphopy_soma_center=True,
+        morphopy_radius_metric='auto',        
+        verbose=False
+    ):
     skel = sk.io.load_npz(path)
     skel.convert_unit(target_unit=target_unit)
 
-    if zlim is not None:
-        zmin, zmax = zlim
-        nodes_to_remove = np.where((skel.nodes[:, 2] < zmin) | (skel.nodes[:, 2] > zmax))[0]
+    if zlim is not None or rlim is not None or drop_axon:
+        if zlim is not None:
+            zmin, zmax = zlim
+            nodes_to_remove_z = np.where((skel.nodes[:, 2] < zmin) | (skel.nodes[:, 2] > zmax))[0]
+            if verbose:
+                print(f"[load_morph] Removing {len(nodes_to_remove_z)} nodes outside of zlim [{zmin}, {zmax}]")
+                print(f"[load_morph] Nodes to remove: {nodes_to_remove_z}")
+        else:
+            nodes_to_remove_z = np.array([], dtype=int)
+
+        if rlim is not None:
+            center = get_skel_center(center=r_center, skel=skel)
+            dxs = skel.nodes[:, 0] - center[0]
+            dys = skel.nodes[:, 1] - center[1]
+            rs = np.sqrt(dxs ** 2 + dys ** 2)
+
+            rmin, rmax = rlim
+            nodes_to_remove_r = np.where((rs < rmin) | (rs > rmax))[0]
+            if verbose:
+                print(f"[load_morph] Removing {len(nodes_to_remove_r)} nodes outside of rlim [{rmin}, {rmax}]")
+                print(f"[load_morph] Nodes to remove: {nodes_to_remove_r}")
+        else:
+            nodes_to_remove_r = np.array([], dtype=int)
+
+        if drop_axon:
+            nodes_to_remove_axon = np.where(skel.ntype == 2)[0]
+            if verbose:
+                print(f"[load_morph] Removing {len(nodes_to_remove_axon)} axon nodes")
+                print(f"[load_morph] Nodes to remove: {nodes_to_remove_axon}")
+        else:
+            nodes_to_remove_axon = np.array([], dtype=int)
+
+        nodes_to_remove = np.union1d(nodes_to_remove_z, nodes_to_remove_r)
+        nodes_to_remove = np.union1d(nodes_to_remove, nodes_to_remove_axon)
 
         if verbose:
-            print(f"[load_morph] Removing {len(nodes_to_remove)} nodes outside of zlim [{zmin}, {zmax}]")
+            print(f"[load_morph] Total nodes to remove: {len(nodes_to_remove)}")
             print(f"[load_morph] Nodes to remove: {nodes_to_remove}")
 
         sk.post.prune(
@@ -110,15 +153,20 @@ def load_morph(path, target_unit='um', zlim=None, to_morphopy=False, morphopy_so
 
     if to_morphopy:
         skel.ntype[0] = 1  # Set root to soma
-        morph = skel_to_morphopy(skel=skel, soma_center=morphopy_soma_center)
+        morph = skel_to_morphopy(skel=skel, soma_center=morphopy_soma_center,
+                                 radius_metric=morphopy_radius_metric)
         return morph
     else:
         return skel
 
 
-def skel_to_morphopy(skel: sk.Skeleton, soma_center: bool = True) -> NeuronTree:
+def skel_to_morphopy(skel: sk.Skeleton, soma_center: bool = True, radius_metric: str | None = 'auto') -> NeuronTree:
     """Convert sk.Skeleton to morphopy.NeuronTree"""
-    radius_metric = 'calibrated' if 'calibrated' in skel.radii.keys() else None
+    if radius_metric == 'auto':
+        radius_metric = 'calibrated' if 'calibrated' in skel.radii.keys() else None
+    if radius_metric is not None and radius_metric not in skel.radii:
+        raise ValueError(f"Requested radius_metric '{radius_metric}' not found in skeleton radii: {list(skel.radii.keys())}")
+
     df_swc = skel_to_df(skel=skel, include_meta=False, scale=1.0, radius_metric=radius_metric)
     df_swc = get_standardized_swc(swc=df_swc, scaling=1.0, soma_radius=None, soma_center=soma_center, pca_rot=False)
     morph = NeuronTree(swc=df_swc)

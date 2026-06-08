@@ -1,4 +1,5 @@
 import datajoint as dj
+from eyewire2_datajoint.datajoint.schemas.bc_schema import DensityZ
 import numpy as np
 
 from eyewire2_datajoint.datajoint import tables
@@ -185,26 +186,26 @@ class DensityZParams(tables.DensityZParamsTemplate):
     pass
 
 
-@morph_schema
-class DensityZ(tables.DensityZTemplate):
-    tab_z_dens_params = DensityZParams
-    tab_skel_final = SkelFinal
+# @morph_schema
+# class DensityZ(tables.DensityZTemplate):
+#     tab_z_dens_params = DensityZParams
+#     tab_skel_final = SkelFinal
 
 
-@morph_schema
-class SplineZ(tables.SplineZTemplate):
-    tab_z_dens = DensityZ
-    tab_skel_final = SkelFinal
+# @morph_schema
+# class SplineZ(tables.SplineZTemplate):
+#     tab_z_dens = DensityZ
+#     tab_skel_final = SkelFinal
 
 
-@morph_schema
-class PercentilesZ(tables.PercentilesZTemplate):
-    tab_z_dens = DensityZ
+# @morph_schema
+# class PercentilesZ(tables.PercentilesZTemplate):
+#    tab_z_dens = DensityZ
 
 
-@morph_schema
-class LayerName(tables.LayerNameTemplate):
-    tab_z_dens = DensityZ
+# @morph_schema
+# class LayerName(tables.LayerNameTemplate):
+#    tab_z_dens = DensityZ
 
 
 # @morph_schema
@@ -227,19 +228,64 @@ class DensityPolarMarginals(tables.DensityPolarMarginalsTemplate):
     tab_polar_dens_params = DensityPolarParams
     tab_skel_final = SkelFinal
 
+@morph_schema
+class PercentilesZmarg(tables.PercentilesZTemplate):
+    _z_dens_key = 'polar_dens_z'
+    _z_edges_key = 'z_edges'
+    _z_min_key = None
+    _z_max_key = None
+    
+    tab_z_limits = DensityPolarParams
+    tab_z_dens = DensityPolarMarginals
+
+
+@morph_schema
+class LayerNameZmarg(tables.LayerNameTemplate):
+    _z_dens_key = 'polar_dens_z'
+    _z_edges_key = 'z_edges'
+    _z_min_key = None
+    _z_max_key = None
+   
+    tab_z_limits = DensityPolarParams
+    tab_z_dens = DensityPolarMarginals
+
 
 @morph_schema
 class MorphoPyStats(tables.MorphoPyStatsTemplate):
     _zlim = None
-    _use_dendrites = True
     tab_skel_final = SkelFinal
 
 
 @morph_schema
 class MorphoPyStatsV2(tables.MorphoPyStatsV2Template):
     _zlim = None
-    _use_dendrites = True
     tab_skel_final = SkelFinal
+
+
+@morph_schema
+class MorphoPyStatAll(tables.MorphoPyStatAllTemplate):
+    _zlim = None
+    _rlim = None 
+    _r_center = 'soma'
+    _radius_metric = 'trim'
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class MorphoPyStatCalibratedRadii(tables.MorphoPyStatRadiiTemplate):
+    _zlim = None
+    _rlim = None 
+    _r_center = 'soma'
+    _radius_metric = 'calibrated'
+    tab_skel_final = SkelFinal
+    
+    @property
+    def key_source(self):
+        try:
+            return (self.tab_skel_final & "skel_file IS NOT NULL"
+                    & (self.tab_skel_final.CalibratedRadii() & "post_has_cal=1")).proj()
+        except (AttributeError, TypeError):
+            pass
 
 
 @morph_schema
@@ -268,26 +314,3 @@ class HitsEdge(tables.HitsEdgeTemplate):
     _boundary_file = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/boundaries/volume_boundary_2026-03-25.npz"
     tab_skel = SkelFinal
 
-
-@morph_schema
-class HullOverlap(tables.HullOverlapTemplate):
-    tab_hull = ConvexHull
-
-
-@morph_schema
-class ContactSitesApprox(tables.ContactSitesApproxTemplate):
-    _client = cave_client
-    _tol_nm = 54.0
-    tab_skel = Skel
-
-
-@morph_schema
-class ContactSitesMesh(tables.ContactSitesMeshTemplate):
-    _client = cave_client
-    _aspect_max = 6.0
-    _roundness_min = 0.25
-    _normal_opposition_max = -0.2
-    _faces_min = 3
-    _normal_dispersion_max = 0.8
-    tab_skel = Skel
-    tab_mesh = Mesh

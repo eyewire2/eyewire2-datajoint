@@ -75,6 +75,10 @@ LAYER_CENTERS = (LAYER_EDGES[:-1] + LAYER_EDGES[1:]) / 2
 
 class LayerNameTemplate(dj.Computed):
     database = ""
+    _z_dens_key = 'z_dens'
+    _z_min_key = 'zmin'
+    _z_max_key = 'zmax'
+    _z_edges_key = None # 'z_edges'
 
     @property
     def definition(self):
@@ -104,16 +108,31 @@ class LayerNameTemplate(dj.Computed):
         pass
 
     @property
+    def tab_z_limits(self):
+        return None
+
+    @property
     def key_source(self):
         try:
             return self.tab_z_dens.proj()
         except (AttributeError, TypeError):
             pass
 
+    def _fetch_for_make(self, key):
+        if self._z_edges_key is None:
+            z_dens, zmin, zmax = (self.tab_z_dens & key).fetch1(self._z_dens_key, self._z_min_key, self._z_max_key)    
+        else:
+            z_dens = (self.tab_z_dens & key).fetch1(self._z_dens_key)
+            if self._z_edges_key is not None:
+                z_edges = (self.tab_z_limits & key).fetch1(self._z_edges_key)
+                zmin, zmax = z_edges[0], z_edges[-1]
+            else:
+                zmin, zmax = (self.tab_z_limits & key).fetch1(self._z_min_key, self._z_max_key)
+
+        return z_dens, zmin, zmax
+    
     def make(self, key, verbose: bool = False):
-        z_dens, zmin, zmax = (self.tab_z_dens & key).fetch1(
-            "z_dens", "zmin", "zmax"
-        )
+        z_dens, zmin, zmax = self._fetch_for_make(key)    
 
         if np.sum(z_dens) == 0:
             layer_weights = np.zeros(len(LAYER_NAMES))
@@ -150,9 +169,7 @@ class LayerNameTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch("KEY"))
 
-        z_dens, zmin, zmax = (self.tab_z_dens & key).fetch1(
-            "z_dens", "zmin", "zmax"
-        )
+        z_dens, zmin, zmax = self._fetch_for_make(key)
         z_grid = np.linspace(zmin, zmax, z_dens.shape[0])
 
         layer_name = (self & key).fetch1("layer_name")

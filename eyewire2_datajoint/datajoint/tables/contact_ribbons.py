@@ -241,7 +241,7 @@ class ContactRibbonTemplate(dj.Computed):
     # Neuroglancer visualisation
     # ------------------------------------------------------------------
 
-    def neuroglancer_contacts_to_cell(self, cell, restriction=None, show_contacts=False, groups=None):
+    def neuroglancer_contacts_to_cell(self, cell, restriction=None, show_contacts=False, groups=None, palette=None):
         """
         Build and upload a neuroglancer state showing *cell* and all partner
         cells that have recorded contact sites, with line annotations
@@ -262,6 +262,14 @@ class ContactRibbonTemplate(dj.Computed):
             Optional extra DataJoint restriction.
         groups : dict[int, str] | None
             Optional mapping of partner cell IDs to group names.
+        palette : dict[str, str] | None
+            Optional mapping of group names to hex colour strings (e.g.
+            ``{"ON": "#1f77b4", "OFF": "#ff7f0e"}``).  Only used when
+            *groups* is also provided.  When ``None``, colours are derived
+            automatically from :func:`build_pair_colors`, matching the
+            default behaviour of :meth:`plot_contact_stats_to_cell`.
+            Pass the palette returned by that method to keep link and
+            figure colours in sync.
 
         Returns
         -------
@@ -333,6 +341,11 @@ class ContactRibbonTemplate(dj.Computed):
             _, entry_hex, grouped, group_hex = build_pair_colors(
                 entries, groups=groups,
             )
+            if palette is not None and group_hex is not None:
+                group_hex.update({
+                    k: (v if isinstance(v, str) else mcolors.to_hex(v))
+                    for k, v in palette.items()
+                })
         else:
             target_skel = tab._load_skel(target_skel_file)
             partner_skels = [tab._load_skel(e["partner_skel_file"])
