@@ -164,11 +164,12 @@ def reconstruct(total_length, mr, mt, mz, mrt_res, mrz_res, mtz_res):
     -------
     hist_approx : ndarray of shape (Nr, Nt, Nz)
     """
-    mrt = mrt_res + mr[:, None] * mt[None, :]
-    mrz = mrz_res + mr[:, None] * mz[None, :]
-    mtz = mtz_res + mt[:, None] * mz[None, :]
-    denom = mr[:, None, None] * mt[None, :, None] * mz[None, None, :] + 1e-30
-    return total_length * (mrt[:, :, None] * mrz[:, None, :] * mtz[None, :, :]) / denom
+    return total_length * (
+        mr[:, None, None] * mt[None, :, None] * mz[None, None, :]  # 1D term
+        + mrt_res[:, :, None] * mz[None, None, :]                  # r-t correction spread over z
+        + mrz_res[:, None, :] * mt[None, :, None]                  # r-z correction spread over t
+        + mtz_res[None, :, :] * mr[:, None, None]                  # t-z correction spread over r
+    )
 
 
 def plot_1d_marginals(marginals, x_edges, y_edges, z_edges):
