@@ -158,10 +158,16 @@ class SkelFinal(tables.SkelFinalTemplate):
 ##########################################################################
 
 @bc_schema
-class ConvexHullBCs(tables.ConvexHullTemplate):
+class ConvexHull(tables.ConvexHullTemplate):
     _zlim = BC_ZLIM
     tab_skel_final = SkelFinal
 
+
+@bc_schema
+class ConvexHullIPL(tables.ConvexHullTemplate):
+    _zlim = (-12, 22)
+    tab_skel_final = SkelFinal
+    
 
 @bc_schema
 class HitsEdge(tables.HitsEdgeTemplate):

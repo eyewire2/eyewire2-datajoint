@@ -162,7 +162,13 @@ class CellCoord(tables.CellCoordTemplate):
 
 @morph_schema
 class ConvexHull(tables.ConvexHullTemplate):
-    _zlim = CELL_ZLIM
+    _zlim = None
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class ConvexHullIPL(tables.ConvexHullTemplate):
+    _zlim = (-12, 22)
     tab_skel_final = SkelFinal
 
 

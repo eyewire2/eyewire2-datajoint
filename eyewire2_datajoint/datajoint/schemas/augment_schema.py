@@ -1,7 +1,7 @@
 import datajoint as dj
 
 from eyewire2_datajoint.datajoint import tables
-from eyewire2_datajoint.datajoint.schemas.morph_schema import SkelFinal, DensityXYParams, DensityZParams
+from eyewire2_datajoint.datajoint.schemas.morph_schema import SkelFinal
 
 aug_schema = dj.Schema()
 
@@ -32,39 +32,39 @@ class AugmentSkel(tables.AugmentSkelTemplate):
 ##########################################################################
 
 
-@aug_schema
-class AugDensityXY(tables.DensityXYTemplate):
-    tab_xy_dens_params = DensityXYParams
-    tab_skel_final = AugmentSkel
-
-
-@aug_schema
-class AugGaussXY(tables.GaussXYTemplate):
-    tab_xy_dens = AugDensityXY
-    tab_skel_final = AugmentSkel
-
-
-@aug_schema
-class AugGaussXYStats(tables.GaussXYStatsTemplate):
-    tab_gauss_xy = AugGaussXY
-    tab_skel_final = AugmentSkel
-
-
-@aug_schema
-class AugDensityZ(tables.DensityZTemplate):
-    tab_z_dens_params = DensityZParams
-    tab_skel_final = AugmentSkel
-
-
-@aug_schema
-class AugSplineZ(tables.SplineZTemplate):
-    tab_z_dens = AugDensityZ
-    tab_skel_final = AugmentSkel
-
-
-@aug_schema
-class AugPercentilesZ(tables.PercentilesZTemplate):
-    tab_z_dens = AugDensityZ
+#@aug_schema
+#class AugDensityXY(tables.DensityXYTemplate):
+#    tab_xy_dens_params = DensityXYParams
+#    tab_skel_final = AugmentSkel
+#
+#
+#@aug_schema
+#class AugGaussXY(tables.GaussXYTemplate):
+#    tab_xy_dens = AugDensityXY
+#    tab_skel_final = AugmentSkel
+#
+#
+#@aug_schema
+#class AugGaussXYStats(tables.GaussXYStatsTemplate):
+#    tab_gauss_xy = AugGaussXY
+#    tab_skel_final = AugmentSkel
+#
+#
+#@aug_schema
+#class AugDensityZ(tables.DensityZTemplate):
+#    tab_z_dens_params = DensityZParams
+#    tab_skel_final = AugmentSkel
+#
+#
+#@aug_schema
+#class AugSplineZ(tables.SplineZTemplate):
+#    tab_z_dens = AugDensityZ
+#    tab_skel_final = AugmentSkel
+#
+#
+#@aug_schema
+#class AugPercentilesZ(tables.PercentilesZTemplate):
+#    tab_z_dens = AugDensityZ
 
 
 @aug_schema
