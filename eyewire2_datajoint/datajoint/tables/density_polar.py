@@ -413,8 +413,12 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
 
     
 def _plot_1d_marginal(ax, edges, marginal):
+    marginal = np.asarray(marginal)
     centers = (edges[:-1] + edges[1:]) / 2
-    ax.fill_between(centers, 0, marginal, alpha=0.5, lw=2)
+    if len(marginal) == 1:
+        ax.fill_between(edges, 0, marginal, alpha=0.5, lw=2)
+    else:    
+        ax.fill_between(centers, 0, marginal, alpha=0.5, lw=2)
     ax.set_ylabel('Density')
     ax.set_ylim(0, marginal.max() * 1.1)
     ax.grid(True, alpha=0.3)

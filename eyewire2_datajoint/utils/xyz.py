@@ -18,11 +18,17 @@ def get_xyz_profile(
         blur_sigma: float | tuple[float, float, float] | None = 1.0,
         voxel_size: float | None = None,
         include_soma: bool = False,
+        ntypes: tuple[int] | None = (3, ),  # Node types to include for branch points and tips
 ) -> dict:
     """
     Compute a 3D dendritic density histogram:
     total dendritic length (or volume) per physical volume in each bin.
     """
+    # -------------------------------
+    # 0) Compute edges
+    # -------------------------------
+    edges_0, edges_1, edges_2 = edges  # x, y, z edges
+
     # -------------------------------
     # 1) Compute mass at node positions
     # -------------------------------
@@ -50,7 +56,14 @@ def get_xyz_profile(
     else:
         raise ValueError("measure must be one of {'length','volume','branch_points','tips'}")
 
-    center = get_skel_center(center, skel, density, nodes)
+    # Filter by z (valid before transform) and node type
+    mask = (nodes[:, 2] >= edges_2[0]) & (nodes[:, 2] <= edges_2[-1])
+    if ntypes is not None:
+        mask = np.isin(skel.ntype, ntypes) & mask
+    nodes = nodes[mask]
+    density = density[mask]
+
+    center = get_skel_center(center, skel, density, nodes, ntype=None, tree_ntypes=None)
 
     # -------------------------------
     # 2) Coordinate transform
@@ -58,7 +71,6 @@ def get_xyz_profile(
     dxs = nodes[:, 0] - center[0]
     dys = nodes[:, 1] - center[1]
     zs = nodes[:, 2]
-
     if auto_center_z:
         zs = zs - np.mean(zs)
 
@@ -67,17 +79,19 @@ def get_xyz_profile(
         thetas = np.arctan2(dys, dxs)  # [-π, π]
         nodes_transformed = np.column_stack([rs, thetas, zs])
         coord_labels = ["r", "theta", "z"]
-
     elif coordinate_system == "cartesian":
         nodes_transformed = np.column_stack([dxs, dys, zs])
         coord_labels = ["x", "y", "z"]
     else:
         raise ValueError("coordinate_system must be 'cartesian' or 'polar'")
 
-    # -------------------------------
-    # 4) Compute edges
-    # -------------------------------
-    edges_0, edges_1, edges_2 = edges
+    # Filter axes 0 and 1 in transformed coordinates (r/theta for polar, x/y for cartesian)
+    xy_mask = (
+        (nodes_transformed[:, 0] >= edges_0[0]) & (nodes_transformed[:, 0] <= edges_0[-1]) &
+        (nodes_transformed[:, 1] >= edges_1[0]) & (nodes_transformed[:, 1] <= edges_1[-1])
+    )
+    nodes_transformed = nodes_transformed[xy_mask]
+    density = density[xy_mask]
 
     # -------------------------------
     # 5) Histogram (mass per bin)
@@ -164,9 +178,6 @@ def get_xyz_profile(
         "radius_metric": radius_metric,
         "coordinate_system": coordinate_system,
     }
-
-    if coordinate_system == "polar":
-        result["center"] = center
 
     return result
 

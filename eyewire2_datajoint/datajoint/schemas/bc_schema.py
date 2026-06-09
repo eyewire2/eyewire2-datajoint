@@ -13,6 +13,9 @@ cv = LazyCloudVolume(
     "graphene://middleauth+https://minnie.microns-daf.com/segmentation/table/stroeh_mouse_retina/",
     use_https=True, progress=False)
 
+BC_ZLIM = (-20, 25)
+BC_RLIM = (0, 100)
+
 
 ##########################################################################
 # Cells, infos and meshes
@@ -155,89 +158,8 @@ class SkelFinal(tables.SkelFinalTemplate):
 ##########################################################################
 
 @bc_schema
-class DensityXYParams(tables.DensityXYParamsTemplate):
-    pass
-
-
-@bc_schema
-class DensityXY(tables.DensityXYTemplate):
-    tab_xy_dens_params = DensityXYParams
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
-class GaussXY(tables.GaussXYTemplate):
-    tab_xy_dens = DensityXY
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
-class GaussXYStats(tables.GaussXYStatsTemplate):
-    tab_gauss_xy = GaussXY
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
-class DensityZParams(tables.DensityZParamsTemplate):
-    pass
-
-
-@bc_schema
-class DensityZ(tables.DensityZTemplate):
-    tab_z_dens_params = DensityZParams
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
-class SplineZ(tables.SplineZTemplate):
-    tab_z_dens = DensityZ
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
-class PercentilesZ(tables.PercentilesZTemplate):
-    tab_z_dens = DensityZ
-
-
-@bc_schema
-class DensityPolarParams(tables.DensityPolarParamsTemplate):
-    pass
-
-
-# @bc_schema
-# class DensityPolar(tables.DensityPolarTemplate):
-#     tab_polar_dens_params = DensityPolarParams
-#     tab_skel_final = SkelFinal
-
-
-@bc_schema
-class DensityPolarMarginals(tables.DensityPolarMarginalsTemplate):
-    tab_polar_dens_params = DensityPolarParams
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
-class MorphoPyStatsBCs(tables.MorphoPyStatsV2Template):
-    _zlim = (-20, 25)
-    _use_dendrites = True
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
 class ConvexHullBCs(tables.ConvexHullTemplate):
-    _zlim = (-20, 25)
-    tab_skel_final = SkelFinal
-
-
-@bc_schema
-class HullOverlap(eyewire2_datajoint.datajoint.tables.pairwise_dist.HullOverlapTemplate):
-    tab_hull = ConvexHullBCs
-
-
-@bc_schema
-class MorphoPySholl(tables.MorphoPyShollTemplate):
-    _use_dendrites = True
-    _radii = 10 ** np.arange(0.1, 3 + 0.1, 0.2)
+    _zlim = BC_ZLIM
     tab_skel_final = SkelFinal
 
 
@@ -247,3 +169,131 @@ class HitsEdge(tables.HitsEdgeTemplate):
     _min_distance_z = 10
     _boundary_file = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/boundaries/volume_boundary_2026-03-25.npz"
     tab_skel = SkelFinal
+
+
+@bc_schema
+class MorphoPyStatAll(tables.MorphoPyStatAllTemplate):
+    _zlim = BC_ZLIM
+    _rlim = BC_RLIM 
+    _r_center = 'soma'
+    _radius_metric = 'trim'
+    tab_skel_final = SkelFinal
+
+
+@bc_schema
+class MorphoPyStatCalibratedRadii(tables.MorphoPyStatRadiiTemplate):
+    _zlim = BC_ZLIM
+    _rlim = BC_RLIM 
+    _r_center = 'soma'
+    _radius_metric = 'calibrated'
+    tab_skel_final = SkelFinal
+    
+    @property
+    def key_source(self):
+        try:
+            return (self.tab_skel_final & "skel_file IS NOT NULL"
+                    & (self.tab_skel_final.CalibratedRadii() & "post_has_cal=1")).proj()
+        except (AttributeError, TypeError):
+            pass
+
+
+@bc_schema
+class DensityPolarParams(tables.DensityPolarParamsTemplate):
+    pass
+
+
+@bc_schema
+class DensityPolarMarginals(tables.DensityPolarMarginalsTemplate):
+    tab_polar_dens_params = DensityPolarParams
+    tab_skel_final = SkelFinal
+    
+    
+@bc_schema
+class PercentilesZmarg(tables.PercentilesZTemplate):
+    _z_dens_key = 'polar_dens_z'
+    _z_edges_key = 'z_edges'
+    _z_min_key = None
+    _z_max_key = None
+    
+    tab_z_limits = DensityPolarParams
+    tab_z_dens = DensityPolarMarginals
+
+
+@bc_schema
+class LayerNameZmarg(tables.LayerNameTemplate):
+    _z_dens_key = 'polar_dens_z'
+    _z_edges_key = 'z_edges'
+    _z_min_key = None
+    _z_max_key = None
+   
+    tab_z_limits = DensityPolarParams
+    tab_z_dens = DensityPolarMarginals
+
+# @bc_schema
+# class DensityXYParams(tables.DensityXYParamsTemplate):
+#     pass
+
+
+# @bc_schema
+# class DensityXY(tables.DensityXYTemplate):
+#     tab_xy_dens_params = DensityXYParams
+#     tab_skel_final = SkelFinal
+
+
+# @bc_schema
+# class GaussXY(tables.GaussXYTemplate):
+#     tab_xy_dens = DensityXY
+#     tab_skel_final = SkelFinal
+
+
+# @bc_schema
+# class GaussXYStats(tables.GaussXYStatsTemplate):
+#     tab_gauss_xy = GaussXY
+#     tab_skel_final = SkelFinal
+
+
+# @bc_schema
+# class DensityZParams(tables.DensityZParamsTemplate):
+#     pass
+
+
+# @bc_schema
+# class DensityZ(tables.DensityZTemplate):
+#     tab_z_dens_params = DensityZParams
+#     tab_skel_final = SkelFinal
+
+
+# @bc_schema
+# class SplineZ(tables.SplineZTemplate):
+#     tab_z_dens = DensityZ
+#     tab_skel_final = SkelFinal
+
+
+# @bc_schema
+# class PercentilesZ(tables.PercentilesZTemplate):
+#     tab_z_dens = DensityZ
+
+
+# @bc_schema
+# class DensityPolar(tables.DensityPolarTemplate):
+#     tab_polar_dens_params = DensityPolarParams
+#     tab_skel_final = SkelFinal
+
+
+# @bc_schema
+# class MorphoPyStatsBCs(tables.MorphoPyStatsV2Template):
+#     _zlim = (-20, 25)
+#     _use_dendrites = True
+#     tab_skel_final = SkelFinal
+
+
+# @bc_schema
+# class HullOverlap(eyewire2_datajoint.datajoint.tables.pairwise_dist.HullOverlapTemplate):
+#     tab_hull = ConvexHullBCs
+
+
+# @bc_schema
+# class MorphoPySholl(tables.MorphoPyShollTemplate):
+#    _use_dendrites = True
+#    _radii = 10 ** np.arange(0.1, 3 + 0.1, 0.2)
+#    tab_skel_final = SkelFinal

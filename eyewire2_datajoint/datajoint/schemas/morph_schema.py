@@ -1,5 +1,4 @@
 import datajoint as dj
-from eyewire2_datajoint.datajoint.schemas.bc_schema import DensityZ
 import numpy as np
 
 from eyewire2_datajoint.datajoint import tables
@@ -13,6 +12,9 @@ cv = LazyCloudVolume(
     "graphene://middleauth+https://minnie.microns-daf.com/segmentation/table/stroeh_mouse_retina/",
     use_https=True, progress=False)
 
+
+CELL_ZLIM = None
+CELL_RLIM = None
 
 ##########################################################################
 # Cells, infos and meshes
@@ -159,31 +161,104 @@ class CellCoord(tables.CellCoordTemplate):
 ##########################################################################
 
 @morph_schema
-class DensityXYParams(tables.DensityXYParamsTemplate):
+class ConvexHull(tables.ConvexHullTemplate):
+    _zlim = CELL_ZLIM
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class HitsEdge(tables.HitsEdgeTemplate):
+    _min_distance = 50
+    _min_distance_z = 10
+    _boundary_file = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/boundaries/volume_boundary_2026-03-25.npz"
+    tab_skel = SkelFinal
+
+
+@morph_schema
+class MorphoPyStatAll(tables.MorphoPyStatAllTemplate):
+    _zlim = CELL_ZLIM
+    _rlim = CELL_RLIM 
+    _r_center = 'soma'
+    _radius_metric = 'trim'
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class MorphoPyStatCalibratedRadii(tables.MorphoPyStatRadiiTemplate):
+    _zlim = CELL_ZLIM
+    _rlim = CELL_RLIM 
+    _r_center = 'soma'
+    _radius_metric = 'calibrated'
+    tab_skel_final = SkelFinal
+    
+    @property
+    def key_source(self):
+        try:
+            return (self.tab_skel_final & "skel_file IS NOT NULL"
+                    & (self.tab_skel_final.CalibratedRadii() & "post_has_cal=1")).proj()
+        except (AttributeError, TypeError):
+            pass
+
+
+@morph_schema
+class DensityPolarParams(tables.DensityPolarParamsTemplate):
     pass
 
 
 @morph_schema
-class DensityXY(tables.DensityXYTemplate):
-    tab_xy_dens_params = DensityXYParams
+class DensityPolarMarginals(tables.DensityPolarMarginalsTemplate):
+    tab_polar_dens_params = DensityPolarParams
     tab_skel_final = SkelFinal
+    
+    
+@morph_schema
+class PercentilesZmarg(tables.PercentilesZTemplate):
+    _z_dens_key = 'polar_dens_z'
+    _z_edges_key = 'z_edges'
+    _z_min_key = None
+    _z_max_key = None
+    
+    tab_z_limits = DensityPolarParams
+    tab_z_dens = DensityPolarMarginals
 
 
 @morph_schema
-class GaussXY(tables.GaussXYTemplate):
-    tab_xy_dens = DensityXY
-    tab_skel_final = SkelFinal
+class LayerNameZmarg(tables.LayerNameTemplate):
+    _z_dens_key = 'polar_dens_z'
+    _z_edges_key = 'z_edges'
+    _z_min_key = None
+    _z_max_key = None
+   
+    tab_z_limits = DensityPolarParams
+    tab_z_dens = DensityPolarMarginals
 
 
-@morph_schema
-class GaussXYStats(tables.GaussXYStatsTemplate):
-    tab_gauss_xy = GaussXY
-    tab_skel_final = SkelFinal
+# @morph_schema
+# class DensityXYParams(tables.DensityXYParamsTemplate):
+#     pass
 
 
-@morph_schema
-class DensityZParams(tables.DensityZParamsTemplate):
-    pass
+# @morph_schema
+# class DensityXY(tables.DensityXYTemplate):
+#     tab_xy_dens_params = DensityXYParams
+#     tab_skel_final = SkelFinal
+
+
+# @morph_schema
+# class GaussXY(tables.GaussXYTemplate):
+#     tab_xy_dens = DensityXY
+#     tab_skel_final = SkelFinal
+
+
+# @morph_schema
+# class GaussXYStats(tables.GaussXYStatsTemplate):
+#     tab_gauss_xy = GaussXY
+#     tab_skel_final = SkelFinal
+
+
+# @morph_schema
+# class DensityZParams(tables.DensityZParamsTemplate):
+#     pass
 
 
 # @morph_schema
@@ -219,98 +294,30 @@ class DensityZParams(tables.DensityZParamsTemplate):
 #     tab_skel_final = SkelFinal
 
 
-@morph_schema
-class DensityPolarParams(tables.DensityPolarParamsTemplate):
-    pass
-
-@morph_schema
-class DensityPolarMarginals(tables.DensityPolarMarginalsTemplate):
-    tab_polar_dens_params = DensityPolarParams
-    tab_skel_final = SkelFinal
-
-@morph_schema
-class PercentilesZmarg(tables.PercentilesZTemplate):
-    _z_dens_key = 'polar_dens_z'
-    _z_edges_key = 'z_edges'
-    _z_min_key = None
-    _z_max_key = None
-    
-    tab_z_limits = DensityPolarParams
-    tab_z_dens = DensityPolarMarginals
+# @morph_schema
+# class MorphoPyStats(tables.MorphoPyStatsTemplate):
+#     _zlim = None
+#     tab_skel_final = SkelFinal
 
 
-@morph_schema
-class LayerNameZmarg(tables.LayerNameTemplate):
-    _z_dens_key = 'polar_dens_z'
-    _z_edges_key = 'z_edges'
-    _z_min_key = None
-    _z_max_key = None
-   
-    tab_z_limits = DensityPolarParams
-    tab_z_dens = DensityPolarMarginals
+# @morph_schema
+# class MorphoPyStatsV2(tables.MorphoPyStatsV2Template):
+#     _zlim = None
+#     tab_skel_final = SkelFinal
 
 
-@morph_schema
-class MorphoPyStats(tables.MorphoPyStatsTemplate):
-    _zlim = None
-    tab_skel_final = SkelFinal
+# @morph_schema
+# class MorphoPyDists(tables.MorphoPyDistsTemplate):
+#     _use_dendrites = True
+#     tab_skel_final = SkelFinal
 
 
-@morph_schema
-class MorphoPyStatsV2(tables.MorphoPyStatsV2Template):
-    _zlim = None
-    tab_skel_final = SkelFinal
+# @morph_schema
+# class MorphoPySholl(tables.MorphoPyShollTemplate):
+#     _use_dendrites = True
+#     _radii = 10 ** np.arange(0.1, 3 + 0.1, 0.2)
+#     tab_skel_final = SkelFinal
 
 
-@morph_schema
-class MorphoPyStatAll(tables.MorphoPyStatAllTemplate):
-    _zlim = None
-    _rlim = None 
-    _r_center = 'soma'
-    _radius_metric = 'trim'
-    tab_skel_final = SkelFinal
 
-
-@morph_schema
-class MorphoPyStatCalibratedRadii(tables.MorphoPyStatRadiiTemplate):
-    _zlim = None
-    _rlim = None 
-    _r_center = 'soma'
-    _radius_metric = 'calibrated'
-    tab_skel_final = SkelFinal
-    
-    @property
-    def key_source(self):
-        try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL"
-                    & (self.tab_skel_final.CalibratedRadii() & "post_has_cal=1")).proj()
-        except (AttributeError, TypeError):
-            pass
-
-
-@morph_schema
-class MorphoPyDists(tables.MorphoPyDistsTemplate):
-    _use_dendrites = True
-    tab_skel_final = SkelFinal
-
-
-@morph_schema
-class ConvexHull(tables.ConvexHullTemplate):
-    _zlim = None
-    tab_skel_final = SkelFinal
-
-
-@morph_schema
-class MorphoPySholl(tables.MorphoPyShollTemplate):
-    _use_dendrites = True
-    _radii = 10 ** np.arange(0.1, 3 + 0.1, 0.2)
-    tab_skel_final = SkelFinal
-
-
-@morph_schema
-class HitsEdge(tables.HitsEdgeTemplate):
-    _min_distance = 50
-    _min_distance_z = 10
-    _boundary_file = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/boundaries/volume_boundary_2026-03-25.npz"
-    tab_skel = SkelFinal
 
