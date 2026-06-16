@@ -69,8 +69,8 @@ class SpreadsheetCellTemplate(dj.Computed):
         status_alt = NULL: varchar(31)  # Raw label from the spreadsheet
         req_review = NULL: varchar(31)  # Review status from the spreadsheet
         ais = NULL : enum('Annotated', 'No Axon', 'AC', 'N/A')  # Whether the axon initial segment was annotated
-        cellclass = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Other')
-        cellclass_alt = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Other')
+        cellclass = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Vascular', 'Other')
+        cellclass_alt = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Vascular', 'Other')
         celltype = NULL: varchar(63)  # Raw label from the spreadsheet
         celltype_conf = NULL: varchar(8)  # Confidence in the celltype label
         ew2type = NULL: varchar(31)  # Raw label from the spreadsheet
@@ -203,8 +203,8 @@ class SpreadsheetCellTemplate(dj.Computed):
         # Enum fields: (db_col, col_key, allowed_values)
         enum_fields = [
             ('ais',           'ais_col',           {'Annotated', 'No Axon', 'AC', 'N/A'}),
-            ('cellclass',     'cellclass_col',     {'RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment'}),
-            ('cellclass_alt', 'cellclass_alt_col', {'RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment'}),
+            ('cellclass',     'cellclass_col',     {'RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Vascular', 'Other'}),
+            ('cellclass_alt', 'cellclass_alt_col', {'RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Vascular', 'Other'}),
         ]
 
         for db_col, col_key, allowed_values in enum_fields:

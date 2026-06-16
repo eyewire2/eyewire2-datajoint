@@ -174,9 +174,9 @@ class ConvexHullIPL(tables.ConvexHullTemplate):
 
 @morph_schema
 class HitsEdge(tables.HitsEdgeTemplate):
-    _min_distance = 50
-    _min_distance_z = 10
-    _boundary_file = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/boundaries/volume_boundary_2026-03-25.npz"
+    _min_distance = 10
+    _min_distance_z = 4
+    _boundary_file = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/boundaries/volume_boundary_2026-06-10.npz"
     tab_skel = SkelFinal
 
 

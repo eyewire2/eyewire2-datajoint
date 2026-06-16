@@ -13,12 +13,25 @@ from tqdm import tqdm
 
 from eyewire2_datajoint.utils import get_data_path, plot_skel, load_mesh, save_skel_to_npz
 from eyewire2_datajoint.utils.finalize_skeleton import finalize_skel
-from eyewire2_datajoint.utils.postprocess import calibrate_radii, class_postprocess_skeleton, \
-    reroot_cellclass_based
+from eyewire2_datajoint.utils.postprocess import calibrate_radii,postprocess_axon, reroot_cellclass_based
 
 
 class SkelFinalTemplate(dj.Computed):
     database = ""
+
+    # Axon direction filter — set in subclass to enable.
+    # vanishing_point_xy: (x, y) in µm toward which all axons converge (e.g. optic disc).
+    # drop_proximal_um: µm of each axon subtree (from the AIS) to ignore before measuring direction.
+    # max_angle_deg: subtrees whose distal direction deviates more than this are rejected as false positives.
+    # max_meanz_axon: subtrees whose mean Z (within max_subtree_eval_um) above this threshold are not axons.
+    # max_ais_dist_um: AIS nodes further than this from the soma are rejected. None disables the check.
+    # max_subtree_eval_um: only the first N µm of each subtree (from the AIS) are used for Z and angle checks.
+    vanishing_point_xy: np.ndarray | None = np.array([ 624.49147529, -150.40251013])
+    drop_proximal_um: float = 180.0
+    max_angle_deg: float = 45.0
+    max_meanz_axon: float = -13.0
+    max_ais_dist_um: float | None = 75.0
+    max_subtree_eval_um: float = 250.0
 
     @property
     def definition(self):
@@ -427,10 +440,10 @@ class SkelFinalTemplate(dj.Computed):
 
         return skel_post_file, skel_post
 
-    def run_class_postprocess_skeleton(
+    def run_postprocess_axon(
             self, key, post_cellclass=None, overwrite=False, verbose=False, save=False, plot=False):
         if verbose:
-            print(f"Class post-processing for {key} ...")
+            print(f"Axon post-processing for {key} ...")
 
         skel_post_file = (self & key).fetch1('skel_file')
         skel_post = self.load_skel(skel_post_file, target_unit='um')
@@ -440,7 +453,7 @@ class SkelFinalTemplate(dj.Computed):
 
         if not overwrite and skel_post.extra['postprocessing'].get('class', None) is not None:
             if verbose:
-                print(f"Class post-processing already done for {key}, skipping.")
+                print(f"Axon post-processing already done for {key}, skipping.")
             return skel_post_file, skel_post
 
         if post_cellclass is None:
@@ -448,15 +461,23 @@ class SkelFinalTemplate(dj.Computed):
         ais_xyz_um = self.get_ais_xyz_um(key)
 
         if verbose:
-            print(f"\t class post-processing for {post_cellclass=}...")
+            print(f"\t axon post-processing for {post_cellclass=}...")
 
         # Reset axon:
         skel_post.ntype[skel_post.ntype == 2] = 3
 
-        skel_post, post_info_class = class_postprocess_skeleton(
+        skel_post, post_info_class = postprocess_axon(
             skel=skel_post,
             cellclass=post_cellclass,
+            reset_axon_ntypes=True,
             ais_xyz_um=ais_xyz_um,
+            vanishing_point_xy=self.vanishing_point_xy,
+            drop_proximal_um=self.drop_proximal_um,
+            max_angle_deg=self.max_angle_deg,
+            max_meanz_axon=self.max_meanz_axon,
+            max_ais_dist_um=self.max_ais_dist_um,
+            max_subtree_eval_um=self.max_subtree_eval_um,
+            plot=plot,
             verbose=verbose,
         )
 
@@ -518,7 +539,7 @@ class SkelFinalTemplate(dj.Computed):
             if kind == 'radii':
                 self.run_calibrate_radii(key=key, save=True, overwrite=True, plot=False, verbose=False)
             elif kind == 'class':
-                self.run_class_postprocess_skeleton(key=key, save=True, overwrite=True, plot=False, verbose=False)
+                self.run_postprocess_axon(key=key, save=True, overwrite=True, plot=False, verbose=False)
             elif kind == 'reroot':
                 self.run_reroot_cellclass_based(key=key, save=True, overwrite=True, plot=False, verbose=False)
             else:

@@ -1,8 +1,8 @@
 import trimesh
 from skeliner import Skeleton
 
-from eyewire2_datajoint.utils.postprocess import detect_soma_and_connect_skeleton, warp_skeleton, \
-    class_postprocess_skeleton, calibrate_radii, reroot_cellclass_based
+from eyewire2_datajoint.utils.postprocess import detect_soma_and_connect_skeleton, postprocess_axon, warp_skeleton, \
+    calibrate_radii, reroot_cellclass_based
 
 
 def finalize_skel(
@@ -59,10 +59,10 @@ def finalize_skel(
 
     if run_stage_class:
         if verbose:
-            print("[finalize_skel] Finalizing skeleton - class_postprocess_skeleton...")
+            print("[finalize_skel] Finalizing skeleton - postprocess_axon...")
 
         skel.convert_unit(target_unit='um')
-        skel, post_info_class = class_postprocess_skeleton(
+        skel, post_info_class = postprocess_axon(
             skel=skel,
             cellclass=cellclass,
             ais_xyz_um=ais_xyz_um,

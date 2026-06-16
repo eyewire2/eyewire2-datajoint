@@ -132,12 +132,20 @@ def warp_skeleton(
     return skel_norm, post_info
 
 
-def class_postprocess_skeleton(
+def postprocess_axon(
         skel: Skeleton,
         *,
         cellclass: str | None,
         ais_xyz_um: tuple[float, float, float] | None,
+        vanishing_point_xy: np.ndarray | None = None,
+        drop_proximal_um: float = 150.0,
+        max_angle_deg: float = 45.0,
+        max_meanz_axon: float = -15,
+        max_ais_dist_um: float | None = None,
+        max_subtree_eval_um: float = 250.0,
+        reset_axon_ntypes: bool = True,
         verbose: bool = False,
+        plot: bool = False,
 ):
     if cellclass is not None:
         cellclass = cellclass.lower()
@@ -147,11 +155,23 @@ def class_postprocess_skeleton(
     if ais_xyz_um is not None:
         post_info['input_ais'] = ais_xyz_um
 
-    if (cellclass is None) or (cellclass in ['rgc', 'glia']):  # Sometimes glia have random axons attached
-        detected_axon, ais, status = detect_axon(skel=skel, ais_xyz_um=ais_xyz_um, verbose=verbose)
-        post_info['detected_axon'] = detected_axon
-        post_info['detected_axon_status'] = status
-        post_info['detected_axon_ais'] = ais
+    detected_axon, ais, status = detect_axon(
+        skel=skel,
+        ais_xyz_um=ais_xyz_um,
+        vanishing_point_xy=vanishing_point_xy,
+        drop_proximal_um=drop_proximal_um,
+        max_angle_deg=max_angle_deg,
+        max_meanz_axon=max_meanz_axon,
+        max_ais_dist_um=max_ais_dist_um,
+        max_subtree_eval_um=max_subtree_eval_um,
+        reset_axon_ntypes=reset_axon_ntypes,
+        plot_edgecases=plot,
+        plot_normal_outcomes=plot,
+        verbose=verbose,
+    )
+    post_info['detected_axon'] = detected_axon
+    post_info['detected_axon_status'] = status
+    post_info['detected_axon_ais'] = ais
 
     return skel, post_info
 
@@ -223,6 +243,230 @@ def plot_skel_highlight_nodes(
     plt.show()
 
 
+def _distal_centroids(
+        soma_xys: list[np.ndarray],
+        axon_xys: list[np.ndarray],
+        drop_proximal_um: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return (soma_xys, distal_centroids, valid_indices) arrays.
+    Entries with fewer than 5 distal nodes are dropped; valid_indices maps
+    rows of the returned arrays back to the original input positions."""
+    valid_soma, valid_distal, valid_indices = [], [], []
+    for i, (soma_xy, axon_xy) in enumerate(zip(soma_xys, axon_xys)):
+        axon_xy = np.asarray(axon_xy)
+        if axon_xy.shape[1] > 2:
+            axon_xy = axon_xy[:, :2]
+        dists = np.linalg.norm(axon_xy - soma_xy[:2], axis=1)
+        distal = axon_xy[dists >= drop_proximal_um]
+        if len(distal) < 5:
+            continue
+        valid_soma.append(soma_xy[:2])
+        valid_distal.append(distal.mean(axis=0))
+        valid_indices.append(i)
+    return np.array(valid_soma), np.array(valid_distal), np.array(valid_indices, dtype=int)
+
+
+def _rotate_xy(vectors: np.ndarray, angle_deg: float) -> np.ndarray:
+    """Rotate (N, 2) direction vectors by `angle_deg` degrees in-plane."""
+    theta = np.radians(angle_deg)
+    R = np.array([[np.cos(theta), -np.sin(theta)],
+                  [np.sin(theta),  np.cos(theta)]])
+    return vectors @ R.T
+
+
+def estimate_axon_vanishing_point(
+        soma_xys: list[np.ndarray],
+        axon_xys: list[np.ndarray],
+        *,
+        drop_proximal_um: float = 150.0,
+        plot_n: int = 0,
+) -> np.ndarray | None:
+    """Estimate the XY vanishing point toward which all axons converge.
+
+    Parameters
+    ----------
+    soma_xys:
+        Soma XY (or XYZ) position for each cell, one entry per cell.
+    axon_xys:
+        Axon node positions for each cell ((N, 2) or (N, 3) arrays).
+        Only XY is used.
+    drop_proximal_um:
+        Axon nodes within this distance (µm) from the soma are ignored
+        when computing the distal direction.
+    plot_n:
+        Number of axons to include in a diagnostic plot.  0 disables plotting.
+
+    Returns
+    -------
+    vanishing_point_xy as a (2,) array in µm, or None if fewer than 2 valid
+    axons were found.
+    """
+    soma_arr, distal_arr, _ = _distal_centroids(soma_xys, axon_xys, drop_proximal_um)
+
+    if len(soma_arr) < 2:
+        warn('estimate_axon_vanishing_point: fewer than 2 valid axons found.')
+        return None
+
+    # Least-squares vanishing point: minimise sum of squared perpendicular
+    # distances from point x to each ray (soma -> distal centroid).
+    I2 = np.eye(2)
+    A = np.zeros((2, 2))
+    b = np.zeros(2)
+    for s, d in zip(soma_arr, distal_arr):
+        direction = d - s
+        norm = np.linalg.norm(direction)
+        if norm < 1e-6:
+            continue
+        d_hat = direction / norm
+        M = I2 - np.outer(d_hat, d_hat)
+        A += M
+        b += M @ s
+
+    vanishing_point_xy = np.linalg.solve(A, b)
+    print(f'Estimated vanishing point (XY, µm): {vanishing_point_xy}')
+    print(f'  (from {len(soma_arr)} axons, drop_proximal_um={drop_proximal_um})')
+
+    if plot_n > 0:
+        rng = np.random.default_rng(0)
+        idx = rng.choice(len(soma_arr), size=min(plot_n, len(soma_arr)), replace=False)
+
+        fig, ax = plt.subplots(figsize=(8, 10))
+        for i in idx:
+            s, d = soma_arr[i], distal_arr[i]
+            ray_end = s + 5.0 * (d - s)
+            ax.plot([s[0], ray_end[0]], [s[1], ray_end[1]], alpha=0.35, lw=0.9)
+
+        ax.scatter(distal_arr[idx, 0], distal_arr[idx, 1], s=12, c='red', zorder=5, label='distal centroids')
+        ax.scatter(soma_arr[idx, 0], soma_arr[idx, 1], s=12, c='blue', zorder=5, label='somata')
+        ax.scatter(*vanishing_point_xy, s=250, c='green', marker='*', zorder=10, label='vanishing point')
+        ax.set_aspect('equal')
+        ax.set_title(f'Axon rays — vanishing point estimate (n={len(soma_arr)}, showing {len(idx)})')
+        ax.legend()
+        plt.tight_layout()
+        plt.show()
+
+    return vanishing_point_xy
+
+
+def test_axon_angle_filter(
+        soma_xys: list[np.ndarray],
+        axon_xys: list[np.ndarray],
+        vanishing_point_xy: np.ndarray,
+        *,
+        drop_proximal_um: float = 150.0,
+        max_angle_deg: float = 45.0,
+        augment_angle: float = 0.0,
+        plot_n: int = 0,
+) -> dict:
+    """Report how many axons pass the vanishing-point angle filter.
+
+    Parameters
+    ----------
+    soma_xys, axon_xys:
+        Same as for `estimate_axon_vanishing_point`.
+    vanishing_point_xy:
+        The estimated or manually set target point in XY (µm).
+    drop_proximal_um, max_angle_deg:
+        Filter parameters (same as in `detect_axon`).
+    augment_angle:
+        Rotate every distal direction by this many degrees before testing.
+        Set to e.g. 90 or 180 to see how the filter behaves on deliberately
+        wrong directions — a useful sanity check that the filter is
+        discriminating.
+    plot_n:
+        Number of axons to include in a diagnostic plot.  0 disables plotting.
+
+    Returns
+    -------
+    dict with keys ``n_total``, ``n_valid`` (enough distal nodes),
+    ``n_pass``, ``n_fail``, ``pass_rate``, ``angles_deg``.
+    """
+    soma_arr, distal_arr, valid_indices = _distal_centroids(soma_xys, axon_xys, drop_proximal_um)
+
+    directions = distal_arr - soma_arr  # (N, 2)
+    if augment_angle != 0.0:
+        directions = _rotate_xy(directions, augment_angle)
+
+    dir_to_vp = vanishing_point_xy - soma_arr  # (N, 2)
+
+    norms_d = np.linalg.norm(directions, axis=1)
+    norms_v = np.linalg.norm(dir_to_vp, axis=1)
+    valid = (norms_d >= 1e-6) & (norms_v >= 1e-6)
+
+    angles = np.full(len(soma_arr), np.nan)
+    cos_a = np.einsum('ij,ij->i', directions[valid], dir_to_vp[valid]) / (norms_d[valid] * norms_v[valid])
+    angles[valid] = np.degrees(np.arccos(np.clip(cos_a, -1.0, 1.0)))
+
+    passes = valid & (angles <= max_angle_deg)
+    n_valid = valid.sum()
+    n_pass = passes.sum()
+
+    label = f'augment={augment_angle}°' if augment_angle != 0.0 else 'real'
+    print(f'[{label}]  valid={n_valid}  pass={n_pass}/{n_valid}  '
+          f'({100 * n_pass / n_valid:.1f}%)  '
+          f'mean_angle={np.nanmean(angles):.1f}°  '
+          f'(drop_proximal={drop_proximal_um} µm, max_angle={max_angle_deg}°)')
+
+    if plot_n > 0:
+        rng = np.random.default_rng(0)
+        idx = rng.choice(len(soma_arr), size=min(plot_n, len(soma_arr)), replace=False)
+
+        fig, ax = plt.subplots(figsize=(8, 10))
+        for i in idx:
+            s = soma_arr[i]
+            d_end = s + 5.0 * directions[i]
+            color = 'tab:green' if passes[i] else 'tab:red'
+            ax.plot([s[0], d_end[0]], [s[1], d_end[1]], alpha=0.5, lw=0.9, c=color)
+
+        ax.scatter(*vanishing_point_xy, s=250, c='black', marker='*', zorder=10, label='vanishing point')
+        # legend proxies
+        ax.plot([], [], c='tab:green', label=f'pass (≤{max_angle_deg}°)')
+        ax.plot([], [], c='tab:red', label=f'fail (>{max_angle_deg}°)')
+        ax.set_aspect('equal')
+        ax.set_title(f'Angle filter — {label}  ({n_pass}/{n_valid} pass)')
+        ax.legend()
+        plt.tight_layout()
+        plt.show()
+
+    has_passed = np.full(len(soma_xys), -1, dtype=int)
+    has_passed[valid_indices[passes]] = 1
+    has_passed[valid_indices[valid & ~passes]] = 0
+
+    return dict(
+        n_total=len(soma_xys),
+        n_valid=int(n_valid),
+        n_pass=int(n_pass),
+        n_fail=int(n_valid - n_pass),
+        pass_rate=float(n_pass / n_valid) if n_valid > 0 else float('nan'),
+        angles_deg=angles,
+        has_passed=has_passed,
+    )
+
+
+def _angle_to_vanishing_point_deg(
+        subtree_xy: np.ndarray,
+        ais_xy: np.ndarray,
+        vanishing_point_xy: np.ndarray,
+        drop_proximal_um: float,
+) -> float | None:
+    """Return the angle (degrees) between the distal subtree direction and the
+    direction toward `vanishing_point_xy`, both measured from `ais_xy`.
+    Returns None when too few distal nodes survive the proximal drop."""
+    dists = np.linalg.norm(subtree_xy - ais_xy, axis=1)
+    distal_xy = subtree_xy[dists >= drop_proximal_um]
+    if len(distal_xy) < 5:
+        return None
+    distal_centroid = distal_xy.mean(axis=0)
+    dir_distal = distal_centroid - ais_xy
+    dir_target = vanishing_point_xy - ais_xy
+    norm_d = np.linalg.norm(dir_distal)
+    norm_t = np.linalg.norm(dir_target)
+    if norm_d < 1e-6 or norm_t < 1e-6:
+        return None
+    cos_a = np.clip(np.dot(dir_distal, dir_target) / (norm_d * norm_t), -1.0, 1.0)
+    return float(np.degrees(np.arccos(cos_a)))
+
+
 def find_deepest_subtree(
         skel: Skeleton,
         *,
@@ -231,6 +475,10 @@ def find_deepest_subtree(
         processed_branchpoints: list[int] | None = None,
         minnodes_axon: int = 10,
         max_meanz_axon: float = -15,
+        vanishing_point_xy: np.ndarray | None = None,
+        drop_proximal_um: float = 150.0,
+        max_angle_deg: float = 45.0,
+        max_subtree_eval_um: float = 250.0,
         verbose: bool = False,
         plot_normal_outcomes: bool = False,
         plot_edgecases: bool = False,
@@ -238,7 +486,17 @@ def find_deepest_subtree(
     """Starting from the soma, iterates over the branchpoints of a skeleton and
     looks for the first subtrees that lies below `max_meanz_axon` on average.
     Short branches are ignored, multiple axon-like subtrees are returned
-    with a warning."""
+    with a warning.
+
+    When `vanishing_point_xy` is provided the distal direction of each candidate
+    axon subtree (nodes further than `drop_proximal_um` µm from the AIS) is
+    checked against the direction toward that point.  Candidates whose distal
+    direction deviates by more than `max_angle_deg` are rejected as false
+    positives.
+
+    `max_subtree_eval_um` limits the portion of each subtree used for the Z and
+    angle checks to the first N µm from the AIS, ignoring unreliable distal
+    segments."""
 
     if processed_branchpoints is None:
         processed_branchpoints = []
@@ -264,16 +522,38 @@ def find_deepest_subtree(
             print(f'--- subtree for neighbor {neighbor}', end='')
 
         subtree = skel.extract_neurites(root=neighbor)
-        subtree_z = skel.nodes[subtree, 2]
+
+        # restrict evaluation to the first max_subtree_eval_um µm from the AIS
+        ais_pos = skel.nodes[neighbor]
+        dists_from_ais = np.linalg.norm(skel.nodes[subtree] - ais_pos, axis=1)
+        subtree_eval = np.array(subtree)[dists_from_ais <= max_subtree_eval_um]
+        if len(subtree_eval) == 0:
+            subtree_eval = np.array(subtree)
+
+        subtree_z = skel.nodes[subtree_eval, 2]
         subtree_meanz = np.mean(subtree_z)
 
         ## all promising subtrees (with at least some deep-lying nodes) will be processed
         ispromising = sum(subtree_z < max_meanz_axon) >= 10
         ## axon subtrees will be returned immediately
-        isaxon = (len(subtree) >= 10) and (subtree_meanz < max_meanz_axon)
+        isaxon = (len(subtree_eval) >= 10) and (subtree_meanz < max_meanz_axon)
 
         if verbose:
-            print(f' - z={subtree_meanz:.2f} n={len(subtree)}- ', end='')
+            print(f' - z={subtree_meanz:.2f} n={len(subtree_eval)}/{len(subtree)}- ', end='')
+
+        if isaxon and vanishing_point_xy is not None:
+            ais_xy = ais_pos[:2]
+            subtree_xy = skel.nodes[subtree_eval, :2]
+            angle = _angle_to_vanishing_point_deg(
+                subtree_xy=subtree_xy,
+                ais_xy=ais_xy,
+                vanishing_point_xy=vanishing_point_xy,
+                drop_proximal_um=drop_proximal_um,
+            )
+            if angle is not None and angle > max_angle_deg:
+                isaxon = False
+                if verbose:
+                    print(f' - angle filter rejected (angle={angle:.1f}°) - ', end='')
 
         if ispromising:
             if verbose:
@@ -315,8 +595,8 @@ def find_deepest_subtree(
                     highlight_nodes=axon,
                     label=f'axon {i}',
                     max_meanz_axon=max_meanz_axon)
-
-        warn('Multiple or branching axon found... --- returning both')
+        if verbose:
+            warn('Multiple or branching axon found... --- returning both')
         return subtrees_axon, rootnodes_axon, 'Multiple axons found'
 
     # no axons yet: continue with the next-closest branchpoint that is on a promising subtree
@@ -351,6 +631,10 @@ def find_deepest_subtree(
                 dists_soma_to_branchpoints=dists_soma_to_branchpoints,
                 minnodes_axon=minnodes_axon,
                 max_meanz_axon=max_meanz_axon,
+                vanishing_point_xy=vanishing_point_xy,
+                drop_proximal_um=drop_proximal_um,
+                max_angle_deg=max_angle_deg,
+                max_subtree_eval_um=max_subtree_eval_um,
                 verbose=verbose,
                 plot_normal_outcomes=plot_normal_outcomes,
                 plot_edgecases=plot_edgecases)
@@ -362,11 +646,28 @@ def detect_axon(
         ais_xyz_um: tuple[float, float, float] | None = None,
         minnodes_axon: int = 10,
         max_meanz_axon: float = -15,
+        vanishing_point_xy: np.ndarray | None = None,
+        drop_proximal_um: float = 200.0,
+        max_angle_deg: float = 45.0,
+        max_ais_dist_um: float | None = None,
+        max_subtree_eval_um: float = 250.0,
+        reset_axon_ntypes: bool = True,
         verbose: bool = False,
         plot_normal_outcomes: bool = False,
         plot_edgecases: bool = False,
 ) -> tuple[bool, list, str]:
-    """Detect axon in the skeleton and set the types of the axon nodes accordingly."""
+    """Detect axon in the skeleton and set the types of the axon nodes accordingly.
+
+    `vanishing_point_xy`, `drop_proximal_um`, and `max_angle_deg` together
+    define an optional direction filter: candidate axon subtrees whose distal
+    direction (beyond `drop_proximal_um` µm from the AIS) deviates from the
+    vanishing point by more than `max_angle_deg` are rejected as false
+    positives.  Pass `vanishing_point_xy=None` to disable the filter.
+
+    `max_ais_dist_um`: if set, any detected AIS node further than this distance
+    (µm, Euclidean) from the soma center is rejected.  For multiple axons, each
+    AIS is checked individually and out-of-range ones are dropped; if all are
+    dropped the detection is treated as failed."""
 
     if ais_xyz_um is not None:
         raise NotImplementedError("Manual annotation of AIS not implemented yet.")
@@ -377,7 +678,12 @@ def detect_axon(
         detected_axon = False
         return detected_axon, [], "ERR1"
 
-    somax, somay, somaz = skel.soma.center
+    if reset_axon_ntypes:
+        dendrite_type = 3 if np.any(skel.ntype == 3) else 0
+        sk.post.set_ntype(skel, node_ids=np.where(skel.ntype == 2)[0], code=dendrite_type)
+
+    soma_xyz = np.array(skel.soma.center)
+    somax, somay, somaz = soma_xyz
     allnodes_z = skel.nodes[:, 2]
     if somaz > np.mean(allnodes_z):
         if verbose:
@@ -392,6 +698,10 @@ def detect_axon(
         dists_soma_to_branchpoints=dists_soma_to_branchpoints,
         minnodes_axon=minnodes_axon,
         max_meanz_axon=max_meanz_axon,
+        vanishing_point_xy=vanishing_point_xy,
+        drop_proximal_um=drop_proximal_um,
+        max_angle_deg=max_angle_deg,
+        max_subtree_eval_um=max_subtree_eval_um,
         verbose=verbose,
         plot_normal_outcomes=plot_normal_outcomes,
         plot_edgecases=plot_edgecases)
@@ -399,9 +709,24 @@ def detect_axon(
     if status == 'No axon found':
         detected_axon = False
     elif status == 'Axon found':
+        if max_ais_dist_um is not None:
+            ais_dist = float(np.linalg.norm(skel.nodes[ais] - soma_xyz))
+            if ais_dist > max_ais_dist_um:
+                if verbose:
+                    warn(f'Rejecting axon: AIS distance {ais_dist:.1f} µm exceeds max_ais_dist_um={max_ais_dist_um}.')
+                return False, [], 'AIS too far from soma'
         sk.post.set_ntype(skel, root=ais, code=2)
         detected_axon = True
     elif status == 'Multiple axons found':
+        if max_ais_dist_um is not None:
+            valid = [(a, r) for a, r in zip(axon, ais)
+                     if np.linalg.norm(skel.nodes[r] - soma_xyz) <= max_ais_dist_um]
+            if not valid:
+                if verbose:
+                    warn('Rejecting all axons: all AIS nodes exceed max_ais_dist_um.')
+                return False, [], 'AIS too far from soma'
+            axon, ais = map(list, zip(*valid))
+            status = 'Axon found' if len(ais) == 1 else status
         for single_ais in ais:
             sk.post.set_ntype(skel, root=single_ais, code=2)
         detected_axon = True

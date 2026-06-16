@@ -63,16 +63,22 @@ class DensityPolarTemplate(dj.Computed):
         pass
 
     @staticmethod
-    def load_skel(path, target_unit='um', drop_axon=True):
+    def load_skel(path, target_unit='um', drop_axon=True, drop_dendrites=False):
         skel = sk.io.load_npz(path)
         skel.convert_unit(target_unit=target_unit)
-        if drop_axon:
-            skel.node2verts = None
+        if drop_axon or drop_dendrites:
+            ntype_to_drop = []
+            if drop_axon:
+                ntype_to_drop.append(2)
+            if drop_dendrites:
+                ntype_to_drop.append(3)
+                ntype_to_drop.append(4)
             sk.post.prune(
                 skel=skel,
                 kind="nodes",
-                nodes=np.where(skel.ntype == 2)[0]
+                nodes=np.where(np.isin(skel.ntype, ntype_to_drop))[0]
             )
+            skel.node2verts = None
         return skel
 
     @staticmethod
@@ -116,8 +122,11 @@ class DensityPolarTemplate(dj.Computed):
         if polar_dens_kws is None:
             polar_dens_kws = {}
 
+        drop_axon = polar_dens_kws.pop('drop_axon', True)
+        drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
+        
         ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
-        skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
+        skel = self.load_skel(skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
             coordinate_system="polar", **polar_dens_kws)
@@ -221,8 +230,12 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         if polar_dens_kws is None:
             polar_dens_kws = {}
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
+        drop_axon = polar_dens_kws.pop('drop_axon', True)
+        drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
+        
+        ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
+        skel = self.load_skel(skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
+        
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
             coordinate_system="polar", **polar_dens_kws)

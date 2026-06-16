@@ -18,7 +18,7 @@ def get_xyz_profile(
         blur_sigma: float | tuple[float, float, float] | None = 1.0,
         voxel_size: float | None = None,
         include_soma: bool = False,
-        ntypes: tuple[int] | None = (3, ),  # Node types to include for branch points and tips
+        ntypes: tuple[int] | None = (3, 4, ),  # Node types to include for branch points and tips
 ) -> dict:
     """
     Compute a 3D dendritic density histogram:
