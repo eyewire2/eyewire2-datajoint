@@ -176,6 +176,20 @@ def postprocess_axon(
     return skel, post_info
 
 
+def _pick_soma_node(skel: Skeleton) -> int:
+    """Return the index of the soma node (ntype==1).
+    When multiple soma nodes exist, return the one closest to the cell's
+    XY centroid (mean XY of all nodes)."""
+    soma_nodes = np.where(skel.ntype == 1)[0]
+    if len(soma_nodes) == 0:
+        raise ValueError('No soma node found!')
+    if len(soma_nodes) > 1:
+        cell_center_xy = skel.nodes[:, :2].mean(axis=0)
+        dists_xy = np.linalg.norm(skel.nodes[soma_nodes, :2] - cell_center_xy, axis=1)
+        return int(soma_nodes[np.argmin(dists_xy)])
+    return int(soma_nodes[0])
+
+
 def order_branchpoints(
         skel: Skeleton,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -190,10 +204,8 @@ def order_branchpoints(
     branchpoints = all_nodes[~np.isin(all_nodes, nonbranching_nodes)]
 
     # order branchpoints by graph distance to soma
-    if sum(skel.ntype == 1) != 1:
-        raise ValueError('More than one soma node!')
     skelgraph = skel._igraph()
-    soma_node = np.where(skel.ntype == 1)[0][0]
+    soma_node = _pick_soma_node(skel)
     dists_soma_to_branchpoints = np.array(skelgraph.distances(source=soma_node, target=branchpoints)[0])
 
     return branchpoints, dists_soma_to_branchpoints
@@ -207,10 +219,8 @@ def filter_backward_neighbors(
     """For the neighbors of a branchpoint, remove those that are closer
     to the soma than the branchpoint itself (to avoid walking backwards
     on the skeleton)"""
-    if sum(skel.ntype == 1) != 1:
-        raise ValueError('More than one soma node!')
     skelgraph = skel._igraph()
-    soma_node = np.where(skel.ntype == 1)[0][0]
+    soma_node = _pick_soma_node(skel)
 
     dist_branchpoint_to_soma = skelgraph.distances(source=soma_node, target=branchpoint)[0][0]
     dist_neighbors_to_soma = np.array(skelgraph.distances(source=soma_node, target=neighbors)[0])
@@ -683,14 +693,7 @@ def detect_axon(
         sk.post.set_ntype(skel, node_ids=np.where(skel.ntype == 2)[0], code=dendrite_type)
 
     soma_xyz = np.array(skel.soma.center)
-    somax, somay, somaz = soma_xyz
-    allnodes_z = skel.nodes[:, 2]
-    if somaz > np.mean(allnodes_z):
-        if verbose:
-            warn('Aborting axon detection: Soma seems to be above dendritic tree, not below as expected for GCL cells.')
-        detected_axon = False
-        return detected_axon, [], 'ERR2'
-
+    
     branchpoints, dists_soma_to_branchpoints = order_branchpoints(skel)
     axon, ais, status = find_deepest_subtree(
         skel=skel,

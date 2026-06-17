@@ -47,6 +47,28 @@ def save_json(path, json_state):
         json.dump(json_state, f)
 
 
+def count_layer_annotations(json_state, keyword):
+    """Count annotations in layers whose name contains keyword (case-insensitive, apostrophe-agnostic).
+    Returns -1 if no matching layer exists, 0 if the layer exists but is empty."""
+    kw = keyword.lower().replace("'", "")
+    matching = [l for l in json_state.get('layers', [])
+                if l.get('type') == 'annotation'
+                and kw in l.get('name', '').lower().replace("'", "")]
+    if not matching:
+        return -1
+    return sum(len(l.get('annotations', [])) for l in matching)
+
+
+def cell_in_json(json_state, cell_id):
+    """Return True if cell_id (as string) appears in a segmentation layer's segments list."""
+    cell_id_str = str(cell_id)
+    for layer in json_state.get('layers', []):
+        if layer.get('type') == 'segmentation':
+            if cell_id_str in layer.get('segments', []):
+                return True
+    return False
+
+
 def transform_annotation_coords_to_microns(ann_layer_json):
     if 'source' not in ann_layer_json or 'transform' not in ann_layer_json['source']:
         raise ValueError(f'Annotation layer json missing source transform field: {ann_layer_json}')

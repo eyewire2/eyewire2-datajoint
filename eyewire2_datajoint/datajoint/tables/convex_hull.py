@@ -16,6 +16,7 @@ class ConvexHullTemplate(dj.Computed):
     def definition(self):
         definition = f"""
         -> self.tab_skel_final
+        post_has_axon : tinyint  # Has Axon? 1 = True, 0 = False
         ---
         hull_perimeter : float  # perimeter of the convex hull in um
         hull_area : float  # area of the convex hull in um^2
@@ -52,7 +53,8 @@ class ConvexHullTemplate(dj.Computed):
         return skel
 
     def make(self, key, exists: str = 'error', verbose: bool = False):
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
+        post_has_axon = 0 if post_has_axon is None else post_has_axon
         skel = self.load_skel(skel_file, zlim=self._zlim)
 
         if self._use_dendrites:
@@ -67,6 +69,7 @@ class ConvexHullTemplate(dj.Computed):
     
             row = dict(
                 **key,
+                post_has_axon=post_has_axon,
                 hull_perimeter=hull_dict['hull_perimeter'],
                 hull_area=hull_dict['hull_area'],
                 hull_diameter=hull_dict['hull_diameter'],
@@ -75,6 +78,7 @@ class ConvexHullTemplate(dj.Computed):
         else:
             row = dict(
                 **key,
+                post_has_axon=post_has_axon,
                 hull_perimeter=0,
                 hull_area=0,
                 hull_diameter=0,

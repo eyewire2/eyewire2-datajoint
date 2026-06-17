@@ -73,7 +73,7 @@ class JsonStateTemplate(dj.Computed):
         self.insert1(row)
 
 
-class AisTemplate(dj.Computed):
+class JsonAnnotsTemplate(dj.Computed):
     database = ""
 
     @property
@@ -81,9 +81,15 @@ class AisTemplate(dj.Computed):
         definition = f"""
         -> self.tab_json_state
         ---
-        ais_x_um : float
-        ais_y_um : float
-        ais_z_um : float
+        n_nucleus : int
+        n_soma : int
+        n_true_end : int
+        n_cant_fix : int
+        n_hits_edge : int
+        n_ais : int
+        ais_x_um = null : float
+        ais_y_um = null : float
+        ais_z_um = null : float
         """
         return definition
 
@@ -102,25 +108,36 @@ class AisTemplate(dj.Computed):
     def make(self, key, verbose: bool = False):
         json_file = (self.tab_json_state & key).fetch1('json_file')
         json_state = json_annots.load_json(json_file)
-        ais_annots = json_annots.extract_layer(json_state, layer_name='AIS 🐬', verbose=False)
 
-        if ais_annots is None or len(ais_annots['annotations']) == 0:
+        if not json_annots.cell_in_json(json_state, key['cell']):
             if verbose:
-                print(f'No AIS annotation found for key {key}')
-            return
-        elif len(ais_annots['annotations']) > 1:
-            if verbose:
-                print(f'Multiple AIS annotations found for key {key}')
-            return
-
-        ais_arr = json_annots.transform_annotation_coords_to_microns(ais_annots)
-        if ais_arr.shape != (1, 3):
-            if verbose:
-                print(f'Unexpected AIS annotation shape: {ais_arr.shape} for key {key}')
+                print(f'Cell {key["cell"]} not found in JSON segments for key {key}; skipping (likely mismatched link)')
             return
 
         row = {**key,
-               'ais_x_um': float(ais_arr[0, 0]),
-               'ais_y_um': float(ais_arr[0, 1]),
-               'ais_z_um': float(ais_arr[0, 2])}
+               'n_nucleus':   json_annots.count_layer_annotations(json_state, 'nucleus'),
+               'n_soma':      json_annots.count_layer_annotations(json_state, 'soma'),
+               'n_true_end':  json_annots.count_layer_annotations(json_state, 'true end'),
+               'n_cant_fix':  json_annots.count_layer_annotations(json_state, "can't fix"),
+               'n_hits_edge': json_annots.count_layer_annotations(json_state, 'hits edge'),
+               'n_ais':       json_annots.count_layer_annotations(json_state, 'ais')}
+
+        if row['n_ais'] == 1:
+            ais_layers = [l for l in json_state.get('layers', [])
+                          if l.get('type') == 'annotation'
+                          and 'ais' in l.get('name', '').lower()
+                          and len(l.get('annotations', [])) == 1]
+            if len(ais_layers) == 1:
+                try:
+                    ais_arr = json_annots.transform_annotation_coords_to_microns(ais_layers[0])
+                    if ais_arr.shape == (1, 3):
+                        row['ais_x_um'] = float(ais_arr[0, 0])
+                        row['ais_y_um'] = float(ais_arr[0, 1])
+                        row['ais_z_um'] = float(ais_arr[0, 2])
+                    elif verbose:
+                        print(f'Unexpected AIS annotation shape {ais_arr.shape} for key {key}')
+                except (ValueError, AssertionError, KeyError) as e:
+                    if verbose:
+                        print(f'Could not extract AIS coords for key {key}: {e}')
+
         self.insert1(row)

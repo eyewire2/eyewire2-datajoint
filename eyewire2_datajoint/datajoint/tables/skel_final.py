@@ -538,7 +538,7 @@ class SkelFinalTemplate(dj.Computed):
         try:
             if kind == 'radii':
                 self.run_calibrate_radii(key=key, save=True, overwrite=True, plot=False, verbose=False)
-            elif kind == 'class':
+            elif kind == 'axon':
                 self.run_postprocess_axon(key=key, save=True, overwrite=True, plot=False, verbose=False)
             elif kind == 'reroot':
                 self.run_reroot_cellclass_based(key=key, save=True, overwrite=True, plot=False, verbose=False)
@@ -554,7 +554,7 @@ class SkelFinalTemplate(dj.Computed):
 
 
     def post_populate(self, keys, kind='radii', processes=10, suppress_errors=True):
-        if kind not in {'radii', 'class', 'reroot'}:
+        if kind not in {'radii', 'axon', 'reroot'}:
             raise ValueError(f"Unknown kind: {kind}")
 
         failed_keys = []
