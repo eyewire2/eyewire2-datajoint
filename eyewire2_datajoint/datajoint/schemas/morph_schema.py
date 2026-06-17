@@ -41,9 +41,9 @@ class JsonState(tables.JsonStateTemplate):
     tab_spreadsheet_cell = SpreadsheetCell
 
 
-# @morph_schema
-# class Ais(tables.AisTemplate):
-#     tab_json_state = JsonState
+@morph_schema
+class JsonAnnots(tables.JsonAnnotsTemplate):
+    tab_json_state = JsonState
 
 
 @morph_schema
@@ -182,6 +182,15 @@ class HitsEdge(tables.HitsEdgeTemplate):
 
 @morph_schema
 class MorphoPyStatAll(tables.MorphoPyStatAllTemplate):
+    _zlim = CELL_ZLIM
+    _rlim = CELL_RLIM 
+    _r_center = 'soma'
+    _radius_metric = 'trim'
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class MorphoPyStatAxon(tables.MorphoPyStatAxonTemplate):
     _zlim = CELL_ZLIM
     _rlim = CELL_RLIM 
     _r_center = 'soma'

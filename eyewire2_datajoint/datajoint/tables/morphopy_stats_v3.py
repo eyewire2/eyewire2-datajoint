@@ -199,6 +199,118 @@ class MorphoPyStatRadiiTemplate(dj.Computed):
         plt.show()
 
 
+class MorphoPyStatAxonTemplate(dj.Computed):
+    database = ""
+    _zlim = None
+    _rlim = None
+    _r_center = 'soma'
+    _radius_metric = 'calibrated'
+
+    @property
+    def definition(self):
+        definition = f"""
+            -> self.tab_skel_final
+            post_has_axon : tinyint  # Has Axon? 1 = True, 0 = False
+            ---
+            branch_points : int
+            total_length : float
+            path_angle_median : float
+            path_angle_mean : float
+            path_angle_std : float
+            path_angle_q5 : float
+            path_angle_q95 : float
+            max_path_dist_to_soma = NULL : float
+            """
+        return definition
+
+    @property
+    @abstractmethod
+    def tab_skel_final(self):
+        pass
+
+    @property
+    def key_source(self):
+        try:
+            return (self.tab_skel_final & "skel_file IS NOT NULL").proj()
+        except (AttributeError, TypeError):
+            pass
+
+    def make(self, key, verbose=False, dry_run=False, timeit=False):
+        skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
+        post_has_axon = 0 if post_has_axon is None else post_has_axon
+
+        t0 = time.time()
+        morph = load_morph(skel_file, target_unit='um',
+                           zlim=self._zlim, rlim=self._rlim, r_center=self._r_center,
+                           drop_axon=False, to_morphopy=True, morphopy_soma_center=True,
+                           morphopy_radius_metric=self._radius_metric, verbose=verbose)
+
+        axon_tree = morph.get_axonal_tree()
+
+        t1 = time.time()
+
+        def _safe_arr(x):
+            a = np.asarray(list(x) if not isinstance(x, np.ndarray) else x, dtype=float)
+            return a
+
+        def _stat(arr, kind):
+            arr = _safe_arr(arr)
+            if arr.size == 0:
+                return 0.0
+            return float({"mean": np.mean, "median": np.median, "std": np.std,
+                          "q5": lambda a: np.percentile(a, 5),
+                          "q95": lambda a: np.percentile(a, 95)}[kind](arr))
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+
+            try:
+                branch_points = int(axon_tree.get_branchpoints().size)
+            except Exception:
+                branch_points = 0
+
+            try:
+                lengths = list(axon_tree.get_edge_attributes("path_length").values())
+                total_length = float(np.sum(lengths)) if lengths else 0.0
+            except Exception:
+                total_length = 0.0
+
+            try:
+                path_angles = list(axon_tree.get_path_angles().values())
+            except Exception:
+                path_angles = []
+
+            try:
+                pl = list(axon_tree.get_path_length().values())
+                max_path_dist_to_soma = float(np.max(pl)) if pl else None
+            except Exception:
+                max_path_dist_to_soma = None
+
+        t2 = time.time()
+
+        row = dict(
+            **key,
+            post_has_axon=post_has_axon,
+            branch_points=branch_points,
+            total_length=total_length,
+            path_angle_median=_stat(path_angles, "median"),
+            path_angle_mean=_stat(path_angles, "mean"),
+            path_angle_std=_stat(path_angles, "std"),
+            path_angle_q5=_stat(path_angles, "q5"),
+            path_angle_q95=_stat(path_angles, "q95"),
+            max_path_dist_to_soma=max_path_dist_to_soma,
+        )
+        if not dry_run:
+            self.insert1(row)
+
+        t3 = time.time()
+        if timeit:
+            print(f"[make] load_morph took {t1 - t0:.2f} seconds")
+            print(f"[make] compute axon stats took {t2 - t1:.2f} seconds")
+            print(f"[make] insert1 took {t3 - t2:.2f} seconds")
+            print(f"[make] Total time: {t3 - t0:.2f} seconds")
+
+
 def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_radii=True, format="wide", verbose=False):
     """
     Compute various morphometric statistics of a NeuronTree.
