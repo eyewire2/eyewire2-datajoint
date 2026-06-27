@@ -1,7 +1,7 @@
 import datajoint as dj
 
 from eyewire2_datajoint.datajoint import tables
-from eyewire2_datajoint.datajoint.schemas.morph_schema import SkelFinal
+from eyewire2_datajoint.datajoint.schemas.morph_schema.morph_schema import SkelFinal
 
 aug_schema = dj.Schema()
 

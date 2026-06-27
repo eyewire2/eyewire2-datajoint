@@ -1,0 +1,68 @@
+# Parameters for DataJoint parameter tables (bc schema)
+# Edge arrays are specified as {arange: [start, stop, step]},
+# {linspace: [start, stop, num]}, {log_arange: [start, stop, step]}
+# (log_arange produces np.append(0, 10**np.arange(...))), or explicit lists.
+
+skel_params:
+  - skel_kws_id: 0
+    skel_kws:
+      detect_soma: false
+      collapse_soma: false
+      bridge_gaps: false
+      prune_tiny_neurites: false
+      prune_drop_single_node_branches: false
+      soma_init_guess_axis: "z"
+      soma_init_guess_mode: "max"
+
+sac_surfaces:
+  - surface_id: 1
+    ds: 2
+    surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20251016/sac_surface_j1_a16.npz"
+    global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20251016/global_map_j1_a16.npz"
+
+warpers:
+  - surface_id: 1
+    ds: 2
+    warper_id: 1
+    warper_kws: {date: "20251016"}
+
+density_polar_params:
+  - polar_dens_id: 1
+    r_edges: {log_arange: [1, 2.7, 0.2]}          # np.append(0, 10**np.arange(1, 2.7, 0.2))
+    t_edges: {linspace: [-3.141592653589793, 3.141592653589793, 9]}
+    z_edges: {arange: [-15, 40.001, 2]}
+    polar_dens_kws:
+      center: "tree"
+      measure: "length"
+      blur_sigma: 1
+      include_soma: false
+    populate:
+      restriction: "ds=2 and polar_dens_id=1"
+      processes: 10
+
+  - polar_dens_id: 2
+    r_edges: {arange: [0, 250.1, 25]}
+    t_edges: {linspace: [-3.141592653589793, 3.141592653589793, 9]}
+    z_edges: {arange: [-14.5, 25.001, 1]}
+    polar_dens_kws:
+      center: "soma"
+      measure: "length"
+      blur_sigma: 0
+      include_soma: false
+    populate:
+      restriction: "ds=2 and polar_dens_id=2"
+      processes: 10
+
+  - polar_dens_id: 4
+    # r/z edges derived from MorphoPyStatAll._rlim=(0,100), _zlim=(-20,25)
+    r_edges: {linspace: [0, 100, 5]}
+    t_edges: {linspace: [-3.141592653589793, 3.141592653589793, 9]}
+    z_edges: {arange: [-20.5, 25.51, 1]}            # zlim[0]-0.5 to zlim[1]+0.51
+    polar_dens_kws:
+      center: "main_layer"
+      measure: "tips"
+      blur_sigma: 0
+      include_soma: false
+    populate:
+      restriction: "ds=2 and polar_dens_id=4"
+      processes: 20
