@@ -20,6 +20,7 @@ class MorphoPyShollTemplate(dj.Computed):
         definition = f"""
         -> self.tab_skel_final
         ---
+        sholl_profile_max : int
         sholl_profile : blob 
         """
         return definition
@@ -56,7 +57,7 @@ class MorphoPyShollTemplate(dj.Computed):
             counts, radii = tree.get_sholl_intersection_profile(
                 proj='xy', steps=None, centroid='soma', radii=self._radii)
 
-        row = dict(**key, sholl_profile=counts)
+        row = dict(**key, sholl_profile=counts, sholl_profile_max=max(counts))
         self.insert1(row)
 
     def plot1(self, key=None, logx=True, palette='tab20'):

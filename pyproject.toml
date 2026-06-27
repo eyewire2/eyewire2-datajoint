@@ -16,7 +16,7 @@ dependencies = [
     "pandas>=2.2.3",
     "plotly>=6.4.0",
     "pywarper>=0.2.1",
-    "scikit-fda>=0.10.1",
+    #"scikit-fda>=0.10.1",
     "scikit-sparse>=0.4.16",
     "setuptools<81",
     "skeliner==0.2.6",

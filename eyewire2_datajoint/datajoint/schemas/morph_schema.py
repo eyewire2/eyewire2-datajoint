@@ -327,11 +327,12 @@ class LayerNameZmarg(tables.LayerNameTemplate):
 #     tab_skel_final = SkelFinal
 
 
-# @morph_schema
-# class MorphoPySholl(tables.MorphoPyShollTemplate):
-#     _use_dendrites = True
-#     _radii = 10 ** np.arange(0.1, 3 + 0.1, 0.2)
-#     tab_skel_final = SkelFinal
+@morph_schema
+class MorphoPySholl(tables.MorphoPyShollTemplate):
+    _use_dendrites = True
+    _radii = np.arange(50, 250.1, 50)
+    _zlim = (-14, 24)
+    tab_skel_final = SkelFinal
 
 
 
