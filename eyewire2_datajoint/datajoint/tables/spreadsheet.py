@@ -52,6 +52,51 @@ class SpreadsheetTemplate(dj.Manual):
             'time_stamp': time_stamp
         }, skip_duplicates=True)
 
+    def sync_gsheet(self, ds: int, gsheet_url: str, col_dict: dict, spsh_id: int,
+                    save_csv_path: str, spsh_cell_tab=None,
+                    sheet_name: str = None, credentials_path: str = None):
+        """
+        Download a private Google Sheet to save_csv_path, update this table entry,
+        and optionally re-populate the SpreadsheetCell table.
+
+        On each call:
+          1. Authenticate via gspread (OAuth2 by default; service account if credentials_path given)
+          2. Download the sheet to save_csv_path (overwrites existing file)
+          3. Delete the existing (ds, spsh_id) entry if present (cascades to SpreadsheetCell)
+          4. Re-insert via add1()
+          5. If spsh_cell_tab is given, call spsh_cell_tab.populate({'ds': ds, 'spsh_id': spsh_id})
+
+        Args:
+            ds: Dataset ID.
+            gsheet_url: Full Google Sheets URL or spreadsheet key.
+            col_dict: Column mapping dict (same as used in add1()).
+            spsh_id: Fixed integer ID for this spreadsheet entry.
+            save_csv_path: Local path to write the CSV backup (overwritten each call).
+            spsh_cell_tab: SpreadsheetCell table instance to re-populate (optional).
+            sheet_name: Worksheet name; None uses the first worksheet.
+            credentials_path: Path to service-account JSON; None uses OAuth2 user flow.
+        """
+        from eyewire2_datajoint.utils.gsheets import get_gspread_client, download_sheet_as_csv
+
+        gc = get_gspread_client(credentials_path)
+        download_sheet_as_csv(gc, gsheet_url, save_csv_path, sheet_name)
+
+        key = {'ds': ds, 'spsh_id': spsh_id}
+        existing = self & key
+        if len(existing) > 0:
+            _safemode = dj.config.get('safemode', True)
+            dj.config['safemode'] = False
+            try:
+                existing.delete()
+            finally:
+                dj.config['safemode'] = _safemode
+
+        self.add1(ds=ds, spsh_file=save_csv_path, col_dict=col_dict,
+                  spsh_id=spsh_id, is_file=True)
+
+        if spsh_cell_tab is not None:
+            spsh_cell_tab.populate(key)
+
 
 class SpreadsheetCellTemplate(dj.Computed):
     database = ""

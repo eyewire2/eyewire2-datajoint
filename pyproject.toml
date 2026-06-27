@@ -20,6 +20,7 @@ dependencies = [
     "scikit-sparse>=0.4.16",
     "setuptools<81",
     "skeliner==0.2.6",
+    "gspread>=6.0.0",
 ]
 
 [build-system]

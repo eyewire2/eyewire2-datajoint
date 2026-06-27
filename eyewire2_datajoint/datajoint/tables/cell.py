@@ -33,4 +33,20 @@ class CellTemplate(dj.Manual):
         rows = [self._add1_prepare(cell, ds) for cell in cells]
         self.insert(rows=rows, skip_duplicates=True)
 
+    def sync_from_spreadsheet(self, ds: int, spreadsheet_cell_tab) -> int:
+        """
+        Insert all unique cell IDs from spreadsheet_cell_tab for the given ds.
+        Non-destructive: uses skip_duplicates=True, never removes existing cells.
+        Returns the number of newly inserted rows.
+        """
+        import numpy as np
+        cells = np.unique((spreadsheet_cell_tab & {'ds': ds}).fetch('cell'))
+        rows = [{'cell': int(c), 'ds': ds} for c in cells]
+        before = len(self & {'ds': ds})
+        self.insert(rows, skip_duplicates=True)
+        after = len(self & {'ds': ds})
+        n_new = after - before
+        print(f"sync_from_spreadsheet: {n_new} new cells added (total {after} for ds={ds})")
+        return n_new
+
 
