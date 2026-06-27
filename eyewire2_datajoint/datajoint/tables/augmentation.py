@@ -9,7 +9,7 @@ import numpy as np
 import skeliner as sk
 from matplotlib import pyplot as plt
 
-from eyewire2_datajoint.utils import get_data_path, save_skel_to_npz
+from eyewire2_datajoint.utils import get_data_path, load_skel, save_skel_to_npz
 from eyewire2_datajoint.utils.augmentation import sample_from_2d_histogram, augment_skel
 
 
@@ -251,12 +251,6 @@ class AugmentSkelTemplate(dj.Computed):
             pass
 
     @staticmethod
-    def load_skel(path, target_unit='um'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        return skel
-
-    @staticmethod
     def save_skel(skel_file, skel):
         skel.convert_unit(target_unit='um')
         save_skel_to_npz(skel, skel_file)
@@ -299,7 +293,7 @@ class AugmentSkelTemplate(dj.Computed):
             else:
                 raise NotImplementedError(f"Option exists='{exists}' not implemented.")
 
-        skel = self.load_skel(skel_file)
+        skel = load_skel(skel_file)
         np.random.seed(sample_seed)
         aug_rotation = np.random.uniform(-rotation_max, rotation_max)
         aug_hflip = int(np.random.rand() < prob_hflip)
@@ -369,8 +363,8 @@ class AugmentSkelTemplate(dj.Computed):
         skel_file = (self.tab_skel_final & key).fetch1('skel_file')
         skel_aug_files = (self & key).fetch('skel_file')
 
-        skel = self.load_skel(skel_file)
-        skels_aug = [self.load_skel(f) for f in skel_aug_files]
+        skel = load_skel(skel_file)
+        skels_aug = [load_skel(f) for f in skel_aug_files]
 
         cmaps = ['Blues', 'Greens', 'Oranges', 'Purples', 'Greys']
 

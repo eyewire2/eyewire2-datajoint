@@ -10,7 +10,7 @@ import skeliner as sk
 from matplotlib import pyplot as plt
 from tqdm import tqdm
 
-from eyewire2_datajoint.utils import get_data_path, plot_skel
+from eyewire2_datajoint.utils import get_data_path, load_skel, plot_skel
 from eyewire2_datajoint.utils.io import load_mesh, save_skel_to_npz
 
 
@@ -73,12 +73,6 @@ class SkelTemplate(dj.Computed):
             return self.tab_skel_params.proj() * self.tab_mesh.proj()
         except (AttributeError, TypeError):
             pass
-
-    @staticmethod
-    def load_skel(path, target_unit='nm'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        return skel
 
     @staticmethod
     def save_skel(skel_file, skel):
@@ -173,7 +167,7 @@ class SkelTemplate(dj.Computed):
         if not os.path.exists(skel_file):
             raise FileNotFoundError(f"Skeleton file {skel_file} does not exist.")
 
-        skel = self.load_skel(skel_file, target_unit='nm')
+        skel = load_skel(skel_file, target_unit='nm')
 
         fig, axs = plot_skel(skel, title=str(cell), hlines=True, unit='um', scale=1e-3)
         if save:

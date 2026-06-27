@@ -7,6 +7,8 @@ from matplotlib import pyplot as plt
 from pywarper.warpers import get_z_profile
 from skeliner.plot import projection
 
+from eyewire2_datajoint.utils import load_skel
+
 
 class DensityZParamsTemplate(dj.Manual):
     database = ""
@@ -52,19 +54,6 @@ class DensityZTemplate(dj.Computed):
     def tab_skel_final(self):
         pass
 
-    @staticmethod
-    def load_skel(path, target_unit='um', drop_axon=True):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        if drop_axon:
-            skel.node2verts = None
-            sk.post.prune(
-                skel=skel,
-                kind="nodes",
-                nodes=np.where(skel.ntype == 2)[0]
-            )
-        return skel
-
     @property
     def key_source(self):
         try:
@@ -75,8 +64,8 @@ class DensityZTemplate(dj.Computed):
     def make(self, key, verbose: bool = False):
         z_dens_kws = (self.tab_z_dens_params & key).fetch1('z_dens_kws')
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=True)
         z_dens, zmin, zmax = compute_density_z(skel=skel, **z_dens_kws)
 
         row = dict(**key, z_dens=z_dens, zmin=zmin, zmax=zmax)
@@ -86,10 +75,10 @@ class DensityZTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
         z_dens, zmin, zmax = (self & key).fetch1('z_dens', 'zmin', 'zmax')
 
-        skel = self.load_skel(skel_file, target_unit='um', drop_axon=False)
+        skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=False)
         fig, axs = plt.subplots(2, 2, figsize=(10, 6), sharey='row', width_ratios=(5, 1))
 
         for ax in axs[:, 0]:

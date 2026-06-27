@@ -6,6 +6,8 @@ import skeliner as sk
 from matplotlib import pyplot as plt
 from scipy.spatial import ConvexHull
 
+from eyewire2_datajoint.utils import load_skel
+
 
 class VolumeBoundary:
     """
@@ -319,12 +321,6 @@ class HitsEdgeTemplate(dj.Computed):
     def tab_skel(self):
         pass
 
-    @staticmethod
-    def load_skel(path, target_unit='um'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        return skel
-
     @property
     def key_source(self):
         try:
@@ -353,7 +349,7 @@ class HitsEdgeTemplate(dj.Computed):
 
     def make(self, key):
         skel_file = (self.tab_skel & key).fetch1('skel_file')
-        skel = self.load_skel(skel_file, target_unit='um')
+        skel = load_skel(skel_file, target_unit='um')
         dendrite_tips = get_dendrite_tips(skel)
 
         boundary = self.get_volume_boundary()
@@ -381,7 +377,7 @@ class HitsEdgeTemplate(dj.Computed):
 
         skel_file = (self.tab_skel & key).fetch1('skel_file')
         print(skel_file)
-        skel = self.load_skel(skel_file, target_unit='um')
+        skel = load_skel(skel_file, target_unit='um')
 
         dendrite_tips = get_dendrite_tips(skel)
 

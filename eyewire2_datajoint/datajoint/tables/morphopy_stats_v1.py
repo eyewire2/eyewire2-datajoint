@@ -4,11 +4,10 @@ from abc import abstractmethod
 import datajoint as dj
 import numpy as np
 import pandas as pd
-import skeliner as sk
 from matplotlib import pyplot as plt
 from skeliner.plot import projection
 
-from eyewire2_datajoint.utils import load_morph
+from eyewire2_datajoint.utils import load_morph, load_skel
 
 
 class MorphoPyStatsTemplate(dj.Computed):
@@ -65,12 +64,6 @@ class MorphoPyStatsTemplate(dj.Computed):
         except (AttributeError, TypeError):
             pass
 
-    @staticmethod
-    def load_skel(path, target_unit='um'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        return skel
-
     def make(self, key, verbose: bool = False):
         skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
         post_has_axon = 0 if post_has_axon is None else post_has_axon
@@ -94,8 +87,8 @@ class MorphoPyStatsTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
         stats = (self & key).fetch1()
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        skel = self.load_skel(skel_file)
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel = load_skel(swc_file or skel_file)
         fig, ax = plt.subplots(1, 1, figsize=(6, 6))
         print(stats)
         projection(ax=ax, skel=skel, plane='xy', draw_edges=True, color_by='ntype')

@@ -6,12 +6,11 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import datajoint as dj
 import numpy as np
 import pywarper
-import skeliner as sk
 from IPython.core.display_functions import display
 from matplotlib import pyplot as plt
 from tqdm import tqdm
 
-from eyewire2_datajoint.utils import get_data_path, plot_skel, load_mesh, save_skel_to_npz
+from eyewire2_datajoint.utils import get_data_path, plot_skel, load_mesh, save_skel_to_npz, load_skel
 from eyewire2_datajoint.utils.finalize_skeleton import finalize_skel
 from eyewire2_datajoint.utils.postprocess import calibrate_radii,postprocess_axon, reroot_cellclass_based
 
@@ -40,6 +39,7 @@ class SkelFinalTemplate(dj.Computed):
         -> self.tab_warper
         ---
         skel_file = NULL: <filepath@skelfin>
+        swc_file = NULL: <filepath@skelfin>
         post_cellclass = NULL : varchar(8)  # Cellclass assumed during post-processing
         post_has_axon = NULL : tinyint  # Has Axon? 1 = True, 0 = False
         post_has_soma = NULL : tinyint  # Has Soma? 1 = True, 0 = False
@@ -103,12 +103,6 @@ class SkelFinalTemplate(dj.Computed):
             return self.tab_warper.proj() * self.tab_skel.proj()
         except (AttributeError, TypeError):
             pass
-
-    @staticmethod
-    def load_skel(path, target_unit='um'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        return skel
 
     @staticmethod
     def save_skel(skel_file, skel):
@@ -235,7 +229,7 @@ class SkelFinalTemplate(dj.Computed):
             cellclass = self.get_key_cellclass(key)
         ais_xyz_um = self.get_ais_xyz_um(key)
 
-        skel = self.load_skel(skel_file, target_unit='nm')
+        skel = load_skel(skel_file, target_unit='nm')
         mesh = load_mesh(mesh_file)
         if key["ds"] == 1:
             mesh.vertices = mesh.vertices[:, [2, 1, 0]]
@@ -277,6 +271,7 @@ class SkelFinalTemplate(dj.Computed):
         skel_flat_dir = os.path.join(location, warper_hash, skel_hash)
         os.makedirs(skel_flat_dir, exist_ok=True)
         skel_final_file = os.path.join(skel_flat_dir, f"{cell}.npz")
+        skel_final_swc_file = os.path.join(skel_flat_dir, f"{cell}.swc")
 
         skel_final = None
         if os.path.exists(skel_final_file) and exists != 'overwrite':
@@ -301,7 +296,10 @@ class SkelFinalTemplate(dj.Computed):
             self.save_skel(skel_final_file, skel_final)
 
         if skel_final is None:
-            skel_final = self.load_skel(skel_final_file, target_unit='um')
+            skel_final = load_skel(skel_final_file, target_unit='um')
+
+        if not os.path.exists(skel_final_swc_file) or exists == 'overwrite':
+            skel_final.to_swc(skel_final_swc_file, include_meta=True)
 
         post_info = skel_final.extra['postprocessing']
         post_cellclass = post_info["cellclass"]
@@ -314,6 +312,7 @@ class SkelFinalTemplate(dj.Computed):
         row = {
             **key,
             'skel_file': skel_final_file,
+            'swc_file': skel_final_swc_file,
             'post_cellclass': post_cellclass,
             'post_has_axon': int(post_has_axon) if post_has_axon is not None else None,
             'post_has_soma': int(post_has_soma) if post_has_soma is not None else None,
@@ -347,7 +346,7 @@ class SkelFinalTemplate(dj.Computed):
         if not os.path.exists(skel_file):
             raise FileNotFoundError(f"Skeleton file {skel_file} does not exist.")
 
-        skel = self.load_skel(skel_file, target_unit='nm')
+        skel = load_skel(skel_file, target_unit='nm')
         fig, axs = plot_skel(skel, title=str(cell), hlines=True, unit='um', scale=1e-3)
         if save:
             png_file = str(skel_file).replace('.npz', '.png')
@@ -380,7 +379,7 @@ class SkelFinalTemplate(dj.Computed):
             print(f"Calibrating radii for {key} ...")
 
         skel_post_file = (self & key).fetch1('skel_file')
-        skel_post = self.load_skel(skel_post_file, target_unit='nm')
+        skel_post = load_skel(skel_post_file, target_unit='nm')
 
         if skel_post.extra['postprocessing'] is None:
             skel_post.extra['postprocessing'] = dict()
@@ -446,7 +445,7 @@ class SkelFinalTemplate(dj.Computed):
             print(f"Axon post-processing for {key} ...")
 
         skel_post_file = (self & key).fetch1('skel_file')
-        skel_post = self.load_skel(skel_post_file, target_unit='um')
+        skel_post = load_skel(skel_post_file, target_unit='um')
 
         if skel_post.extra['postprocessing'] is None:
             skel_post.extra['postprocessing'] = dict()
@@ -501,7 +500,7 @@ class SkelFinalTemplate(dj.Computed):
             print(f"Rerooting cellclass-based for {key} ...")
 
         skel_post_file = (self & key).fetch1('skel_file')
-        skel_post = self.load_skel(skel_post_file, target_unit='um')
+        skel_post = load_skel(skel_post_file, target_unit='um')
 
         if skel_post.extra['postprocessing'] is None:
             skel_post.extra['postprocessing'] = dict()

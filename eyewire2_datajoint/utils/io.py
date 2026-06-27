@@ -278,6 +278,46 @@ def skel_to_df(
     return df
 
 
+def load_skel(path, target_unit='um', drop_axon=False, drop_dendrites=False, zlim=None):
+    """Load a skeleton from an .npz or .swc file with optional pruning.
+
+    Parameters
+    ----------
+    path : str or Path
+        Path to .npz or .swc skeleton file.
+    target_unit : str
+        Unit to convert to after loading (e.g. 'um', 'nm').
+    drop_axon : bool
+        Remove nodes with ntype==2 (axon).
+    drop_dendrites : bool
+        Remove nodes with ntype in {3, 4} (basal/apical dendrites).
+    zlim : tuple of (float, float) or None
+        If given, remove nodes outside [zmin, zmax] in the current unit.
+    """
+    path = Path(path)
+    if path.suffix == '.swc':
+        skel = sk.io.load_swc(path)
+    else:
+        skel = sk.io.load_npz(path)
+    skel.convert_unit(target_unit=target_unit)
+
+    nodes_to_remove = np.array([], dtype=int)
+    if drop_axon:
+        nodes_to_remove = np.union1d(nodes_to_remove, np.where(skel.ntype == 2)[0])
+    if drop_dendrites:
+        nodes_to_remove = np.union1d(
+            nodes_to_remove, np.where((skel.ntype == 3) | (skel.ntype == 4))[0])
+    if zlim is not None:
+        zmin, zmax = zlim
+        nodes_to_remove = np.union1d(
+            nodes_to_remove,
+            np.where((skel.nodes[:, 2] < zmin) | (skel.nodes[:, 2] > zmax))[0])
+    if len(nodes_to_remove) > 0:
+        skel.node2verts = None
+        sk.post.prune(skel=skel, kind="nodes", nodes=nodes_to_remove)
+    return skel
+
+
 def load_mesh(mesh_file: str | os.PathLike) -> Trimesh:
     """
     Load mesh from .obj or .obj.gz file, handling decompression if necessary.

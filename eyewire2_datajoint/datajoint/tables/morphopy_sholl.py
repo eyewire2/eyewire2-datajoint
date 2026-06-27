@@ -3,7 +3,6 @@ from abc import abstractmethod
 
 import datajoint as dj
 import numpy as np
-import skeliner as sk
 from matplotlib import pyplot as plt
 
 from eyewire2_datajoint.utils import load_morph
@@ -36,12 +35,6 @@ class MorphoPyShollTemplate(dj.Computed):
             return (self.tab_skel_final & "skel_file IS NOT NULL").proj()
         except (AttributeError, TypeError):
             pass
-
-    @staticmethod
-    def load_skel(path, target_unit='um'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        return skel
 
     def make(self, key, verbose: bool = False):
         skel_file = (self.tab_skel_final & key).fetch1('skel_file')

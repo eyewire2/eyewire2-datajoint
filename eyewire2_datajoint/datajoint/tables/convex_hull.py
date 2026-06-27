@@ -2,9 +2,11 @@ from abc import abstractmethod
 
 import datajoint as dj
 import numpy as np
-import skeliner as sk
 from matplotlib import pyplot as plt
 from scipy.spatial import ConvexHull
+from skeliner.plot import projection
+
+from eyewire2_datajoint.utils import load_skel
 
 
 class ConvexHullTemplate(dj.Computed):
@@ -37,25 +39,10 @@ class ConvexHullTemplate(dj.Computed):
         except (AttributeError, TypeError):
             pass
 
-    @staticmethod
-    def load_skel(path, target_unit='um', zlim=None):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-
-        if zlim is not None:
-            zmin, zmax = zlim
-            nodes_to_remove = np.where((skel.nodes[:, 2] < zmin) | (skel.nodes[:, 2] > zmax))[0]
-            sk.post.prune(
-                skel=skel,
-                kind="nodes",
-                nodes=nodes_to_remove
-            )
-        return skel
-
     def make(self, key, exists: str = 'error', verbose: bool = False):
-        skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
+        skel_file, swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file', 'post_has_axon')
         post_has_axon = 0 if post_has_axon is None else post_has_axon
-        skel = self.load_skel(skel_file, zlim=self._zlim)
+        skel = load_skel(swc_file or skel_file, zlim=self._zlim)
 
         if self._use_dendrites:
             mask = (skel.ntype == 3) | (skel.ntype == 4)
@@ -91,12 +78,12 @@ class ConvexHullTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
         hull_points = (self & key).fetch1('hull_points')
-        skel = self.load_skel(skel_file)
+        skel = load_skel(swc_file or skel_file)
 
         fig, ax = plt.subplots(1, 1, figsize=(6, 6))
-        sk.plot.projection(ax=ax, skel=skel, plane='xy', draw_edges=True)
+        projection(ax=ax, skel=skel, plane='xy', draw_edges=True)
         ax.plot(np.append(hull_points[:, 0], hull_points[0, 0]),
                 np.append(hull_points[:, 1], hull_points[0, 1]),
                 color='darkblue', marker='o', ls='-', lw=2, alpha=0.9, zorder=2, clip_on=False)

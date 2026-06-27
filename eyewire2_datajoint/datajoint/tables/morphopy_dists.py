@@ -2,11 +2,10 @@ from abc import abstractmethod
 
 import datajoint as dj
 import numpy as np
-import skeliner as sk
 from matplotlib import pyplot as plt
 from skeliner.plot import projection
 
-from eyewire2_datajoint.utils import load_morph
+from eyewire2_datajoint.utils import load_morph, load_skel
 
 
 class MorphoPyDistsTemplate(dj.Computed):
@@ -54,12 +53,6 @@ class MorphoPyDistsTemplate(dj.Computed):
         except (AttributeError, TypeError):
             pass
 
-    @staticmethod
-    def load_skel(path, target_unit='um'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        return skel
-
     def make(self, key, verbose: bool = False):
         skel_file = (self.tab_skel_final & key).fetch1('skel_file')
         morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
@@ -83,8 +76,8 @@ class MorphoPyDistsTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        skel = self.load_skel(skel_file, target_unit='um')
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel = load_skel(swc_file or skel_file, target_unit='um')
         fig, ax = plt.subplots(1, 1, figsize=(6, 6))
         projection(ax=ax, skel=skel, plane='xy', draw_edges=True, color_by='ntype')
         plt.show()

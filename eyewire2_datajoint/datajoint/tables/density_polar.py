@@ -2,10 +2,10 @@ from abc import abstractmethod
 
 import datajoint as dj
 import numpy as np
-import skeliner as sk
 from matplotlib import pyplot as plt
 from skeliner.plot import projection
 
+from eyewire2_datajoint.utils import load_skel
 from eyewire2_datajoint.utils.density_marginals import decompose_3d, reconstruct
 from eyewire2_datajoint.utils.xyz import get_xyz_profile, plot_polar_r_theta, plot_rz_density
 
@@ -63,25 +63,6 @@ class DensityPolarTemplate(dj.Computed):
         pass
 
     @staticmethod
-    def load_skel(path, target_unit='um', drop_axon=True, drop_dendrites=False):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        if drop_axon or drop_dendrites:
-            ntype_to_drop = []
-            if drop_axon:
-                ntype_to_drop.append(2)
-            if drop_dendrites:
-                ntype_to_drop.append(3)
-                ntype_to_drop.append(4)
-            sk.post.prune(
-                skel=skel,
-                kind="nodes",
-                nodes=np.where(np.isin(skel.ntype, ntype_to_drop))[0]
-            )
-            skel.node2verts = None
-        return skel
-
-    @staticmethod
     def _infer_r_scale(r_edges):
         r_diffs = np.diff(r_edges)
         if (r_diffs.max() - r_diffs.min()) / r_diffs.max() < 1e-3:
@@ -125,8 +106,8 @@ class DensityPolarTemplate(dj.Computed):
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
         
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        skel = self.load_skel(skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
             coordinate_system="polar", **polar_dens_kws)
@@ -144,7 +125,7 @@ class DensityPolarTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch("KEY"))
 
-        skel_file = (self.tab_skel_final & key).fetch1("skel_file")
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1("skel_file", "swc_file")
         polar_dens, polar_center_x_um, polar_center_y_um = (self & key).fetch1(
             "polar_dens", "polar_center_x_um", "polar_center_y_um")
 
@@ -152,7 +133,7 @@ class DensityPolarTemplate(dj.Computed):
                 self.tab_polar_dens_params & key
         ).fetch1("r_edges", "t_edges", "z_edges", "polar_dens_kws")
 
-        skel = self.load_skel(skel_file, target_unit="um", drop_axon=False)
+        skel = load_skel(swc_file or skel_file, target_unit="um", drop_axon=False)
 
         if r_scale == "auto":
             r_scale = self._infer_r_scale(r_edges)
@@ -233,8 +214,8 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
         
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        skel = self.load_skel(skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
 
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
@@ -289,7 +270,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         if key is None:
             key = np.random.choice(self.fetch("KEY"))
 
-        skel_file = (self.tab_skel_final & key).fetch1("skel_file")
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1("skel_file", "swc_file")
         (polar_dens_r, polar_dens_t, polar_dens_z,
          polar_dens_rt_res, polar_dens_rz_res, polar_dens_tz_res,
          polar_center_x_um, polar_center_y_um,
@@ -303,7 +284,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
             self.tab_polar_dens_params & key
         ).fetch1("r_edges", "t_edges", "z_edges", "polar_dens_kws")
 
-        skel = self.load_skel(skel_file, target_unit="um", drop_axon=True)
+        skel = load_skel(swc_file or skel_file, target_unit="um", drop_axon=True)
 
         if r_scale == "auto":
             r_scale = self._infer_r_scale(r_edges)
