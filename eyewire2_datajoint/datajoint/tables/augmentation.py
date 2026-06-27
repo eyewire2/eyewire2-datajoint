@@ -20,21 +20,21 @@ class AugmentParamsTemplate(dj.Manual):
     def definition(self):
         definition = f"""
         aug_id : tinyint unsigned
-        ew : tinyint unsigned  # eyewire id
+        ds : tinyint unsigned  # Dataset ID, 1 for Eyewire 1, 2 for Eyewire 2, 3 and higher for other datasets
         ---
-        rotation_max : float  # maximum +/- rotation angle in degrees. +/- 180 means full rotation
-        prob_hflip : float  # probability of flipping the skeleton horizontally
-        prob_vflip : float  # probability of flipping the skeleton vertically
-        xmin : float  # minimum x position in um
-        xmax : float  # maximum x position in um
-        ymin : float  # minimum y position in um
-        ymax : float  # maximum y position in um
-        xy_grid_size : float # Grid size, must match bounds and xy_prob.shape
-        xy_prob : mediumblob  # [ny, nx] probability distribution for position sampling in um spanning bounds. Within bin assume uniform distribution.
-        xy_zmax : mediumblob  # [ny, nx] maximum z-value to clip data
-        max_frac_removed: float  # maximum fraction of skeleton nodes that can be removed during augmentation
-        branch_drop_kws = NULL : mediumblob  # kws for dropping each branch
-        n_retries : int unsigned  # number of times to retry augmentation if max_frac_removed is exceeded
+        rotation_max : float32  # maximum +/- rotation angle in degrees. +/- 180 means full rotation
+        prob_hflip : float32  # probability of flipping the skeleton horizontally
+        prob_vflip : float32  # probability of flipping the skeleton vertically
+        xmin : float32  # minimum x position in um
+        xmax : float32  # maximum x position in um
+        ymin : float32  # minimum y position in um
+        ymax : float32  # maximum y position in um
+        xy_grid_size : float32 # Grid size, must match bounds and xy_prob.shape
+        xy_prob : <blob>  # [ny, nx] probability distribution for position sampling in um spanning bounds. Within bin assume uniform distribution.
+        xy_zmax : <blob>  # [ny, nx] maximum z-value to clip data
+        max_frac_removed: float32  # maximum fraction of skeleton nodes that can be removed during augmentation
+        branch_drop_kws = NULL : <blob>  # kws for dropping each branch
+        n_retries : int64  # number of times to retry augmentation if max_frac_removed is exceeded
         aug_hash: varchar(32)
         """
         return definition
@@ -45,7 +45,7 @@ class AugmentParamsTemplate(dj.Manual):
             xy_prob: np.ndarray,
             xy_zmax: np.ndarray,
             xy_grid_size: float,
-            ew,
+            ds,
             aug_id=1,
             rotation_max=180,
             prob_hflip=0.5,
@@ -85,7 +85,7 @@ class AugmentParamsTemplate(dj.Manual):
             )
 
         row = {
-            'ew': ew,
+            'ds': ds,
             'aug_id': aug_id,
             'rotation_max': rotation_max,
             'xmin': xmin,
@@ -143,9 +143,9 @@ class AugmentSeedTemplate(dj.Manual):
         definition = f"""
         -> self.tab_aug_params
         -> self.tab_skel_final
-        sample_id : int unsigned  # sample id
+        sample_id : int64  # sample id
         ---
-        sample_seed : int unsigned  # random seed for the sample
+        sample_seed : int64  # random seed for the sample
         """
         return definition
 
@@ -201,14 +201,14 @@ class AugmentSkelTemplate(dj.Computed):
         -> self.tab_aug_seed
         -> self.tab_skel_final
         ---
-        skel_file : varchar(255)  # augmented skeleton file
-        aug_frac_removed : float  # fraction of skeleton nodes removed during augmentation
-        aug_n_dropped : int unsigned  # number of branches dropped
-        aug_rotation : float  # rotation angle in degrees
+        skel_file : <filepath@swcaug>  # augmented skeleton file
+        aug_frac_removed : float32  # fraction of skeleton nodes removed during augmentation
+        aug_n_dropped : int64  # number of branches dropped
+        aug_rotation : float32  # rotation angle in degrees
         aug_hflip : tinyint unsigned  # whether the skeleton was flipped horizontally
         aug_vflip : tinyint unsigned  # whether the skeleton was flipped vertically
-        aug_x_pos : float  # x position in um
-        aug_y_pos : float  # y position in um
+        aug_x_pos : float32  # x position in um
+        aug_y_pos : float32  # y position in um
         """
         return definition
 
@@ -218,13 +218,13 @@ class AugmentSkelTemplate(dj.Computed):
             definition = f"""
             -> master
             ---
-            soma_x_um : float # XYZ world-space coordinates of the ellipsoid center.
-            soma_y_um : float
-            soma_z_um : float
-            soma_rad_a_um : float # Semi-axis lengths **sorted** as  a ≥ b ≥ c.
-            soma_rad_b_um : float
-            soma_rad_c_um : float
-            soma_rot : blob  # Right-handed rotation matrix whose *columns* are the principal axes expressed in world space.
+            soma_x_um : float32 # XYZ world-space coordinates of the ellipsoid center.
+            soma_y_um : float32
+            soma_z_um : float32
+            soma_rad_a_um : float32 # Semi-axis lengths **sorted** as  a ≥ b ≥ c.
+            soma_rad_b_um : float32
+            soma_rad_c_um : float32
+            soma_rot : <blob>  # Right-handed rotation matrix whose *columns* are the principal axes expressed in world space.
             """
             return definition
 
@@ -266,7 +266,7 @@ class AugmentSkelTemplate(dj.Computed):
             raise ValueError(f"Invalid value for exists: {exists}.")
 
         aug_hash = (self.tab_aug_params & key).fetch1('aug_hash')
-        cell, ew, skel_file = (self.tab_skel_final & key).fetch1('cell', 'ew', 'skel_file')
+        cell, ds, skel_file = (self.tab_skel_final & key).fetch1('cell', 'ds', 'skel_file')
 
         aug_params = (self.tab_aug_params & key).fetch1()
         xmin, xmax, ymin, ymax = aug_params['xmin'], aug_params['xmax'], aug_params['ymin'], aug_params['ymax']
@@ -283,7 +283,7 @@ class AugmentSkelTemplate(dj.Computed):
 
         sx, sy = (self.tab_skel_final.Soma & key).fetch1('soma_x_um', 'soma_y_um')
 
-        location = os.path.join(get_data_path(ew=ew), 'swc-aug')
+        location = os.path.join(get_data_path(ds=ds), 'swc-aug')
         if not os.path.isdir(location):
             raise FileNotFoundError(f"Data path {location} does not exist.")
 

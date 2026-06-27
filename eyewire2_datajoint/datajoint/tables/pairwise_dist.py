@@ -30,9 +30,9 @@ class HullOverlapTemplate(dj.Manual):
         -> self.tab_hull.proj(**dict(cell1="cell", hull_points1="hull_points"))
         -> self.tab_hull.proj(**dict(cell2="cell", hull_points2="hull_points"))
         ---
-        hulls_iou : float
-        hulls_inter : float
-        hulls_union : float
+        hulls_iou : float32
+        hulls_inter : float32
+        hulls_union : float32
         """
         return definition
 
@@ -474,9 +474,9 @@ class CrossHullOverlapTemplate(HullOverlapTemplate):
         warper_id : tinyint unsigned
         ew : tinyint unsigned
         ---
-        hulls_iou : float
-        hulls_inter : float
-        hulls_union : float
+        hulls_iou : float32
+        hulls_inter : float32
+        hulls_union : float32
         """
 
 
@@ -597,9 +597,9 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         warper_id : tinyint unsigned
         ew : tinyint unsigned
         ---
-        skel_frac_inside : float   # fraction of cell1 skeleton length inside cell2 hull
-        skel_length_inside : float # skeleton length inside hull (µm)
-        skel_length_total : float  # total cell1 skeleton length (µm)
+        skel_frac_inside : float32   # fraction of cell1 skeleton length inside cell2 hull
+        skel_length_inside : float32 # skeleton length inside hull (µm)
+        skel_length_total : float32  # total cell1 skeleton length (µm)
         """
 
     # ------------------------------------------------------------------

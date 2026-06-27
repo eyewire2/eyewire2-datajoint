@@ -27,11 +27,11 @@ class SupervoxelFromCoordTemplate(dj.Manual):
     @property
     def definition(self):
         return """
-        super_vox_id     : varchar(18)
+        super_vox_id     : bigint unsigned  # Neuroglancer supervoxel ID
         ---
-        seg_vox_x        : int unsigned
-        seg_vox_y        : int unsigned
-        seg_vox_z        : int unsigned
+        seg_vox_x        : int64
+        seg_vox_y        : int64
+        seg_vox_z        : int64
         """
 
     def insert_from_coord(
@@ -77,7 +77,7 @@ class SupervoxelFromCoordTemplate(dj.Manual):
                 )
 
             row = {
-                'super_vox_id': str(sv_id),
+                'super_vox_id': int(sv_id),
                 'seg_vox_x': int(vox[0]),
                 'seg_vox_y': int(vox[1]),
                 'seg_vox_z': int(vox[2]),
@@ -103,7 +103,7 @@ class SupervoxelListTemplate(dj.Manual):
     database = ""
 
     definition = """
-    super_vox_id : varchar(18)
+    super_vox_id : bigint unsigned  # Neuroglancer supervoxel ID
     """
 
 
@@ -133,7 +133,7 @@ class SupervoxelLineageTemplate(dj.Computed):
         return """
         -> self.tab_sv
         ---
-        current_root     : varchar(18)        # root ID at time of last fetch
+        current_root     : bigint unsigned     # root ID at time of last fetch
         fetched_at       : datetime           # UTC time of last successful fetch
         n_nodes          : smallint unsigned  # number of nodes in lineage at last fetch
         """
@@ -141,7 +141,7 @@ class SupervoxelLineageTemplate(dj.Computed):
     class Lineage(dj.Part):
         definition = """
         -> master
-        seg_id           : varchar(18)        # root ID (each edit creates a new one)
+        seg_id           : bigint unsigned     # root ID (each edit creates a new one)
         ---
         seg_timestamp    : datetime           # when this root ID was created
         """
@@ -169,13 +169,13 @@ class SupervoxelLineageTemplate(dj.Computed):
         """
         current_root = self._client.chunkedgraph.get_root_id(int(sv_id))
         graph = self._client.chunkedgraph.get_lineage_graph(current_root)
-        return str(current_root), graph['nodes']
+        return int(current_root), graph['nodes']
 
     @staticmethod
     def _node_to_row(key: dict, node: dict) -> dict:
         return {
             **key,
-            'seg_id': str(node['id']),
+            'seg_id': int(node['id']),
             'seg_timestamp': datetime.fromtimestamp(
                 node['timestamp'], tz=timezone.utc
             ),
@@ -258,7 +258,7 @@ class SupervoxelLineageTemplate(dj.Computed):
                 print(f"[update_lineage] CAVE fetch failed for sv {sv_id}: {e}")
                 continue
     
-            fresh_ids = {str(n['id']) for n in nodes}
+            fresh_ids = {int(n['id']) for n in nodes}
             stored_ids = set(
                 (self.Lineage & key).fetch('seg_id').tolist()
             )
@@ -277,7 +277,7 @@ class SupervoxelLineageTemplate(dj.Computed):
             new_rows = [
                 self._node_to_row(key, node)
                 for node in nodes
-                if str(node['id']) in new_ids
+                if int(node['id']) in new_ids
             ]
     
             # Atomic per key: insert any new part rows + refresh master diagnostics.

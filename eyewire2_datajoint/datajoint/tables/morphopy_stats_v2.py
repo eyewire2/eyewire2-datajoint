@@ -24,36 +24,36 @@ class MorphoPyStatsV2Template(dj.Computed):
             ---
             branch_points : int 
             tips : int
-            total_length : float
-            total_surface : float
-            total_volume : float
+            total_length : float32
+            total_surface : float32
+            total_volume : float32
             max_branch_order : int
-            tree_asymmetry : float
-            max_segment_path_length : float
-            median_intermediate_segment_pl : float
-            median_terminal_segment_pl : float
-            radius_median : float
-            radius_mean : float
-            radius_std : float
-            radius_q5 : float
-            radius_q95 : float
-            path_angle_median : float
-            path_angle_mean : float
-            path_angle_std : float
-            path_angle_q5 : float
-            path_angle_q95 : float
-            tortuosity_median : float
-            tortuosity_mean : float
-            tortuosity_std : float
-            tortuosity_q5 : float
-            tortuosity_q95 : float
-            branch_angle_median : float
-            branch_angle_mean : float
-            branch_angle_std : float
-            branch_angle_q5 : float
-            branch_angle_q95 : float
-            max_path_dist_to_soma = NULL : float
-            mean_soma_exit_angle = NULL : float
+            tree_asymmetry : float32
+            max_segment_path_length : float32
+            median_intermediate_segment_pl : float32
+            median_terminal_segment_pl : float32
+            radius_median : float32
+            radius_mean : float32
+            radius_std : float32
+            radius_q5 : float32
+            radius_q95 : float32
+            path_angle_median : float32
+            path_angle_mean : float32
+            path_angle_std : float32
+            path_angle_q5 : float32
+            path_angle_q95 : float32
+            tortuosity_median : float32
+            tortuosity_mean : float32
+            tortuosity_std : float32
+            tortuosity_q5 : float32
+            tortuosity_q95 : float32
+            branch_angle_median : float32
+            branch_angle_mean : float32
+            branch_angle_std : float32
+            branch_angle_q5 : float32
+            branch_angle_q95 : float32
+            max_path_dist_to_soma = NULL : float32
+            mean_soma_exit_angle = NULL : float32
             """
         return definition
 

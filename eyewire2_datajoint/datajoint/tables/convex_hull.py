@@ -18,10 +18,10 @@ class ConvexHullTemplate(dj.Computed):
         -> self.tab_skel_final
         post_has_axon : tinyint  # Has Axon? 1 = True, 0 = False
         ---
-        hull_perimeter : float  # perimeter of the convex hull in um
-        hull_area : float  # area of the convex hull in um^2
-        hull_diameter : float  # diameter of a circle with the same area
-        hull_points : blob  # vertices of the convex hull
+        hull_perimeter : float32  # perimeter of the convex hull in um
+        hull_area : float32  # area of the convex hull in um^2
+        hull_diameter : float32  # diameter of a circle with the same area
+        hull_points : <blob>  # vertices of the convex hull
         """
         return definition
 

@@ -30,15 +30,15 @@ class MorphoPyDistsTemplate(dj.Computed):
         definition = f"""
         -> self.tab_skel_final
         ---
-        branch_order : blob
-        strahler_order : blob
-        branch_angle : blob
-        path_angle : blob
-        root_angle : blob
-        thickness : blob
-        segment_length : blob
-        path_length : blob
-        radial_dist : blob
+        branch_order : <blob>
+        strahler_order : <blob>
+        branch_angle : <blob>
+        path_angle : <blob>
+        root_angle : <blob>
+        thickness : <blob>
+        segment_length : <blob>
+        path_length : <blob>
+        radial_dist : <blob>
         """
         return definition
 

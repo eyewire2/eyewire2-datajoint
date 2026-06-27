@@ -13,14 +13,14 @@ class LayerNameTemplate(dj.Computed):
         definition = f"""
         -> self.tab_z_dens
         ---
-        w_l1 : float  # weight for layer 1
-        w_l2 : float  # weight for layer 2
-        w_l3 : float  # weight for layer 3
-        w_l4 : float  # weight for layer 4
-        w_l5 : float  # weight for layer 5
-        w_l6 : float  # weight for layer 6
-        w_l7 : float  # weight for layer 7
-        w_l8 : float  # weight for layer 7
+        w_l1 : float32  # weight for layer 1
+        w_l2 : float32  # weight for layer 2
+        w_l3 : float32  # weight for layer 3
+        w_l4 : float32  # weight for layer 4
+        w_l5 : float32  # weight for layer 5
+        w_l6 : float32  # weight for layer 6
+        w_l7 : float32  # weight for layer 7
+        w_l8 : float32  # weight for layer 7
 
         layer_name : varchar(16)  # name of the layer based on the weights
         """

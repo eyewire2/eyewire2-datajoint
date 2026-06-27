@@ -18,7 +18,7 @@ class DensityXYZParamsTemplate(dj.Manual):
         definition = f"""
         xyz_dens_id : tinyint unsigned
         ---
-        xyz_dens_kws: longblob  # parameters for skeletonization
+        xyz_dens_kws: <blob>  # parameters for skeletonization
         """
         return definition
 
@@ -38,13 +38,13 @@ class DensityXYZTemplate(dj.Computed):
         -> self.tab_xyz_dens_params
         -> self.tab_skel_final
         ---
-        xyz_dens : blob  # XYZ density features
-        xmin : float
-        xmax : float
-        ymin : float
-        ymax : float
-        zmin : float
-        zmax : float
+        xyz_dens : <blob>  # XYZ density features
+        xmin : float32
+        xmax : float32
+        ymin : float32
+        ymax : float32
+        zmin : float32
+        zmax : float32
         """
         return definition
 
@@ -81,7 +81,7 @@ class DensityXYZTemplate(dj.Computed):
     def make(self, key, verbose: bool = False):
         xyz_dens_kws = (self.tab_xyz_dens_params & key).fetch1('xyz_dens_kws')
 
-        ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
+        ds, skel_file = (self.tab_skel_final & key).fetch1('ds', 'skel_file')
         skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
 
         edges = xyz_dens_kws.pop('edges')

@@ -23,23 +23,23 @@ class RibbonTemplate(dj.Manual):
 
         definition = """
         rb_id : varchar(31)  # ID of the ribbon, e.g. '72057594'
-        ew: tinyint unsigned     # Eyewire version
+        ds: tinyint unsigned     # Dataset ID, 1 for Eyewire 1, 2 for Eyewire 2, 3 and higher for other datasets
 
         ---
-        rb_centroid_x: float     # Centroid x pos in mirco meter 
-        rb_centroid_y: float     # Centroid y pos in mirco meter 
-        rb_centroid_z: float     # Centroid z pos in mirco meter 
-        rb_centroid_x_warped: float     # Centroid x pos in mirco meter warped
-        rb_centroid_y_warped: float     # Centroid y pos in mirco meter warped
-        rb_centroid_z_warped: float     # Centroid z pos in mirco meter warped
-        rb_bbox_min_x: float     # bbox min x pos in mirco meter 
-        rb_bbox_min_y: float     # bbox min y pos in mirco meter 
-        rb_bbox_min_z: float     # bbox min z pos in mirco meter 
-        rb_bbox_max_x: float     # bbox max x pos in mirco meter 
-        rb_bbox_max_y: float     # bbox max y pos in mirco meter 
-        rb_bbox_max_z: float     # bbox max z pos in mirco meter 
-        size: float              # ribbon size in mircro meter
-        region : enum('0', '1', '2', '3', '4', '01', '100')  # imaging field in which the ribbon is located, 100 means in no field 
+        rb_centroid_x: float32     # Centroid x pos in mirco meter
+        rb_centroid_y: float32     # Centroid y pos in mirco meter
+        rb_centroid_z: float32     # Centroid z pos in mirco meter
+        rb_centroid_x_warped: float32     # Centroid x pos in mirco meter warped
+        rb_centroid_y_warped: float32     # Centroid y pos in mirco meter warped
+        rb_centroid_z_warped: float32     # Centroid z pos in mirco meter warped
+        rb_bbox_min_x: float32     # bbox min x pos in mirco meter
+        rb_bbox_min_y: float32     # bbox min y pos in mirco meter
+        rb_bbox_min_z: float32     # bbox min z pos in mirco meter
+        rb_bbox_max_x: float32     # bbox max x pos in mirco meter
+        rb_bbox_max_y: float32     # bbox max y pos in mirco meter
+        rb_bbox_max_z: float32     # bbox max z pos in mirco meter
+        size: float32              # ribbon size in mircro meter
+        region : enum('0', '1', '2', '3', '4', '01', '100')  # imaging field in which the ribbon is located, 100 means in no field
         """
         return definition
     
@@ -259,12 +259,12 @@ class RibbonFinalTemplate(dj.Manual):
         ---
 
         rb_id : varchar(31)  # ID of the ribbon, e.g. '72057594'
-        ew: tinyint unsigned     # Eyewire version
+        ds: tinyint unsigned     # Dataset ID, 1 for Eyewire 1, 2 for Eyewire 2, 3 and higher for other datasets
 
         ---
-        rb_centroid_x_warped: float     # Centroid x pos in mirco meter warped
-        rb_centroid_y_warped: float     # Centroid y pos in mirco meter warped
-        rb_centroid_z_warped: float     # Centroid z pos in mirco meter warped
+        rb_centroid_x_warped: float32     # Centroid x pos in mirco meter warped
+        rb_centroid_y_warped: float32     # Centroid y pos in mirco meter warped
+        rb_centroid_z_warped: float32     # Centroid z pos in mirco meter warped
         """
         return definition
 

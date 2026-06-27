@@ -67,9 +67,9 @@ class ContactRibbonTemplate(dj.Computed):
         -> self.tab_contact
         ---
         num_ribbons      : int
-        ribbon_sites : mediumblob     # (N, 1) distance between ribbon centre and contact in nm
-        ribbon_distances_nm  : mediumblob      # (N, 1) distance between ribbon centre and contact in nm
-        ribbon_xyz_centers_nm : longblob      # (N, 3) closest ribbons contact site centres in nm, NaN if no match
+        ribbon_sites : <blob>     # (N, 1) distance between ribbon centre and contact in nm
+        ribbon_distances_nm  : <blob>      # (N, 1) distance between ribbon centre and contact in nm
+        ribbon_xyz_centers_nm : <blob>      # (N, 3) closest ribbons contact site centres in nm, NaN if no match
         """
 
     @property

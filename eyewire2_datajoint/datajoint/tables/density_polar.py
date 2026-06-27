@@ -18,10 +18,10 @@ class DensityPolarParamsTemplate(dj.Manual):
         definition = f"""
         polar_dens_id : tinyint unsigned
         ---
-        r_edges : blob
-        t_edges : blob
-        z_edges : blob
-        polar_dens_kws = NULL: longblob  # parameters for polar density computation
+        r_edges : <blob>
+        t_edges : <blob>
+        z_edges : <blob>
+        polar_dens_kws = NULL: <blob>  # parameters for polar density computation
         """
         return definition
 
@@ -46,9 +46,9 @@ class DensityPolarTemplate(dj.Computed):
         -> self.tab_polar_dens_params
         -> self.tab_skel_final
         ---
-        polar_dens : blob  # Polar (r, theta, z) density features
-        polar_center_x_um : float # x coordinate of the center used for polar conversion
-        polar_center_y_um : float # y coordinate of the center used for polar conversion
+        polar_dens : <blob>  # Polar (r, theta, z) density features
+        polar_center_x_um : float32 # x coordinate of the center used for polar conversion
+        polar_center_y_um : float32 # y coordinate of the center used for polar conversion
         """
         return definition
 
@@ -125,7 +125,7 @@ class DensityPolarTemplate(dj.Computed):
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
         
-        ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
         skel = self.load_skel(skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
@@ -208,18 +208,18 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         -> self.tab_polar_dens_params
         -> self.tab_skel_final
         ---
-        total_length : float  # Total dendritic length within the bounding box
-        polar_dens_r : blob  # 1d r-density (=normalized length per z-bin)
-        polar_dens_t : blob  # 1d t-density (=normalized length per z-bin)
-        polar_dens_z : blob  # 1d z-density (=normalized length per z-bin)
-        polar_dens_rt_res : blob  # 2d (r, t) density, as residuals from 1d marginals
-        polar_dens_rz_res : blob  # 2d (r, z) density, as residuals from 1d marginals
-        polar_dens_tz_res : blob  # 2d (t, z) density, as residuals from 1d marginals
-        var_expl_z1d : float  # R² of 3D histogram explained by z marginal alone (uniform in r, t)
-        var_expl_1d : float  # R² of 3D histogram explained by 1D marginals alone
-        var_expl_2d : float  # R² of 3D histogram explained by 1D + 2D marginals
-        polar_center_x_um : float # x coordinate of the center used for polar conversion
-        polar_center_y_um : float # y coordinate of the center used for polar conversion
+        total_length : float32  # Total dendritic length within the bounding box
+        polar_dens_r : <blob>  # 1d r-density (=normalized length per z-bin)
+        polar_dens_t : <blob>  # 1d t-density (=normalized length per z-bin)
+        polar_dens_z : <blob>  # 1d z-density (=normalized length per z-bin)
+        polar_dens_rt_res : <blob>  # 2d (r, t) density, as residuals from 1d marginals
+        polar_dens_rz_res : <blob>  # 2d (r, z) density, as residuals from 1d marginals
+        polar_dens_tz_res : <blob>  # 2d (t, z) density, as residuals from 1d marginals
+        var_expl_z1d : float32  # R² of 3D histogram explained by z marginal alone (uniform in r, t)
+        var_expl_1d : float32  # R² of 3D histogram explained by 1D marginals alone
+        var_expl_2d : float32  # R² of 3D histogram explained by 1D + 2D marginals
+        polar_center_x_um : float32 # x coordinate of the center used for polar conversion
+        polar_center_y_um : float32 # y coordinate of the center used for polar conversion
         """
         return definition
     
@@ -233,9 +233,9 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
         
-        ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
         skel = self.load_skel(skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
-        
+
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
             coordinate_system="polar", **polar_dens_kws)

@@ -19,7 +19,7 @@ class DensityXYParamsTemplate(dj.Manual):
         definition = f"""
         xy_dens_id : tinyint unsigned
         ---
-        xy_dens_kws: longblob  # parameters for skeletonization
+        xy_dens_kws: <blob>  # parameters for skeletonization
         """
         return definition
 
@@ -39,11 +39,11 @@ class DensityXYTemplate(dj.Computed):
         -> self.tab_xy_dens_params
         -> self.tab_skel_final
         ---
-        xy_dens : blob  # XY density features
-        xmin : float
-        xmax : float
-        ymin : float
-        ymax : float
+        xy_dens : <blob>  # XY density features
+        xmin : float32
+        xmax : float32
+        ymin : float32
+        ymax : float32
         """
         return definition
 
@@ -82,12 +82,12 @@ class DensityXYTemplate(dj.Computed):
 
         bin_size = xy_dens_kws.pop('bin_size', 10.)
 
-        ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
+        ds, skel_file = (self.tab_skel_final & key).fetch1('ds', 'skel_file')
         skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
 
         margin_bins = xy_dens_kws.pop('margin_bins', 1)
         blur_sigma = xy_dens_kws.pop('blur_sigma', 0)
-        bounds = get_bounds(ew)[:4]
+        bounds = get_bounds(ds)[:4]
 
         xy_dens, xmin, xmax, ymin, ymax = compute_density_xy(
             skel=skel,

@@ -17,11 +17,11 @@ class GaussXYTemplate(dj.Computed):
         definition = f"""
         -> self.tab_xy_dens
         ---
-        xy_gauss_fit : blob 
-        xy_gauss_qi : float  # quality index of the Gaussian fit
-        xy_gauss_area_um2 : float  # area of the Gaussian fit in um^2
-        xy_gauss_diameter_um : float  # diameter of the Gaussian fit in um
-        xy_gauss_log_axis_ratio : float  # log of the axis ratio of the Gaussian fit
+        xy_gauss_fit : <blob>
+        xy_gauss_qi : float32  # quality index of the Gaussian fit
+        xy_gauss_area_um2 : float32  # area of the Gaussian fit in um^2
+        xy_gauss_diameter_um : float32  # diameter of the Gaussian fit in um
+        xy_gauss_log_axis_ratio : float32  # log of the axis ratio of the Gaussian fit
         """
         return definition
 

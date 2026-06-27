@@ -18,25 +18,25 @@ class SpreadsheetTemplate(dj.Manual):
     def definition(self):
         definition = f"""
         spsh_id : tinyint unsigned auto_increment
-        ew: tinyint unsigned  # Eyewire version
+        ds: tinyint unsigned  # Dataset ID, 1 for Eyewire 1, 2 for Eyewire 2, 3 and higher for other datasets
         ---
         spsh_file: varchar(255)
         is_file: tinyint unsigned
-        col_dict: longblob
+        col_dict: <blob>
         time_stamp : timestamp  # Timestamp of when the Spreadsheet was added
         """
         return definition
 
-    def add1(self, ew: int, spsh_file: str, col_dict: dict, is_file: bool = True, spsh_id: int = None):
+    def add1(self, ds: int, spsh_file: str, col_dict: dict, is_file: bool = True, spsh_id: int = None):
         if is_file:
             if not os.path.isfile(spsh_file):
                 warnings.warn(f"Spreadsheet file {spsh_file} does not exist.")
             if not spsh_file.endswith('.csv'):
                 warnings.warn("Spreadsheet file must be a .csv file.")
-        if ew not in (1, 2):
-            raise ValueError("ew must be either 1 or 2")
+        if ds < 1 or ds > 255:
+            raise ValueError("ds must be between 1 and 255")
 
-        spsh_files = (self & {'ew': ew}).fetch('spsh_file')
+        spsh_files = (self & {'ds': ds}).fetch('spsh_file')
         if spsh_file in spsh_files:
             warnings.warn(f"Spreadsheet file {spsh_file} already exists.")
             return
@@ -45,7 +45,7 @@ class SpreadsheetTemplate(dj.Manual):
 
         self.insert1({
             'spsh_id': spsh_id,
-            'ew': ew,
+            'ds': ds,
             'spsh_file': spsh_file,
             'is_file': int(is_file),
             'col_dict': col_dict,
@@ -59,12 +59,12 @@ class SpreadsheetCellTemplate(dj.Computed):
     @property
     def definition(self):
         definition = f"""
-        cell : varchar(18)  # ID of the cell, e.g. '720575940550422693'
+        cell : bigint unsigned  # Neuroglancer segment ID
         -> self.tab_spreadsheet
         ---
         row = NULL : varchar(8)  # Index of the cell in the spreadsheet
         link = NULL : varchar(191)  # Link to the cell in the spreadsheet
-        nuc = NULL : varchar(18)  # ID of the nucleus, e.g. '720575940550422693'
+        nuc = NULL : bigint unsigned  # Neuroglancer segment ID of the nucleus
         status = NULL: varchar(31)  # Raw label from the spreadsheet
         status_alt = NULL: varchar(31)  # Raw label from the spreadsheet
         req_review = NULL: varchar(31)  # Review status from the spreadsheet
@@ -78,11 +78,11 @@ class SpreadsheetCellTemplate(dj.Computed):
         ew1type = NULL: varchar(31)  # Raw label from the spreadsheet
         ew1type_conf = NULL: varchar(8)  # Confidence in the ew1type label
         celltype_alt = NULL: varchar(63)  # Raw label from the spreadsheet
-        soma_annot_x_um = NULL : float
-        soma_annot_y_um = NULL : float
-        soma_annot_z_um = NULL : float
+        soma_annot_x_um = NULL : float32
+        soma_annot_y_um = NULL : float32
+        soma_annot_z_um = NULL : float32
         soma_layer= NULL : varchar(8)  # Layer of soma, e.g. GCL for dACs.
-        cutoff_severity = NULL : float # Severity of cutoff, if applicable
+        cutoff_severity = NULL : float32 # Severity of cutoff, if applicable
         """
         return definition
 
@@ -176,12 +176,11 @@ class SpreadsheetCellTemplate(dj.Computed):
 
         # Build result DataFrame — fix: broadcast scalar key dict across all rows
         result = pd.DataFrame([key] * len(df_filt), index=df_filt.index)
-        result['cell'] = df_filt[cell_col].astype(str)
+        result['cell'] = pd.to_numeric(df_filt[cell_col], errors='coerce').astype('Int64')
 
         # String fields: (db_col, col_key, max_len)
         string_fields = [
             ('row',           'row_col',           8),
-            ('nuc',           'nuc_col',           18),
             ('status',        'status_col',        31),
             ('status_alt',    'status_alt_col',    31),
             ('req_review',    'req_review_col',    31),
@@ -222,6 +221,9 @@ class SpreadsheetCellTemplate(dj.Computed):
         result['cutoff_severity'] = self._process_numeric_field(
             df_filt, col_dict, 'cutoff_severity_col', result['cell']
         )
+
+        nuc_series = self._process_numeric_field(df_filt, col_dict, 'nuc_col', result['cell'])
+        result['nuc'] = nuc_series.astype('Int64')
 
         return result.reset_index(drop=True)
 

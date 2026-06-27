@@ -743,9 +743,9 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
         ---
         n_seeds     : int           # contact seeds found from skeleton pair
         n_sites     : int           # contact sites after approximation
-        total_area  : float         # total contact area (µm²)
-        centers     : longblob      # (N, 3) contact site centres in nm
-        areas       : longblob      # (N,) contact site areas in µm²
+        total_area  : float32         # total contact area (µm²)
+        centers     : <blob>      # (N, 3) contact site centres in nm
+        areas       : <blob>      # (N,) contact site areas in µm²
         """
 
     def _add1_core(self, key, skel1, skel_file2, add_if_empty=True):
@@ -914,9 +914,9 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
         n_seeds     : int           # contact seeds found from skeleton pair
         n_sites_raw : int           # contact sites before quality filtering
         n_sites     : int           # contact sites after quality filtering
-        total_area  : float         # total contact area across filtered sites (µm²)
-        centers     : longblob      # (N, 3) contact site centres in nm  (filtered)
-        areas       : longblob      # (N,) contact site areas in nm²  (filtered)
+        total_area  : float32         # total contact area across filtered sites (µm²)
+        centers     : <blob>      # (N, 3) contact site centres in nm  (filtered)
+        areas       : <blob>      # (N,) contact site areas in nm²  (filtered)
         """
 
     def _filter_params(self):
@@ -1194,9 +1194,9 @@ class CrossContactSitesApproxTemplate(_CrossContactSitesBase, ContactSitesApprox
         ---
         n_seeds     : int           # contact seeds found from skeleton pair
         n_sites     : int           # contact sites after approximation
-        total_area  : float         # total contact area (µm²)
-        centers     : longblob      # (N, 3) contact site centres in nm
-        areas       : longblob      # (N,) contact site areas in µm²
+        total_area  : float32         # total contact area (µm²)
+        centers     : <blob>      # (N, 3) contact site centres in nm
+        areas       : <blob>      # (N,) contact site areas in µm²
         """
 
 
@@ -1245,7 +1245,7 @@ class CrossContactSitesMeshTemplate(_CrossContactSitesBase, ContactSitesMeshTemp
         n_seeds     : int           # contact seeds found from skeleton pair
         n_sites_raw : int           # contact sites before quality filtering
         n_sites     : int           # contact sites after quality filtering
-        total_area  : float         # total contact area across filtered sites (µm²)
-        centers     : longblob      # (N, 3) contact site centres in nm  (filtered)
-        areas       : longblob      # (N,) contact site areas in nm²  (filtered)
+        total_area  : float32         # total contact area across filtered sites (µm²)
+        centers     : <blob>      # (N, 3) contact site centres in nm  (filtered)
+        areas       : <blob>      # (N,) contact site areas in nm²  (filtered)
         """

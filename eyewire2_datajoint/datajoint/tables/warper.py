@@ -16,7 +16,7 @@ class WarperTemplate(dj.Manual):
         warper_id : tinyint unsigned
         ---
         pywarper_version: varchar(31)
-        warper_kws: longblob
+        warper_kws: <blob>
         warper_hash: varchar(32)
         """
         return definition

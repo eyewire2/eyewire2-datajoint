@@ -45,9 +45,9 @@ class CellCoordTemplate(dj.Computed):
         -> self.tab_mesh
         -> self.tab_skel
         ---
-        seg_vox_x        : int unsigned
-        seg_vox_y        : int unsigned
-        seg_vox_z        : int unsigned
+        seg_vox_x        : int64
+        seg_vox_y        : int64
+        seg_vox_z        : int64
         super_vox_id     : varchar(18)
         n_contours       : tinyint unsigned   # contour count at chosen z (1 = clean lumen)
         candidate_rank   : tinyint unsigned   # 0-indexed rank of first passing candidate

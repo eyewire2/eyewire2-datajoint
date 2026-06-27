@@ -20,7 +20,7 @@ class PercentilesZTemplate(dj.Computed):
         ---
         """
         for p in self._percentiles:
-            definition += f"perc_z_{p:03d} : float  # {p}th percentile\n"
+            definition += f"perc_z_{p:03d} : float32  # {p}th percentile\n"
 
         return definition
 

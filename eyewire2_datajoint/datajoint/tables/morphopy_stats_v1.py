@@ -23,33 +23,33 @@ class MorphoPyStatsTemplate(dj.Computed):
         post_has_axon : tinyint  # Has Axon? 1 = True, 0 = False
         ---
         branch_points : int 
-        width : float
-        depth : float
-        height : float
-        tips : float
+        width : float32
+        depth : float32
+        height : float32
+        tips : float32
         stems : int
-        total_length : float
-        avg_thickness : float
-        max_thickness : float
-        total_surface : float
-        total_volume : float
-        max_branch_order : float
-        max_path_angle : float
-        min_path_angle : float
-        median_path_angle : float
-        max_segment_path_length : float
-        median_intermediate_segment_pl : float
-        median_terminal_segment_pl : float
-        log_max_tortuosity : float
-        log_min_tortuosity : float
-        log_median_tortuosity : float
-        max_branch_angle : float
-        min_branch_angle : float
-        mean_branch_angle : float
+        total_length : float32
+        avg_thickness : float32
+        max_thickness : float32
+        total_surface : float32
+        total_volume : float32
+        max_branch_order : float32
+        max_path_angle : float32
+        min_path_angle : float32
+        median_path_angle : float32
+        max_segment_path_length : float32
+        median_intermediate_segment_pl : float32
+        median_terminal_segment_pl : float32
+        log_max_tortuosity : float32
+        log_min_tortuosity : float32
+        log_median_tortuosity : float32
+        max_branch_angle : float32
+        min_branch_angle : float32
+        mean_branch_angle : float32
         max_degree : int
-        tree_asymmetry : float
-        max_path_dist_to_soma = NULL : float
-        mean_soma_exit_angle = NULL : float
+        tree_asymmetry : float32
+        max_path_dist_to_soma = NULL : float32
+        mean_soma_exit_angle = NULL : float32
         """
         return definition
 

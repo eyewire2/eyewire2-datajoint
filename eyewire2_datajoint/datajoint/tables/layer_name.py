@@ -86,19 +86,19 @@ class LayerNameTemplate(dj.Computed):
         -> self.tab_z_dens
         ---
         layer_name : varchar(31)  # name of the layer based on the weights
-        w_l0 : float  # weight for layer 0 (non-IPL)
-        w_l1 : float  # weight for layer 1
-        w_l2 : float  # weight for layer 2
-        w_l3 : float  # weight for layer 3
-        w_l4 : float  # weight for layer 4
-        w_l5 : float  # weight for layer 5
-        w_l6 : float  # weight for layer 6
-        w_l7 : float  # weight for layer 7
-        w_l8 : float  # weight for layer 8
-        w_l9 : float  # weight for layer 9
-        w_lx : float  # weight for layer X (inner IPL / below L9)
-        w_ly : float  # weight for layer Y (below GCL)
-        w_lz : float  # weight for layer Z (below GCL)
+        w_l0 : float32  # weight for layer 0 (non-IPL)
+        w_l1 : float32  # weight for layer 1
+        w_l2 : float32  # weight for layer 2
+        w_l3 : float32  # weight for layer 3
+        w_l4 : float32  # weight for layer 4
+        w_l5 : float32  # weight for layer 5
+        w_l6 : float32  # weight for layer 6
+        w_l7 : float32  # weight for layer 7
+        w_l8 : float32  # weight for layer 8
+        w_l9 : float32  # weight for layer 9
+        w_lx : float32  # weight for layer X (inner IPL / below L9)
+        w_ly : float32  # weight for layer Y (below GCL)
+        w_lz : float32  # weight for layer Z (below GCL)
         """
         return definition
 

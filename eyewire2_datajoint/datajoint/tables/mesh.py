@@ -18,7 +18,7 @@ class MeshTemplate(dj.Computed):
         definition = f"""
         -> self.tab_cell
         ---
-        mesh_file : varchar(255)
+        mesh_file : <filepath@meshes>
         """
         return definition
 
@@ -76,15 +76,15 @@ class MeshTemplate(dj.Computed):
         return None
 
     def make(self, key, verbose=False, download_missing=True, compress=True):
-        cell, ew = (self.tab_cell & key).fetch1('cell', 'ew')
+        cell, ds = (self.tab_cell & key).fetch1('cell', 'ds')
 
-        location = os.path.join(get_data_path(ew=ew), 'mesh')
+        location = os.path.join(get_data_path(ds=ds), 'mesh')
         if not os.path.isdir(location):
             raise FileNotFoundError(f"Data path {location} does not exist.")
 
         mesh_file = os.path.join(location, f"{cell}.obj")
 
-        if ew == 2:
+        if ds == 2:
             existing = self._resolve_existing(mesh_file, compress)
             if existing is not None:
                 if verbose:
@@ -108,7 +108,7 @@ class MeshTemplate(dj.Computed):
                 return
         else:
             if not os.path.exists(mesh_file):
-                raise FileNotFoundError(f"Mesh file {mesh_file} does not exist for cell {cell} with ew {ew}")
+                raise FileNotFoundError(f"Mesh file {mesh_file} does not exist for cell {cell} with ds {ds}")
 
         self.insert1({
             **key,
@@ -132,10 +132,10 @@ class MeshTemplate(dj.Computed):
         """
         # Get keys to process
         if keys is None:
-            keys = ((self.key_source - self) & "ew=2").fetch('KEY')
+            keys = ((self.key_source - self) & "ds=2").fetch('KEY')
 
-        # Get location for ew=2
-        location = os.path.join(get_data_path(ew=2), 'mesh')
+        # Get location for ds=2
+        location = os.path.join(get_data_path(ds=2), 'mesh')
         if not os.path.isdir(location):
             raise FileNotFoundError(f"Data path {location} does not exist.")
 
@@ -195,7 +195,7 @@ class MeshTemplate(dj.Computed):
                 if verbose > 1:
                     print(f"Inserted {len(batch_inserts)} records into table")
 
-    def compress_existing(self, ew=2, n_workers=4, verbose=False):
+    def compress_existing(self, ds=2, n_workers=4, verbose=False):
         """
         Compress all previously downloaded uncompressed .obj mesh files to .obj.gz,
         and keep the table's mesh_file paths in sync.
@@ -206,15 +206,15 @@ class MeshTemplate(dj.Computed):
            them to `.obj.gz` in parallel. If both `<cell>.obj` and `<cell>.obj.gz`
            already exist, the stray `.obj` is removed.
 
-        2. Heal phase: find table rows for this `ew` whose mesh_file points to a
+        2. Heal phase: find table rows for this `ds` whose mesh_file points to a
            `.obj` and update them to the `.gz` path whenever the `.gz` exists on
            disk. This covers both freshly compressed files and orphaned rows from
            previously interrupted runs.
 
         Parameters
         ----------
-        ew : int, default=2
-            Which ew dataset to operate on.
+        ds : int, default=2
+            Which dataset to operate on.
         n_workers : int, default=4
             Number of worker processes for parallel compression.
         verbose : bool, default=False
@@ -226,7 +226,7 @@ class MeshTemplate(dj.Computed):
             {'compressed': int, 'reconciled': int, 'rows_updated': int,
              'errors': [(path, exception), ...]}
         """
-        location = os.path.join(get_data_path(ew=ew), 'mesh')
+        location = os.path.join(get_data_path(ds=ds), 'mesh')
         if not os.path.isdir(location):
             raise FileNotFoundError(f"Data path {location} does not exist.")
 
@@ -276,14 +276,14 @@ class MeshTemplate(dj.Computed):
         # Any row for this ew whose mesh_file ends in .obj and whose .gz sibling
         # now exists on disk should be updated. This catches both freshly
         # compressed files and orphans from prior interrupted runs.
-        obj_rows = (self & f"ew={ew}" & "mesh_file LIKE '%.obj'").fetch(as_dict=True)
+        obj_rows = (self & f"ds={ds}" & "mesh_file LIKE '%.obj'").fetch(as_dict=True)
 
         if verbose:
             print(f"Heal phase: checking {len(obj_rows)} rows with .obj paths")
 
         for row in obj_rows:
             old_path = row['mesh_file']
-            gz_path = old_path + '.gz'
+            gz_path = str(old_path) + '.gz'
             if os.path.exists(gz_path):
                 key = {k: v for k, v in row.items() if k != 'mesh_file'}
                 try:

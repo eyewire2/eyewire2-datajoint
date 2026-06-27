@@ -16,7 +16,7 @@ class JsonStateTemplate(dj.Computed):
         definition = f"""
         -> self.tab_spreadsheet_cell
         ---
-        json_file : varchar(255)
+        json_file : <filepath@json>
         """
         return definition
 
@@ -36,9 +36,9 @@ class JsonStateTemplate(dj.Computed):
         if not exists in {'accept', 'error', 'skip', 'overwrite'}:
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'accept', 'error', or 'skip'.")
 
-        cell, ew, row, link = (self.tab_spreadsheet_cell & key).fetch1('cell', 'ew', 'row', 'link')
+        cell, ds, row, link = (self.tab_spreadsheet_cell & key).fetch1('cell', 'ds', 'row', 'link')
 
-        location = os.path.join(get_data_path(ew=ew), 'json')
+        location = os.path.join(get_data_path(ds=ds), 'json')
         if not os.path.isdir(location):
             raise FileNotFoundError(f"Data path {location} does not exist.")
 
@@ -87,9 +87,9 @@ class JsonAnnotsTemplate(dj.Computed):
         n_cant_fix : int
         n_hits_edge : int
         n_ais : int
-        ais_x_um = null : float
-        ais_y_um = null : float
-        ais_z_um = null : float
+        ais_x_um = null : float32
+        ais_y_um = null : float32
+        ais_z_um = null : float32
         """
         return definition
 

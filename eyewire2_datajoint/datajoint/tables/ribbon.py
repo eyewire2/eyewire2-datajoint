@@ -17,24 +17,24 @@ class RibbonTemplate(dj.Manual):
     def definition(self):
 
         definition = """
-        rb_id :  int unsigned  # ID of the ribbon, e.g. '72057594'
-        ew: tinyint unsigned     # Eyewire version
+        rb_id :  int64  # ID of the ribbon, e.g. '72057594'
+        ds: tinyint unsigned     # Dataset ID, 1 for Eyewire 1, 2 for Eyewire 2, 3 and higher for other datasets
 
         ---
-        rb_centroid_x: float     # Centroid x pos in mirco meter 
-        rb_centroid_y: float     # Centroid y pos in mirco meter 
-        rb_centroid_z: float     # Centroid z pos in mirco meter 
-        rb_bbox_min_x: float     # bbox min x pos in mirco meter 
-        rb_bbox_min_y: float     # bbox min y pos in mirco meter 
-        rb_bbox_min_z: float     # bbox min z pos in mirco meter 
-        rb_bbox_max_x: float     # bbox max x pos in mirco meter 
-        rb_bbox_max_y: float     # bbox max y pos in mirco meter 
-        rb_bbox_max_z: float     # bbox max z pos in mirco meter 
-        size: float              # ribbon size in mircro meter
-        region : enum('0', '1', '2', '3', '4', '01', '100')  # imaging field in which the ribbon is located, 100 means in no field 
+        rb_centroid_x: float32     # Centroid x pos in mirco meter
+        rb_centroid_y: float32     # Centroid y pos in mirco meter
+        rb_centroid_z: float32     # Centroid z pos in mirco meter
+        rb_bbox_min_x: float32     # bbox min x pos in mirco meter
+        rb_bbox_min_y: float32     # bbox min y pos in mirco meter
+        rb_bbox_min_z: float32     # bbox min z pos in mirco meter
+        rb_bbox_max_x: float32     # bbox max x pos in mirco meter
+        rb_bbox_max_y: float32     # bbox max y pos in mirco meter
+        rb_bbox_max_z: float32     # bbox max z pos in mirco meter
+        size: float32              # ribbon size in mircro meter
+        region : enum('0', '1', '2', '3', '4', '01', '100')  # imaging field in which the ribbon is located, 100 means in no field
         """
         return definition
-    
+
 
     @staticmethod
     def prepare_check_columns(df):
@@ -142,13 +142,13 @@ class RibbonCellTemplate(dj.Manual):
         -> {self.tab_ribbon.__name__}
 
         ---
-        cell :  varchar(31)  # ID of the cell in which the ribbon is located, e.g. '720575940550422693'
-    
+        cell :  bigint unsigned  # Neuroglancer segment ID of the cell in which the ribbon is located
+
         """
         return definition
-    
 
-  
+
+
     def add(self, df):
         """
         Add RibbonCell to this schema from saved pickle file. It contains the segment ID initially associated to that ribbon. """
@@ -173,10 +173,10 @@ class RibbonCellUpdateTemplate(dj.Computed):
     def definition(self):
         definition = f"""
         -> {self.tab_ribbon.__name__}
-        timestamp : int unsigned # timestamp of the update 
+        timestamp : int64 # timestamp of the update
         ---
-        cell :  varchar(31) # ID of the cell in which the ribbon is located, e.g. '720575940550422693'
-    
+        cell :  bigint unsigned  # Neuroglancer segment ID of the cell in which the ribbon is located
+
         """
         return definition
     
@@ -235,9 +235,9 @@ class RibbonFinalTemplate(dj.Manual):
 
 
         ---
-        rb_centroid_x_warped: float     # Centroid x pos in mirco meter warped
-        rb_centroid_y_warped: float     # Centroid y pos in mirco meter warped
-        rb_centroid_z_warped: float     # Centroid z pos in mirco meter warped
+        rb_centroid_x_warped: float32     # Centroid x pos in mirco meter warped
+        rb_centroid_y_warped: float32     # Centroid y pos in mirco meter warped
+        rb_centroid_z_warped: float32     # Centroid z pos in mirco meter warped
         """
         return definition
 
@@ -347,7 +347,7 @@ class RibbonFinalTemplate(dj.Manual):
         
 
         # isolate relevant df
-        df = df[["rb_id","ew"]]  
+        df = df[["rb_id","ds"]]
             
         # add rewrite warped
         df["rb_centroid_x_warped"] = pd.Series(normalized_nodes[:,0], index=df.index)

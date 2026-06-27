@@ -23,7 +23,7 @@ class SkelParamsTemplate(dj.Lookup):
         skel_kws_id : tinyint unsigned
         ---
         skeliner_version: varchar(31)  # version of skeliner used for skeletonization
-        skel_kws: longblob  # parameters for skeletonization
+        skel_kws: <blob>  # parameters for skeletonization
         skel_hash: varchar(32)  # hash of the skel_kws for version control
         """
         return definition
@@ -48,7 +48,7 @@ class SkelTemplate(dj.Computed):
         -> self.tab_mesh
         -> self.tab_skel_params
         ---
-        skel_file : varchar(255)
+        skel_file : <filepath@skels>
         """
         return definition
 
@@ -89,11 +89,11 @@ class SkelTemplate(dj.Computed):
         if not exists in {'accept', 'error', 'skip', 'overwrite'}:
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'accept', 'error', or 'skip'.")
 
-        cell, ew = (self.tab_mesh.tab_cell & key).fetch1('cell', 'ew')
+        cell, ds = (self.tab_mesh.tab_cell & key).fetch1('cell', 'ds')
         mesh_file = (self.tab_mesh & key).fetch1('mesh_file')
         skel_hash = (self.tab_skel_params & key).fetch1('skel_hash')
 
-        location = os.path.join(get_data_path(ew=ew), 'swc')
+        location = os.path.join(get_data_path(ds=ds), 'swc')
         if not os.path.isdir(location):
             raise FileNotFoundError(f"Data path {location} does not exist.")
 
@@ -115,7 +115,7 @@ class SkelTemplate(dj.Computed):
                     warnings.warn(f"Skeliner version mismatch: expected {sk.__version__}, got {skeliner_version}.")
 
             if verbose:
-                print(f"Skeletonizing {cell} (ew{ew}) with parameters: {skel_kws}")
+                print(f"Skeletonizing {cell} (ds{ds}) with parameters: {skel_kws}")
 
             soma_annot_x_ums, soma_annot_y_ums, soma_annot_z_ums = (
                     self.tab_soma_annotated & key).fetch('soma_annot_x_um', 'soma_annot_y_um', 'soma_annot_z_um')
@@ -137,7 +137,7 @@ class SkelTemplate(dj.Computed):
 
             mesh = load_mesh(mesh_file)
 
-            if ew == 1:
+            if ds == 1:
                 mesh.vertices = mesh.vertices[:, [2, 1, 0]]
                 skel_kws['soma_init_guess_mode'] = 'min'
 
@@ -177,7 +177,7 @@ class SkelTemplate(dj.Computed):
 
         fig, axs = plot_skel(skel, title=str(cell), hlines=True, unit='um', scale=1e-3)
         if save:
-            png_file = skel_file.replace('.npz', '.png')
+            png_file = str(skel_file).replace('.npz', '.png')
             os.makedirs(os.path.dirname(png_file), exist_ok=True)
             fig.savefig(png_file)
 
@@ -187,7 +187,7 @@ class SkelTemplate(dj.Computed):
         if exists not in {'error', 'skip', 'overwrite'}:
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'error', 'skip', or 'overwrite'.")
         for key in tqdm(self.fetch('KEY')):
-            png_file = (self & key).fetch1('skel_file').replace('.npz', '.png')
+            png_file = str((self & key).fetch1('skel_file')).replace('.npz', '.png')
             if os.path.isfile(png_file):
                 if exists == 'skip':
                     continue

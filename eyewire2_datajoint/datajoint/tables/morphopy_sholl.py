@@ -21,7 +21,7 @@ class MorphoPyShollTemplate(dj.Computed):
         -> self.tab_skel_final
         ---
         sholl_profile_max : int
-        sholl_profile : blob 
+        sholl_profile : <blob>
         """
         return definition
 

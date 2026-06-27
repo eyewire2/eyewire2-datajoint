@@ -16,7 +16,7 @@ class DensityZParamsTemplate(dj.Manual):
         definition = f"""
         z_dens_id : tinyint unsigned
         ---
-        z_dens_kws: longblob  # parameters for skeletonization
+        z_dens_kws: <blob>  # parameters for skeletonization
         """
         return definition
 
@@ -36,9 +36,9 @@ class DensityZTemplate(dj.Computed):
         -> self.tab_z_dens_params
         -> self.tab_skel_final
         ---
-        z_dens : blob  # Z density features
-        zmin : float
-        zmax : float
+        z_dens : <blob>  # Z density features
+        zmin : float32
+        zmax : float32
         """
         return definition
 

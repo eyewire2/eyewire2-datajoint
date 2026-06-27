@@ -1,15 +1,15 @@
 import os
 
 
-def get_data_path(ew1=None, ew=None):
-    if ew is not None:
-        ew = int(ew)
+def get_data_path(ew1=None, ds=None):
+    if ds is not None:
+        ds = int(ds)
         if ew1 is not None:
-            raise ValueError("Specify either ew or ew1, not both.")
-        ew1 = ew == 1
+            raise ValueError("Specify either ds or ew1, not both.")
+        ew1 = ds == 1
     else:
         if ew1 is None:
-            raise ValueError("Specify either ew or ew1, not both.")
+            raise ValueError("Specify either ds or ew1, not both.")
 
     if ew1:
         server_path = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew1/"

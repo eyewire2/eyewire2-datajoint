@@ -39,7 +39,7 @@ class SkelFinalTemplate(dj.Computed):
         -> self.tab_skel
         -> self.tab_warper
         ---
-        skel_file = NULL: varchar(255)
+        skel_file = NULL: <filepath@skelfin>
         post_cellclass = NULL : varchar(8)  # Cellclass assumed during post-processing
         post_has_axon = NULL : tinyint  # Has Axon? 1 = True, 0 = False
         post_has_soma = NULL : tinyint  # Has Soma? 1 = True, 0 = False
@@ -52,13 +52,13 @@ class SkelFinalTemplate(dj.Computed):
             definition = f"""
             -> master
             ---
-            soma_x_um : float # XYZ world-space coordinates of the ellipsoid center.
-            soma_y_um : float
-            soma_z_um : float
-            soma_rad_a_um : float # Semi-axis lengths **sorted** as  a ≥ b ≥ c.
-            soma_rad_b_um : float
-            soma_rad_c_um : float
-            soma_rot : blob  # Right-handed rotation matrix whose *columns* are the principal axes expressed in world space.
+            soma_x_um : float32 # XYZ world-space coordinates of the ellipsoid center.
+            soma_y_um : float32
+            soma_z_um : float32
+            soma_rad_a_um : float32 # Semi-axis lengths **sorted** as  a ≥ b ≥ c.
+            soma_rad_b_um : float32
+            soma_rad_c_um : float32
+            soma_rot : <blob>  # Right-handed rotation matrix whose *columns* are the principal axes expressed in world space.
             """
             return definition
 
@@ -119,7 +119,7 @@ class SkelFinalTemplate(dj.Computed):
         if restr_cellclass is None:
             restr_cellclass = dict()
 
-        df = (self.tab_spsh_cell * (self & "skel_file IS NOT NULL").proj("post_cellclass")).fetch(format='frame')
+        df = (self.tab_spsh_cell * (self & "skel_file IS NOT NULL").proj("post_cellclass")).to_pandas()
 
         # Fetch all spreadsheet info once
         all_spreadsheet_infos = self.tab_spsh_cell.fetch(as_dict=True)
@@ -237,7 +237,7 @@ class SkelFinalTemplate(dj.Computed):
 
         skel = self.load_skel(skel_file, target_unit='nm')
         mesh = load_mesh(mesh_file)
-        if key["ew"] == 1:
+        if key["ds"] == 1:
             mesh.vertices = mesh.vertices[:, [2, 1, 0]]
 
         #if len(skel.nodes) < 30:
@@ -267,10 +267,10 @@ class SkelFinalTemplate(dj.Computed):
         skel_hash = (self.tab_skel.tab_skel_params & key).fetch1('skel_hash')
         warper_hash = (self.tab_warper & key).fetch1('warper_hash')
 
-        cell, ew, skel_file = (self.tab_skel & key).fetch1('cell', 'ew', 'skel_file')
+        cell, ds, skel_file = (self.tab_skel & key).fetch1('cell', 'ds', 'skel_file')
         mesh_file = (self.tab_mesh & key).fetch1('mesh_file')
 
-        location = os.path.join(get_data_path(ew=ew), 'swc-final')
+        location = os.path.join(get_data_path(ds=ds), 'swc-final')
         if not os.path.isdir(location):
             raise FileNotFoundError(f"Data path {location} does not exist.")
 
@@ -350,7 +350,7 @@ class SkelFinalTemplate(dj.Computed):
         skel = self.load_skel(skel_file, target_unit='nm')
         fig, axs = plot_skel(skel, title=str(cell), hlines=True, unit='um', scale=1e-3)
         if save:
-            png_file = skel_file.replace('.npz', '.png')
+            png_file = str(skel_file).replace('.npz', '.png')
             os.makedirs(os.path.dirname(png_file), exist_ok=True)
             fig.savefig(png_file)
 
@@ -360,7 +360,7 @@ class SkelFinalTemplate(dj.Computed):
         if exists not in {'error', 'skip', 'overwrite'}:
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'error', 'skip', or 'overwrite'.")
         for key in tqdm(self.fetch('KEY')):
-            png_file = (self & key).fetch1('skel_file').replace('.npz', '.png')
+            png_file = str((self & key).fetch1('skel_file')).replace('.npz', '.png')
             if os.path.isfile(png_file):
                 if exists == 'skip':
                     continue

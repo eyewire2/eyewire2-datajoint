@@ -19,9 +19,9 @@ class SplineZTemplate(dj.Computed):
         definition = f"""
         -> self.tab_z_dens
         ---
-        z_spline_coef : blob  # parameters of the fitted B-spline
-        z_spline_reconstr : blob  # reconstructed Z density from the B-spline fit
-        z_spline_qi : float  # quality index of the B-spline fit
+        z_spline_coef : <blob>  # parameters of the fitted B-spline
+        z_spline_reconstr : <blob>  # reconstructed Z density from the B-spline fit
+        z_spline_qi : float32  # quality index of the B-spline fit
         """
         return definition
 
