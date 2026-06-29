@@ -7,8 +7,8 @@ import numpy as np
 
 class SupervoxelFromCoordTemplate(dj.Manual):
     """
-    Manual table holding supervoxel IDs together with the voxel
-    coordinate they were looked up from.
+    Manual table holding supervoxel IDs.
+    Optionally, together with the voxel coordinate they were looked up from.
 
     Rows are inserted via `insert_from_coord(vox, ...)`, which queries
     the segmentation CloudVolume at `vox` to resolve the supervoxel ID.
@@ -29,9 +29,9 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         return """
         super_vox_id     : bigint unsigned  # Neuroglancer supervoxel ID
         ---
-        seg_vox_x        : int64
-        seg_vox_y        : int64
-        seg_vox_z        : int64
+        seg_vox_x = NULL : int64 # Optional coordinate of the voxel used to look up this supervoxel ID
+        seg_vox_y = NULL : int64
+        seg_vox_z = NULL : int64
         """
 
     def insert_from_coord(
@@ -94,17 +94,82 @@ class SupervoxelFromCoordTemplate(dj.Manual):
                 return None
             raise
 
-class SupervoxelListTemplate(dj.Manual):
-    """
-    Manual table holding a list of supervoxel IDs for which we want to
-    compute and track lineage. Subclass must set `database`.
-    """
+    def sync_from_spreadsheet(self, spreadsheet_row_tab,
+                              voxel_size_nm=(16, 16, 40), remove_stale=False):
+        """
+        Insert supervoxel lookup coordinates from SpreadsheetRow soma and nucleus annotations.
 
-    database = ""
+        Fetches stored µm coordinates, converts back to voxels, and calls
+        insert_from_coord() for each coordinate not already in the table.
 
-    definition = """
-    super_vox_id : bigint unsigned  # Neuroglancer supervoxel ID
-    """
+        Args:
+            spreadsheet_row_tab: SpreadsheetRow table instance (may be pre-restricted).
+            voxel_size_nm: (x, y, z) voxel sizes in nm; used for µm → voxel conversion.
+            remove_stale: If True, delete rows whose coords are no longer in the
+                spreadsheet (cascades to SupervoxelLineage — use with care).
+        """
+        import warnings
+
+        def _um_to_vox(um_x, um_y, um_z):
+            return (
+                round(um_x * 1000 / voxel_size_nm[0]),
+                round(um_y * 1000 / voxel_size_nm[1]),
+                round(um_z * 1000 / voxel_size_nm[2]),
+            )
+
+        target_coords = set()
+
+        soma = spreadsheet_row_tab.fetch(
+            'soma_annot_x_um', 'soma_annot_y_um', 'soma_annot_z_um', as_dict=True
+        )
+        for row in soma:
+            if row['soma_annot_x_um'] is not None:
+                target_coords.add(_um_to_vox(
+                    row['soma_annot_x_um'], row['soma_annot_y_um'], row['soma_annot_z_um']
+                ))
+
+        nuc = spreadsheet_row_tab.fetch(
+            'nuc_annot_x_um', 'nuc_annot_y_um', 'nuc_annot_z_um', as_dict=True
+        )
+        for row in nuc:
+            if row['nuc_annot_x_um'] is not None:
+                target_coords.add(_um_to_vox(
+                    row['nuc_annot_x_um'], row['nuc_annot_y_um'], row['nuc_annot_z_um']
+                ))
+
+        existing_coords = set(zip(*[
+            self.fetch('seg_vox_x').tolist(),
+            self.fetch('seg_vox_y').tolist(),
+            self.fetch('seg_vox_z').tolist(),
+        ])) if len(self) > 0 else set()
+
+        new_coords = target_coords - existing_coords
+        print(f"[sync_from_spreadsheet] {len(new_coords)} new coords to insert "
+              f"(total target={len(target_coords)}, existing={len(existing_coords)})")
+
+        n_inserted = 0
+        for coord in new_coords:
+            result = self.insert_from_coord(coord, skip_duplicates=True, suppress_errors=True)
+            if result is not None:
+                n_inserted += 1
+
+        print(f"[sync_from_spreadsheet] inserted {n_inserted} supervoxels")
+
+        if remove_stale:
+            stale_coords = existing_coords - target_coords
+            if stale_coords:
+                warnings.warn(
+                    f"[sync_from_spreadsheet] remove_stale=True: deleting {len(stale_coords)} "
+                    f"stale coord(s) — this cascades to SupervoxelLineage."
+                )
+                _safemode = dj.config.get('safemode', True)
+                dj.config['safemode'] = False
+                try:
+                    for x, y, z in stale_coords:
+                        (self & {'seg_vox_x': x, 'seg_vox_y': y, 'seg_vox_z': z}).delete()
+                finally:
+                    dj.config['safemode'] = _safemode
+                print(f"[sync_from_spreadsheet] deleted {len(stale_coords)} stale coord(s)")
 
 
 class SupervoxelLineageTemplate(dj.Computed):

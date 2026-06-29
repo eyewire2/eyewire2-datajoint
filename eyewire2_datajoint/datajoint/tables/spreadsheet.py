@@ -4,7 +4,6 @@ from abc import abstractmethod
 from datetime import datetime
 
 import datajoint as dj
-import numpy as np
 import pandas as pd
 from IPython.core.display_functions import display
 
@@ -57,12 +56,12 @@ class SpreadsheetTemplate(dj.Manual):
                     sheet_name: str = None, credentials_path: str = None):
         """
         Download a private Google Sheet to save_csv_path, update this table entry,
-        and optionally re-populate the SpreadsheetCell table.
+        and optionally re-populate the SpreadsheetRow table.
 
         On each call:
           1. Authenticate via gspread (OAuth2 by default; service account if credentials_path given)
           2. Download the sheet to save_csv_path (overwrites existing file)
-          3. Delete the existing (ds, spsh_id) entry if present (cascades to SpreadsheetCell)
+          3. Delete the existing (ds, spsh_id) entry if present (cascades to SpreadsheetRow)
           4. Re-insert via add1()
           5. If spsh_cell_tab is given, call spsh_cell_tab.populate({'ds': ds, 'spsh_id': spsh_id})
 
@@ -72,7 +71,7 @@ class SpreadsheetTemplate(dj.Manual):
             col_dict: Column mapping dict (same as used in add1()).
             spsh_id: Fixed integer ID for this spreadsheet entry.
             save_csv_path: Local path to write the CSV backup (overwritten each call).
-            spsh_cell_tab: SpreadsheetCell table instance to re-populate (optional).
+            spsh_cell_tab: SpreadsheetRow table instance to re-populate (optional).
             sheet_name: Worksheet name; None uses the first worksheet.
             credentials_path: Path to service-account JSON; None uses OAuth2 user flow.
         """
@@ -98,16 +97,16 @@ class SpreadsheetTemplate(dj.Manual):
             spsh_cell_tab.populate(key)
 
 
-class SpreadsheetCellTemplate(dj.Computed):
+class SpreadsheetRowTemplate(dj.Computed):
     database = ""
 
     @property
     def definition(self):
         definition = f"""
-        cell : bigint unsigned  # Neuroglancer segment ID
+        row : varchar(16)       # Row index from spreadsheet ("Index" column); stable across proofreading
         -> self.tab_spreadsheet
         ---
-        row = NULL : varchar(8)  # Index of the cell in the spreadsheet
+        cell = NULL : bigint unsigned  # Neuroglancer segment ID — may change during proofreading
         link = NULL : varchar(191)  # Link to the cell in the spreadsheet
         nuc = NULL : bigint unsigned  # Neuroglancer segment ID of the nucleus
         status = NULL: varchar(31)  # Raw label from the spreadsheet
@@ -119,15 +118,18 @@ class SpreadsheetCellTemplate(dj.Computed):
         celltype = NULL: varchar(63)  # Raw label from the spreadsheet
         celltype_conf = NULL: varchar(8)  # Confidence in the celltype label
         ew2type = NULL: varchar(31)  # Raw label from the spreadsheet
-        ew2type_conf = NULL: varchar(8)  # Confidence in the ew1type label
+        ew2type_conf = NULL: varchar(8)  # Confidence in the ew2type label
         ew1type = NULL: varchar(31)  # Raw label from the spreadsheet
         ew1type_conf = NULL: varchar(8)  # Confidence in the ew1type label
         celltype_alt = NULL: varchar(63)  # Raw label from the spreadsheet
         soma_annot_x_um = NULL : float32
         soma_annot_y_um = NULL : float32
         soma_annot_z_um = NULL : float32
-        soma_layer= NULL : varchar(8)  # Layer of soma, e.g. GCL for dACs.
-        cutoff_severity = NULL : float32 # Severity of cutoff, if applicable
+        soma_layer = NULL : varchar(8)  # Layer of soma, e.g. GCL for dACs.
+        nuc_annot_x_um = NULL : float32  # Nucleus coordinate in µm (from nuc_coords_col)
+        nuc_annot_y_um = NULL : float32
+        nuc_annot_z_um = NULL : float32
+        cutoff_severity = NULL : float32  # Severity of cutoff, if applicable
         """
         return definition
 
@@ -182,50 +184,71 @@ class SpreadsheetCellTemplate(dj.Computed):
         Returns:
             Processed DataFrame ready for insertion
         """
-        cell_col = col_dict['cell_col']
+        # --- Build row PK (stable identifier, not the segment ID) ---
+        row_col = col_dict.get('row_col')
+        if row_col and row_col in df.columns:
+            row_values = df[row_col].astype(str)
+        else:
+            # Fallback: 1-based positional index as string
+            row_values = pd.Series([str(i + 1) for i in range(len(df))], index=df.index)
 
-        # Validate and filter cell IDs
-        cell_ok = df[cell_col].apply(lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False)
+        row_null_mask = row_values.isin(NULL_STRINGS) | row_values.isnull()
+        if row_null_mask.any():
+            warnings.warn(f"{row_null_mask.sum()} rows have null row index and will be skipped.")
+        df = df[~row_null_mask].copy()
+        row_values = row_values[~row_null_mask]
 
-        if 'cell_fallback_col' in col_dict:
-            fallback_col = col_dict['cell_fallback_col']
-            fallback_ok = df.loc[~cell_ok, fallback_col].apply(
-                lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False
-            )
-            df.loc[~cell_ok & fallback_ok, cell_col] = df.loc[~cell_ok & fallback_ok, fallback_col]
-            cell_ok = df[cell_col].apply(lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False)
-
-        if np.any(~cell_ok):
-            invalid_ids = df[~cell_ok][cell_col].unique()
+        dup_mask = row_values.duplicated(keep=False)
+        if dup_mask.any():
+            dup_rows = row_values[dup_mask].unique()
             warnings.warn(
-                f"Some cell IDs do not have 18 characters. These rows will be ignored: {invalid_ids}"
+                f"n={len(dup_rows)} duplicate row indices found: {dup_rows}. Keeping first occurrence."
             )
+            keep_mask = ~row_values.duplicated(keep='first')
+            df = df[keep_mask].copy()
+            row_values = row_values[keep_mask]
 
-        df_filt = df[(df[cell_col].notnull()) & cell_ok].copy()
-        print(f"Filtered to {df_filt.shape[0]} valid rows.")
+        print(f"Processing {df.shape[0]} rows from spreadsheet.")
 
-        # Handle duplicates
-        dup_mask = df_filt.duplicated(subset=[cell_col], keep=False)
-        if np.any(dup_mask):
-            dup_cells = df_filt[dup_mask][cell_col].unique()
-            warnings.warn(
-                f"n={len(dup_cells)} duplicate cells found in spreadsheet: {dup_cells}. "
-                f"Keeping first occurrence."
-            )
-            df_filt = df_filt.drop_duplicates(subset=[cell_col], keep='first')
-
-        print(f"After removing duplicates, {df_filt.shape[0]} rows remain.")
-
-        if df_filt.shape[0] == 0:
+        if df.shape[0] == 0:
             return pd.DataFrame()
 
-        # Build result DataFrame — fix: broadcast scalar key dict across all rows
-        result = pd.DataFrame([key] * len(df_filt), index=df_filt.index)
-        result['cell'] = pd.to_numeric(df_filt[cell_col], errors='coerce').astype('Int64')
+        # --- Handle cell IDs (now nullable — segment IDs change during proofreading) ---
+        cell_col = col_dict.get('cell_col')
+        if cell_col and cell_col in df.columns:
+            cell_ok = df[cell_col].apply(
+                lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False
+            )
+
+            if 'cell_fallback_col' in col_dict:
+                fallback_col = col_dict['cell_fallback_col']
+                if fallback_col in df.columns:
+                    fallback_ok = df.loc[~cell_ok, fallback_col].apply(
+                        lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False
+                    )
+                    df.loc[~cell_ok & fallback_ok, cell_col] = df.loc[~cell_ok & fallback_ok, fallback_col]
+                    cell_ok = df[cell_col].apply(
+                        lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False
+                    )
+
+            if (~cell_ok).any():
+                invalid_ids = df[~cell_ok][cell_col].unique()
+                warnings.warn(
+                    f"{(~cell_ok).sum()} rows have invalid/missing cell IDs; storing as NULL. "
+                    f"Values: {invalid_ids}"
+                )
+
+            cell_series = pd.to_numeric(df[cell_col].where(cell_ok), errors='coerce').astype('Int64')
+        else:
+            cell_series = pd.Series([pd.NA] * len(df), index=df.index, dtype='Int64')
+
+        # --- Build result DataFrame ---
+        result = pd.DataFrame([key] * len(df), index=df.index)
+        result['row'] = row_values.values
+        result['cell'] = cell_series
 
         # String fields: (db_col, col_key, max_len)
         string_fields = [
-            ('row',           'row_col',           8),
             ('status',        'status_col',        31),
             ('status_alt',    'status_alt_col',    31),
             ('req_review',    'req_review_col',    31),
@@ -241,7 +264,7 @@ class SpreadsheetCellTemplate(dj.Computed):
 
         for db_col, col_key, max_len in string_fields:
             result[db_col] = self._process_string_field(
-                df_filt, col_dict, col_key, max_len, result['cell']
+                df, col_dict, col_key, max_len, row_values
             )
 
         # Enum fields: (db_col, col_key, allowed_values)
@@ -253,21 +276,26 @@ class SpreadsheetCellTemplate(dj.Computed):
 
         for db_col, col_key, allowed_values in enum_fields:
             result[db_col] = self._process_enum_field(
-                df_filt, col_dict, col_key, allowed_values, result['cell']
+                df, col_dict, col_key, allowed_values, row_values
             )
 
-        result['link'] = self._process_link_field(df_filt, col_dict, result['cell'])
+        result['link'] = self._process_link_field(df, col_dict, row_values)
 
-        soma_cols = self._process_soma_field(df_filt, col_dict, result['cell'])
-        result['soma_annot_x_um'] = soma_cols['soma_annot_x_um']
-        result['soma_annot_y_um'] = soma_cols['soma_annot_y_um']
-        result['soma_annot_z_um'] = soma_cols['soma_annot_z_um']
+        soma_coords = self._process_coord_field(df, col_dict, row_values, coord_key='soma_col')
+        result['soma_annot_x_um'] = soma_coords['x_um']
+        result['soma_annot_y_um'] = soma_coords['y_um']
+        result['soma_annot_z_um'] = soma_coords['z_um']
+
+        nuc_coords = self._process_coord_field(df, col_dict, row_values, coord_key='nuc_coords_col')
+        result['nuc_annot_x_um'] = nuc_coords['x_um']
+        result['nuc_annot_y_um'] = nuc_coords['y_um']
+        result['nuc_annot_z_um'] = nuc_coords['z_um']
 
         result['cutoff_severity'] = self._process_numeric_field(
-            df_filt, col_dict, 'cutoff_severity_col', result['cell']
+            df, col_dict, 'cutoff_severity_col', row_values
         )
 
-        nuc_series = self._process_numeric_field(df_filt, col_dict, 'nuc_col', result['cell'])
+        nuc_series = self._process_numeric_field(df, col_dict, 'nuc_col', row_values)
         result['nuc'] = nuc_series.astype('Int64')
 
         return result.reset_index(drop=True)
@@ -292,40 +320,40 @@ class SpreadsheetCellTemplate(dj.Computed):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _process_string_field(df, col_dict, col_key, max_len, cell_ids):
+    def _process_string_field(df, col_dict, col_key, max_len, row_ids):
         """Vectorized processing of optional string fields."""
-        col_name = SpreadsheetCellTemplate._get_col(df, col_dict, col_key)
+        col_name = SpreadsheetRowTemplate._get_col(df, col_dict, col_key)
         if col_name is None:
             return pd.Series([None] * len(df), index=df.index)
 
-        result = SpreadsheetCellTemplate._nullify_null_strings(df[col_name].astype(str))
+        result = SpreadsheetRowTemplate._nullify_null_strings(df[col_name].astype(str))
 
         if max_len:
             long_mask = result.notnull() & (result.str.len() > max_len)
             if long_mask.any():
-                for cell, value in zip(cell_ids[long_mask], result[long_mask]):
+                for row, value in zip(row_ids[long_mask], result[long_mask]):
                     warnings.warn(
                         f"Value '{value}' in {col_key} exceeds maximum length of {max_len}. "
-                        f"Truncating for cell {cell}."
+                        f"Truncating for row {row}."
                     )
                 result[long_mask] = result[long_mask].str[:max_len]
 
         return result
 
     @staticmethod
-    def _process_enum_field(df, col_dict, col_key, allowed_values, cell_ids):
+    def _process_enum_field(df, col_dict, col_key, allowed_values, row_ids):
         """Vectorized processing of enum fields with validation."""
-        col_name = SpreadsheetCellTemplate._get_col(df, col_dict, col_key)
+        col_name = SpreadsheetRowTemplate._get_col(df, col_dict, col_key)
         if col_name is None:
             return pd.Series([None] * len(df), index=df.index)
 
-        result = SpreadsheetCellTemplate._nullify_null_strings(df[col_name].astype(str))
+        result = SpreadsheetRowTemplate._nullify_null_strings(df[col_name].astype(str))
 
         invalid_mask = result.notnull() & ~result.isin(allowed_values)
         if invalid_mask.any():
-            for cell, value in zip(cell_ids[invalid_mask], result[invalid_mask]):
+            for row, value in zip(row_ids[invalid_mask], result[invalid_mask]):
                 warnings.warn(
-                    f"Unexpected value '{value}' for {col_key} in cell {cell}. "
+                    f"Unexpected value '{value}' for {col_key} in row {row}. "
                     f"Expected one of {allowed_values}. Setting to None."
                 )
             result[invalid_mask] = None
@@ -333,13 +361,13 @@ class SpreadsheetCellTemplate(dj.Computed):
         return result
 
     @staticmethod
-    def _process_link_field(df, col_dict, cell_ids):
+    def _process_link_field(df, col_dict, row_ids):
         """Processing of link field with length and format validation."""
-        col_name = SpreadsheetCellTemplate._get_col(df, col_dict, 'link_col')
+        col_name = SpreadsheetRowTemplate._get_col(df, col_dict, 'link_col')
         if col_name is None:
             return pd.Series([None] * len(df), index=df.index)
 
-        result = SpreadsheetCellTemplate._nullify_null_strings(df[col_name].astype(str))
+        result = SpreadsheetRowTemplate._nullify_null_strings(df[col_name].astype(str))
 
         long_mask = result.notnull() & (result.str.len() > 191)
         if long_mask.any():
@@ -350,56 +378,62 @@ class SpreadsheetCellTemplate(dj.Computed):
         is_spelunker = result.str.startswith('https://spelunker.cave-explorer.org/').eq(True)
         bad_format_mask = is_http & ~is_spelunker
         if bad_format_mask.any():
-            for cell, link in zip(cell_ids[bad_format_mask], result[bad_format_mask]):
-                warnings.warn(f"Unexpected link format for cell {cell}: {link}")
+            for row, link in zip(row_ids[bad_format_mask], result[bad_format_mask]):
+                warnings.warn(f"Unexpected link format for row {row}: {link}")
 
         return result
 
     @staticmethod
-    def _process_soma_field(df, col_dict, cell_ids):
-        """Processing of soma coordinate fields (parse + voxel-to-micron conversion)."""
+    def _process_coord_field(df, col_dict, row_ids, coord_key='soma_col'):
+        """Processing of XYZ coordinate fields (parse + voxel-to-micron conversion).
+
+        Args:
+            coord_key: col_dict key for the coordinate column (e.g. 'soma_col', 'nuc_coords_col').
+
+        Returns:
+            DataFrame with columns 'x_um', 'y_um', 'z_um'.
+        """
         result = pd.DataFrame({
-            'soma_annot_x_um': [None] * len(df),
-            'soma_annot_y_um': [None] * len(df),
-            'soma_annot_z_um': [None] * len(df),
+            'x_um': [None] * len(df),
+            'y_um': [None] * len(df),
+            'z_um': [None] * len(df),
         }, index=df.index)
 
-        col_name = SpreadsheetCellTemplate._get_col(df, col_dict, 'soma_col')
+        col_name = SpreadsheetRowTemplate._get_col(df, col_dict, coord_key)
         if col_name is None:
             return result
 
-        soma_raw = SpreadsheetCellTemplate._nullify_null_strings(df[col_name].astype(str))
-        valid_mask = soma_raw.notnull()
+        coord_raw = SpreadsheetRowTemplate._nullify_null_strings(df[col_name].astype(str))
+        valid_mask = coord_raw.notnull()
 
         for idx in df.index[valid_mask]:
             try:
-                x, y, z = SpreadsheetCellTemplate.infer_soma_xyz(soma_raw.loc[idx])
-                result.loc[idx, 'soma_annot_x_um'] = x
-                result.loc[idx, 'soma_annot_y_um'] = y
-                result.loc[idx, 'soma_annot_z_um'] = z
+                x, y, z = SpreadsheetRowTemplate.infer_xyz_um(coord_raw.loc[idx])
+                result.loc[idx, 'x_um'] = x
+                result.loc[idx, 'y_um'] = y
+                result.loc[idx, 'z_um'] = z
             except Exception as e:
                 warnings.warn(
-                    f"Failed to parse soma coordinates for cell {cell_ids.loc[idx]}: {e}"
+                    f"Failed to parse coords for row {row_ids.loc[idx]} ({coord_key}): {e}"
                 )
 
         return result
 
     @staticmethod
-    def _process_numeric_field(df, col_dict, col_key, cell_ids):
+    def _process_numeric_field(df, col_dict, col_key, row_ids):
         """Vectorized processing of numeric fields using pd.to_numeric."""
-        col_name = SpreadsheetCellTemplate._get_col(df, col_dict, col_key)
+        col_name = SpreadsheetRowTemplate._get_col(df, col_dict, col_key)
         if col_name is None:
             return pd.Series([None] * len(df), index=df.index, dtype='float64')
 
         result = pd.to_numeric(df[col_name], errors='coerce')
 
-        # Warn on values that were present but failed to convert
-        original = SpreadsheetCellTemplate._nullify_null_strings(df[col_name].astype(str))
+        original = SpreadsheetRowTemplate._nullify_null_strings(df[col_name].astype(str))
         failed_mask = original.notnull() & result.isna()
         if failed_mask.any():
-            for cell, val in zip(cell_ids[failed_mask], df[col_name][failed_mask]):
+            for row, val in zip(row_ids[failed_mask], df[col_name][failed_mask]):
                 warnings.warn(
-                    f"Could not convert {col_key} to float for cell {cell}: {val}"
+                    f"Could not convert {col_key} to float for row {row}: {val}"
                 )
 
         return result
@@ -409,30 +443,32 @@ class SpreadsheetCellTemplate(dj.Computed):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def infer_soma_xyz(soma_raw, voxel_size_nm=(16, 16, 40)):
+    def infer_xyz_um(coord_raw, voxel_size_nm=(16, 16, 40)):
         """
-        Parse soma coordinates from raw string and convert from voxels to micrometers.
+        Parse XYZ voxel coordinates from a comma-separated string and convert to micrometers.
 
         Args:
-            soma_raw: Comma-separated string of voxel coordinates (e.g., '1000,2000,3000')
+            coord_raw: Comma-separated string of voxel coordinates (e.g., '1000,2000,3000')
             voxel_size_nm: Tuple of (x, y, z) voxel sizes in nanometers
 
         Returns:
-            Tuple of (soma_x_um, soma_y_um, soma_z_um)
-
-        Raises:
-            ValueError: If soma_raw cannot be parsed
+            Tuple of (x_um, y_um, z_um)
         """
         try:
-            soma_x_voxel, soma_y_voxel, soma_z_voxel = soma_raw.split(',')
-            soma_x_voxel = float(soma_x_voxel)
-            soma_y_voxel = float(soma_y_voxel)
-            soma_z_voxel = float(soma_z_voxel)
+            x_vox, y_vox, z_vox = coord_raw.split(',')
+            x_vox = float(x_vox)
+            y_vox = float(y_vox)
+            z_vox = float(z_vox)
         except (ValueError, AttributeError) as e:
-            raise ValueError(f'Failed to parse soma coordinates from "{soma_raw}"') from e
+            raise ValueError(f'Failed to parse coordinates from "{coord_raw}"') from e
 
-        soma_x_um = (soma_x_voxel / 1000.0) * voxel_size_nm[0]
-        soma_y_um = (soma_y_voxel / 1000.0) * voxel_size_nm[1]
-        soma_z_um = (soma_z_voxel / 1000.0) * voxel_size_nm[2]
+        x_um = (x_vox / 1000.0) * voxel_size_nm[0]
+        y_um = (y_vox / 1000.0) * voxel_size_nm[1]
+        z_um = (z_vox / 1000.0) * voxel_size_nm[2]
 
-        return soma_x_um, soma_y_um, soma_z_um
+        return x_um, y_um, z_um
+
+    @staticmethod
+    def infer_soma_xyz(soma_raw, voxel_size_nm=(16, 16, 40)):
+        """Alias for backward compatibility."""
+        return SpreadsheetRowTemplate.infer_xyz_um(soma_raw, voxel_size_nm)

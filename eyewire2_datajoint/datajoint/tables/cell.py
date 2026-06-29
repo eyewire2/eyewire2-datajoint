@@ -40,7 +40,7 @@ class CellTemplate(dj.Manual):
         Returns the number of newly inserted rows.
         """
         import numpy as np
-        cells = np.unique((spreadsheet_cell_tab & {'ds': ds}).fetch('cell'))
+        cells = np.unique((spreadsheet_cell_tab & {'ds': ds} & 'cell IS NOT NULL').fetch('cell'))
         rows = [{'cell': int(c), 'ds': ds} for c in cells]
         before = len(self & {'ds': ds})
         self.insert(rows, skip_duplicates=True)

@@ -31,7 +31,7 @@ class Spreadsheet(tables.SpreadsheetTemplate):
 
 
 @morph_schema
-class SpreadsheetCell(tables.SpreadsheetCellTemplate):
+class SpreadsheetCell(tables.SpreadsheetRowTemplate):
     tab_spreadsheet = Spreadsheet
 
 
@@ -53,14 +53,14 @@ class Mesh(tables.MeshTemplate):
 
 
 @morph_schema
-class SupervoxelFromCoord(tables.SupervoxelFromCoordTemplate):
+class Supervoxel(tables.SupervoxelFromCoordTemplate):
     _cv = cv
 
 
 @morph_schema
 class SupervoxelLineage(tables.SupervoxelLineageTemplate):
     _client = cave_client
-    tab_sv = SupervoxelFromCoord
+    tab_sv = Supervoxel
 
     class Lineage(tables.SupervoxelLineageTemplate.Lineage):
         pass

@@ -23,7 +23,7 @@ from .sac import SACTemplate
 from .skel import SkelParamsTemplate, SkelTemplate
 from .skel_final import SkelFinalTemplate
 from .spline_z import SplineZTemplate
-from .spreadsheet import SpreadsheetTemplate, SpreadsheetCellTemplate
+from .spreadsheet import SpreadsheetTemplate, SpreadsheetRowTemplate
 from .surface import SACSurfaceTemplate
 from .warper import WarperTemplate
 from .coord import CellCoordTemplate
@@ -31,5 +31,5 @@ from .ribbon_counts import RibbonCountsTemplate
 from .contact_area import ContactSitesApproxTemplate, ContactSitesMeshTemplate
 from .contact_area import CrossContactSitesApproxTemplate, CrossContactSitesMeshTemplate
 from .contact_ribbons import ContactRibbonTemplate
-from .supervoxel import SupervoxelListTemplate, SupervoxelLineageTemplate, SupervoxelFromCoordTemplate
+from .supervoxel import SupervoxelFromCoordTemplate, SupervoxelLineageTemplate
 from .layer_name import LayerNameTemplate

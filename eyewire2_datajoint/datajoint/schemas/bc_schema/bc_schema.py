@@ -1,7 +1,6 @@
 import datajoint as dj
 import numpy as np
 
-import eyewire2_datajoint.datajoint.tables.pairwise_dist
 from eyewire2_datajoint.datajoint import tables
 from eyewire2_datajoint.utils.lazy_client import LazyCaveClient, LazyCloudVolume
 
@@ -32,7 +31,7 @@ class Spreadsheet(tables.SpreadsheetTemplate):
 
 
 @bc_schema
-class SpreadsheetCell(tables.SpreadsheetCellTemplate):
+class SpreadsheetCell(tables.SpreadsheetRowTemplate):
     tab_spreadsheet = Spreadsheet
 
 
@@ -115,14 +114,14 @@ class AxonStemCoord(tables.CellCoordTemplate):
 
 
 @bc_schema
-class SupervoxelList(tables.SupervoxelListTemplate):
-    pass
+class Supervoxel(tables.SupervoxelFromCoordTemplate):
+    _cv = cv
 
 
 @bc_schema
 class SupervoxelLineage(tables.SupervoxelLineageTemplate):
     _client = cave_client
-    tab_sv = SupervoxelList
+    tab_sv = Supervoxel
 
     class Lineage(tables.SupervoxelLineageTemplate.Lineage):
         pass
