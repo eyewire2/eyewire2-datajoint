@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 import datajoint as dj
 import numpy as np
+import pandas as pd
 
 
 class SupervoxelFromCoordTemplate(dj.Manual):
@@ -21,17 +22,19 @@ class SupervoxelFromCoordTemplate(dj.Manual):
     database = ""
 
     # --- subclass configuration -----------------------------------------
-    _cv = None  # cloudvolume.CloudVolume instance — set in subclass
+    _cv = None           # cloudvolume.CloudVolume instance — set in subclass
+    _sv_cache_csv = None  # optional path to a CSV cache of (x,y,z)->sv_id mappings
     # --------------------------------------------------------------------
 
     @property
     def definition(self):
         return """
-        super_vox_id     : bigint unsigned  # Neuroglancer supervoxel ID
+        seg_vox_x        : int64  # Voxel coordinate used to look up the supervoxel ID
+        seg_vox_y        : int64
+        seg_vox_z        : int64
         ---
-        seg_vox_x = NULL : int64 # Optional coordinate of the voxel used to look up this supervoxel ID
-        seg_vox_y = NULL : int64
-        seg_vox_z = NULL : int64
+        super_vox_id = NULL : int64       # Neuroglancer supervoxel ID; NULL if lookup failed
+        error_msg = NULL    : varchar(255) # Error message if lookup failed
         """
 
     def insert_from_coord(
@@ -41,100 +44,156 @@ class SupervoxelFromCoordTemplate(dj.Manual):
             skip_duplicates: bool = False,
             verbose: bool = False,
     ):
+        vox = np.asarray(vox).astype(int)
+        if vox.shape != (3,):
+            raise ValueError(f"vox must be a length-3 coordinate, got shape {vox.shape}")
+
+        coord_key = {'seg_vox_x': int(vox[0]), 'seg_vox_y': int(vox[1]), 'seg_vox_z': int(vox[2])}
+
+        # Coord is the PK — skip the expensive CV lookup if already known (success or failure).
+        if len(self & coord_key) > 0:
+            if skip_duplicates:
+                if verbose:
+                    print(f"[insert_from_coord] skipping duplicate coord {vox.tolist()}")
+                return None
+            raise dj.errors.DuplicateError(f"Row with coord {vox.tolist()} already exists.")
+
         try:
-            vox = np.asarray(vox).astype(int)
-            if vox.shape != (3,):
-                raise ValueError(
-                    f"vox must be a length-3 coordinate, got shape {vox.shape}"
-                )
-
-            # Check for coordinate-based duplicate before the expensive CV lookup.
-            # Note: multiple supervoxel IDs could theoretically share the same coord
-            # (if rows were inserted via different paths), so we use len() rather
-            # than assuming a unique index on coords.
-            coord_exists = len(
-                self & {
-                    'seg_vox_x': int(vox[0]),
-                    'seg_vox_y': int(vox[1]),
-                    'seg_vox_z': int(vox[2]),
-                }
-            ) > 0
-
-            if coord_exists:
-                if skip_duplicates:
-                    if verbose:
-                        print(f"[insert_from_coord] skipping duplicate coord {vox.tolist()}")
-                    return None
-                raise dj.errors.DuplicateError(
-                    f"Row with coord {vox.tolist()} already exists."
-                )
-
             sv_id = self._cv[vox[0], vox[1], vox[2]].item()
             if sv_id == 0:
                 raise ValueError(
-                    f"Supervoxel ID is 0 at voxel {vox.tolist()} — "
-                    f"outside segmentation"
+                    f"Supervoxel ID is 0 at voxel {vox.tolist()} — outside segmentation"
                 )
 
-            row = {
-                'super_vox_id': int(sv_id),
-                'seg_vox_x': int(vox[0]),
-                'seg_vox_y': int(vox[1]),
-                'seg_vox_z': int(vox[2]),
-            }
+            row = {**coord_key, 'super_vox_id': int(sv_id)}
             if verbose:
                 print(f"[insert_from_coord] {row}")
-
             self.insert1(row, skip_duplicates=skip_duplicates)
             return row
 
         except Exception as e:
             if suppress_errors:
                 print(f"[insert_from_coord] failed for vox {vox}: {e}")
+                self.insert1({**coord_key, 'error_msg': str(e)[:255]}, skip_duplicates=True)
                 return None
             raise
 
-    def sync_from_spreadsheet(self, spreadsheet_row_tab,
-                              voxel_size_nm=(16, 16, 40), remove_stale=False):
+    # --- CSV cache helpers -----------------------------------------------
+
+    def export_csv(self, path=None):
+        """Append new rows from this table to the CSV cache (never overwrites).
+
+        Rows already present in the CSV (matched by coord PK) are skipped.
+        Both successful lookups and recorded failures are exported.
+        Creates the file if it does not yet exist.
+
+        Args:
+            path: Destination path. Falls back to self._sv_cache_csv if None.
+        """
+        import os
+        path = path or self._sv_cache_csv
+        if path is None:
+            raise ValueError("No path provided and _sv_cache_csv is not set on this table.")
+
+        cols = ['seg_vox_x', 'seg_vox_y', 'seg_vox_z', 'super_vox_id', 'error_msg']
+        df_table = pd.DataFrame(self.fetch(as_dict=True))[cols]
+
+        if os.path.isfile(path):
+            df_existing = pd.read_csv(path)
+            existing_coords = set(zip(
+                df_existing['seg_vox_x'].astype(int),
+                df_existing['seg_vox_y'].astype(int),
+                df_existing['seg_vox_z'].astype(int),
+            ))
+            table_coords = list(zip(
+                df_table['seg_vox_x'].astype(int),
+                df_table['seg_vox_y'].astype(int),
+                df_table['seg_vox_z'].astype(int),
+            ))
+            df_new = df_table[[c not in existing_coords for c in table_coords]]
+            if df_new.empty:
+                print(f"[export_csv] nothing new to append ({len(df_existing)} rows already in {path})")
+                return
+            df_new.to_csv(path, mode='a', header=False, index=False)
+            print(f"[export_csv] appended {len(df_new)} new rows to {path} "
+                  f"(total now {len(df_existing) + len(df_new)})")
+        else:
+            df_table.to_csv(path, index=False)
+            print(f"[export_csv] created {path} with {len(df_table)} rows")
+
+    def _load_csv_cache(self, path=None) -> dict:
+        """Load CSV cache as {(x, y, z): sv_id | None}.
+
+        None means the coord was previously tried and failed permanently.
+        Returns {} if the file is absent.
+        """
+        path = path or self._sv_cache_csv
+        if not path:
+            return {}
+        try:
+            df = pd.read_csv(path)
+        except FileNotFoundError:
+            return {}
+        df = df.dropna(subset=['seg_vox_x', 'seg_vox_y', 'seg_vox_z'])
+        cache = {}
+        for x, y, z, sv_id in zip(
+            df['seg_vox_x'].astype(int),
+            df['seg_vox_y'].astype(int),
+            df['seg_vox_z'].astype(int),
+            df['super_vox_id'],
+        ):
+            cache[(x, y, z)] = None if pd.isna(sv_id) else int(sv_id)
+        n_ok = sum(v is not None for v in cache.values())
+        print(f"[_load_csv_cache] loaded {len(cache)} entries from {path} "
+              f"({n_ok} successful, {len(cache) - n_ok} failed)")
+        return cache
+
+    # --------------------------------------------------------------------
+
+    def sync_from_spreadsheet(self, ds: int, spsh_id: int, spreadsheet_cell_tab,
+                              remove_stale=False) -> int:
         """
         Insert supervoxel lookup coordinates from SpreadsheetRow soma and nucleus annotations.
 
-        Fetches stored µm coordinates, converts back to voxels, and calls
-        insert_from_coord() for each coordinate not already in the table.
+        Fetches stored voxel coordinates and calls insert_from_coord() for each
+        coordinate not already in the table.
 
         Args:
-            spreadsheet_row_tab: SpreadsheetRow table instance (may be pre-restricted).
-            voxel_size_nm: (x, y, z) voxel sizes in nm; used for µm → voxel conversion.
+            ds: Dataset ID.
+            spsh_id: Spreadsheet ID.
+            spreadsheet_cell_tab: SpreadsheetRow table class (unrestricted; restricted
+                internally to ds/spsh_id).
             remove_stale: If True, delete rows whose coords are no longer in the
                 spreadsheet (cascades to SupervoxelLineage — use with care).
+
+        Returns:
+            Number of newly inserted supervoxel rows.
         """
         import warnings
-
-        def _um_to_vox(um_x, um_y, um_z):
-            return (
-                round(um_x * 1000 / voxel_size_nm[0]),
-                round(um_y * 1000 / voxel_size_nm[1]),
-                round(um_z * 1000 / voxel_size_nm[2]),
-            )
+        spreadsheet_row_tab = spreadsheet_cell_tab & {'ds': ds, 'spsh_id': spsh_id}
 
         target_coords = set()
 
         soma = spreadsheet_row_tab.fetch(
-            'soma_annot_x_um', 'soma_annot_y_um', 'soma_annot_z_um', as_dict=True
+            'soma_annot_x_vox', 'soma_annot_y_vox', 'soma_annot_z_vox', as_dict=True
         )
         for row in soma:
-            if row['soma_annot_x_um'] is not None:
-                target_coords.add(_um_to_vox(
-                    row['soma_annot_x_um'], row['soma_annot_y_um'], row['soma_annot_z_um']
+            if row['soma_annot_x_vox'] is not None:
+                target_coords.add((
+                    int(row['soma_annot_x_vox']),
+                    int(row['soma_annot_y_vox']),
+                    int(row['soma_annot_z_vox']),
                 ))
 
         nuc = spreadsheet_row_tab.fetch(
-            'nuc_annot_x_um', 'nuc_annot_y_um', 'nuc_annot_z_um', as_dict=True
+            'nuc_annot_x_vox', 'nuc_annot_y_vox', 'nuc_annot_z_vox', as_dict=True
         )
         for row in nuc:
-            if row['nuc_annot_x_um'] is not None:
-                target_coords.add(_um_to_vox(
-                    row['nuc_annot_x_um'], row['nuc_annot_y_um'], row['nuc_annot_z_um']
+            if row['nuc_annot_x_vox'] is not None:
+                target_coords.add((
+                    int(row['nuc_annot_x_vox']),
+                    int(row['nuc_annot_y_vox']),
+                    int(row['nuc_annot_z_vox']),
                 ))
 
         existing_coords = set(zip(*[
@@ -147,13 +206,28 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         print(f"[sync_from_spreadsheet] {len(new_coords)} new coords to insert "
               f"(total target={len(target_coords)}, existing={len(existing_coords)})")
 
+        csv_cache = self._load_csv_cache()
         n_inserted = 0
+        n_failed = 0
         for coord in new_coords:
-            result = self.insert_from_coord(coord, skip_duplicates=True, suppress_errors=True)
-            if result is not None:
-                n_inserted += 1
+            if coord in csv_cache:
+                sv_id = csv_cache[coord]
+                row = {'seg_vox_x': coord[0], 'seg_vox_y': coord[1], 'seg_vox_z': coord[2]}
+                if sv_id is None:
+                    n_failed += 1  # known failure — re-record without hitting _cv
+                else:
+                    row['super_vox_id'] = sv_id
+                    n_inserted += 1
+                self.insert1(row, skip_duplicates=True)
+            else:
+                result = self.insert_from_coord(coord, skip_duplicates=True, suppress_errors=True)
+                if result is not None:
+                    n_inserted += 1
+                else:
+                    n_failed += 1
 
-        print(f"[sync_from_spreadsheet] inserted {n_inserted} supervoxels")
+        print(f"[sync_from_spreadsheet] inserted {n_inserted} supervoxels, "
+              f"{n_failed} failed/skipped")
 
         if remove_stale:
             stale_coords = existing_coords - target_coords
@@ -170,6 +244,8 @@ class SupervoxelFromCoordTemplate(dj.Manual):
                 finally:
                     dj.config['safemode'] = _safemode
                 print(f"[sync_from_spreadsheet] deleted {len(stale_coords)} stale coord(s)")
+
+        return n_inserted
 
 
 class SupervoxelLineageTemplate(dj.Computed):
@@ -190,23 +266,24 @@ class SupervoxelLineageTemplate(dj.Computed):
     database = ""
 
     # --- subclass configuration -----------------------------------------
-    _client = None  # CAVEclient instance — set in subclass
+    _client = None           # CAVEclient instance — set in subclass
+    _lineage_cache_csv = None  # optional path to a CSV cache of lineage data
     # --------------------------------------------------------------------
 
     @property
     def definition(self):
         return """
-        -> self.tab_sv
+        super_vox_id     : int64     # Neuroglancer supervoxel ID
         ---
-        current_root     : bigint unsigned     # root ID at time of last fetch
-        fetched_at       : datetime           # UTC time of last successful fetch
-        n_nodes          : smallint unsigned  # number of nodes in lineage at last fetch
+        current_root     : int64     # root ID at time of last fetch
+        fetched_at       : datetime  # UTC time of last successful fetch
+        n_nodes          : int16     # number of nodes in lineage at last fetch
         """
 
     class Lineage(dj.Part):
         definition = """
         -> master
-        seg_id           : bigint unsigned     # root ID (each edit creates a new one)
+        seg_id           : int64     # root ID (each edit creates a new one)
         ---
         seg_timestamp    : datetime           # when this root ID was created
         """
@@ -219,7 +296,7 @@ class SupervoxelLineageTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return self.tab_sv.proj()
+            return (self.tab_sv & 'super_vox_id IS NOT NULL').proj('super_vox_id')  # type: ignore[operator]
         except (AttributeError, TypeError):
             pass
 
@@ -249,10 +326,10 @@ class SupervoxelLineageTemplate(dj.Computed):
     # --- main entry point ------------------------------------------------
 
     def make(self, key, verbose=False):
-        if verbose:
-            print(f"Fetching lineage for supervoxel {key['super_vox_id']}")
-
         sv_id = key['super_vox_id']
+        if verbose:
+            print(f"Fetching lineage for supervoxel {sv_id}")
+
         current_root, nodes = self._fetch_lineage(sv_id)
 
         master_row = {
@@ -265,6 +342,147 @@ class SupervoxelLineageTemplate(dj.Computed):
 
         self.insert1(master_row)
         self.Lineage().insert(rows=lineage_rows)
+
+    # --- CSV cache helpers -----------------------------------------------
+
+    def export_csv(self, path=None, source=None):
+        """Append new lineage entries to the CSV cache (never overwrites).
+
+        One row per lineage node; master fields (current_root, fetched_at) are
+        repeated on each row. Deduplication key: (super_vox_id, seg_id).
+        Creates the file if it does not yet exist.
+
+        Args:
+            path: Destination path. Falls back to self._lineage_cache_csv if None.
+            source: Optional DataJoint table/expression with a super_vox_id attribute.
+                If given, only entries whose super_vox_id is in source are exported.
+        """
+        import os
+        path = path or self._lineage_cache_csv
+        if path is None:
+            raise ValueError("No path provided and _lineage_cache_csv is not set on this table.")
+
+        export_cols = ['super_vox_id', 'current_root', 'fetched_at', 'seg_id', 'seg_timestamp']
+
+        df_master = pd.DataFrame(self.fetch(as_dict=True))
+        if df_master.empty:
+            print("[export_csv] no rows to export")
+            return
+        df_nodes = pd.DataFrame(self.Lineage().fetch(as_dict=True))
+        if df_nodes.empty:
+            print("[export_csv] no lineage nodes to export")
+            return
+        df = df_master[['super_vox_id', 'current_root', 'fetched_at']].merge(
+            df_nodes[['super_vox_id', 'seg_id', 'seg_timestamp']], on='super_vox_id'
+        )[export_cols]
+
+        if source is not None:
+            source_ids = set(source.fetch('super_vox_id').tolist())
+            df = df[df['super_vox_id'].isin(source_ids)]
+            if df.empty:
+                print("[export_csv] no matching rows for the given source — nothing to export")
+                return
+
+        if os.path.isfile(path):
+            df_existing = pd.read_csv(path)
+            existing_pairs = set(zip(
+                df_existing['super_vox_id'].astype(int),
+                df_existing['seg_id'].astype(int),
+            ))
+            table_pairs = list(zip(
+                df['super_vox_id'].astype(int),
+                df['seg_id'].astype(int),
+            ))
+            df_new = df[[p not in existing_pairs for p in table_pairs]]
+            if df_new.empty:
+                print(f"[export_csv] nothing new to append ({len(df_existing)} rows in {path})")
+                return
+            df_new.to_csv(path, mode='a', header=False, index=False)
+            print(f"[export_csv] appended {len(df_new)} rows to {path} "
+                  f"(total now {len(df_existing) + len(df_new)})")
+        else:
+            df.to_csv(path, index=False)
+            print(f"[export_csv] created {path} with {len(df)} rows")
+
+    def _load_csv_cache(self, path=None) -> dict:
+        """Load lineage CSV cache.
+
+        Returns:
+            {super_vox_id: {'current_root': int, 'fetched_at': str,
+                             'nodes': [{'seg_id': int, 'seg_timestamp': str}, ...]}}
+            Returns {} if the file is absent.
+        """
+        path = path or self._lineage_cache_csv
+        if not path:
+            return {}
+        try:
+            df = pd.read_csv(path)
+        except FileNotFoundError:
+            return {}
+
+        df['super_vox_id'] = df['super_vox_id'].astype(int)
+        df['seg_id'] = df['seg_id'].astype(int)
+        df['current_root'] = df['current_root'].astype(int)
+
+        cache = {}
+        for sv_id in df['super_vox_id'].unique().tolist():
+            group = df[df['super_vox_id'] == sv_id]
+            latest = group.sort_values('fetched_at').iloc[-1]
+            cache[sv_id] = {
+                'current_root': int(latest['current_root']),
+                'fetched_at': str(latest['fetched_at']),
+                'nodes': group[['seg_id', 'seg_timestamp']].to_dict('records'),
+            }
+        print(f"[_load_csv_cache] loaded {len(cache)} lineage entries from {path}")
+        return cache
+
+    def populate_from_csv(self, path=None, source=None) -> int:
+        """Restore lineage entries from the CSV cache without querying CAVE.
+
+        Inserts master + lineage rows for every supervoxel in the cache that is
+        not yet in this table. Useful for rebuilding after a table drop.
+
+        Args:
+            path: CSV path. Falls back to self._lineage_cache_csv if None.
+            source: Optional DataJoint table/expression with a super_vox_id attribute.
+                If given, only entries whose super_vox_id is in source are restored.
+
+        Returns:
+            Number of master rows inserted.
+        """
+        cache = self._load_csv_cache(path)
+        if not cache:
+            print("[populate_from_csv] cache empty or file not found — nothing to do")
+            return 0
+
+        if source is not None:
+            source_ids = set(source.fetch('super_vox_id').tolist())
+            cache = {sv_id: data for sv_id, data in cache.items() if sv_id in source_ids}
+
+        existing_ids = set(self.fetch('super_vox_id').tolist())
+        new_items = {sv_id: data for sv_id, data in cache.items() if sv_id not in existing_ids}
+
+        if not new_items:
+            print("[populate_from_csv] all entries already present — nothing to do")
+            return 0
+
+        master_rows = [
+            {'super_vox_id': sv_id, 'current_root': data['current_root'],
+             'fetched_at': data['fetched_at'], 'n_nodes': len(data['nodes'])}
+            for sv_id, data in new_items.items()
+        ]
+        lineage_rows = [
+            {'super_vox_id': sv_id, 'seg_id': n['seg_id'], 'seg_timestamp': n['seg_timestamp']}
+            for sv_id, data in new_items.items()
+            for n in data['nodes']
+        ]
+
+        self.insert(master_rows, skip_duplicates=True)
+        self.Lineage().insert(lineage_rows, skip_duplicates=True)
+
+        print(f"[populate_from_csv] inserted {len(master_rows)} master rows, "
+              f"{len(lineage_rows)} lineage nodes")
+        return len(master_rows)
 
     # --- update path -----------------------------------------------------
 
@@ -314,8 +532,8 @@ class SupervoxelLineageTemplate(dj.Computed):
         
         for key in tqdm(keys):
             n_checked += 1
-            sv_id = key['super_vox_id']
-    
+            sv_id = (self.tab_sv & key).fetch1('super_vox_id')
+
             try:
                 current_root, nodes = self._fetch_lineage(sv_id)
             except Exception as e:

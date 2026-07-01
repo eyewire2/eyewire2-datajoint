@@ -172,10 +172,10 @@ class HullOverlapTemplate(dj.Manual):
         key2 = key.copy()
         key2['cell'] = key2.pop('cell2')
 
-        skel1_file = (self._tab_hull1().tab_skel_final & key1).fetch1('skel_file')
+        skel1_file = (self._tab_hull1().tab_skel_final & key1).fetch1('skel_file').full_path
         skel1 = self.tab_hull().load_skel(skel1_file)
 
-        skel2_file = (self._tab_hull2().tab_skel_final & key2).fetch1('skel_file')
+        skel2_file = (self._tab_hull2().tab_skel_final & key2).fetch1('skel_file').full_path
         skel2 = self.tab_hull().load_skel(skel2_file)
 
         fig, axs = plt.subplots(1, 2, figsize=(10, 6))
@@ -469,10 +469,10 @@ class CrossHullOverlapTemplate(HullOverlapTemplate):
         return f"""
         cell1 : varchar(18)
         cell2 : varchar(18)
-        skel_kws_id : tinyint unsigned
-        surface_id : tinyint unsigned
-        warper_id : tinyint unsigned
-        ew : tinyint unsigned
+        skel_kws_id : int8
+        surface_id : int8
+        warper_id : int8
+        ew : int8
         ---
         hulls_iou : float32
         hulls_inter : float32
@@ -592,10 +592,10 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         return f"""
         cell1 : varchar(18)
         cell2 : varchar(18)
-        skel_kws_id : tinyint unsigned
-        surface_id : tinyint unsigned
-        warper_id : tinyint unsigned
-        ew : tinyint unsigned
+        skel_kws_id : int8
+        surface_id : int8
+        warper_id : int8
+        ew : int8
         ---
         skel_frac_inside : float32   # fraction of cell1 skeleton length inside cell2 hull
         skel_length_inside : float32 # skeleton length inside hull (µm)

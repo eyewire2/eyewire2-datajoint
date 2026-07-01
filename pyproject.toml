@@ -1,25 +1,23 @@
 [project]
 name = "eyewire2-datajoint"
-version = "0.1.0"
+version = "1.0.0"
 readme = "README.md"
-requires-python = "==3.12.3"
+requires-python = ">=3.12"
 dependencies = [
-    "astropy>=7.1.0",
-    "caveclient>=7.7.1",
-    "cell-mosaics>=0.1.0",
-    "cloud-volume>=12.2.0",
-    "datajoint==0.14.7",
-    "fastmorph>=1.4.1",
-    "ipykernel>=6.29.5",
-    "meshparty>=2.0.1",
+    "skeliner>=0.2.7",
+    "pywarper>=0.2.6",
     "morphopy>=0.7.3",
-    "pandas>=2.2.3",
-    "plotly>=6.4.0",
-    "pywarper>=0.2.1",
-    #"scikit-fda>=0.10.1",
-    "scikit-sparse>=0.4.16",
-    "setuptools<81",
-    "skeliner==0.2.6",
+    "astropy",
+    "caveclient",
+    "cell-mosaics",
+    "cloud-volume",
+    "datajoint>=2.2.3",
+    "fastmorph",
+    "ipykernel",
+    "meshparty",
+    "pandas",
+    "plotly",
+    "scikit-sparse",
     "gspread>=6.0.0",
 ]
 

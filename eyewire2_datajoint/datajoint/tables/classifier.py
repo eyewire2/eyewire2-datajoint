@@ -10,11 +10,11 @@ class ClassifierTemplate(dj.Manual):
     @property
     def definition(self):
         definition = f"""
-        classifier_id : tinyint unsigned
+        classifier_id : int8
         ---
         classifier_name: varchar(16)
         valid_cellclass : <blob>  # List of valid classes for the classifier
-        time_stamp : timestamp  # Timestamp of when the classifier was added
+        time_stamp : datetime  # Timestamp of when the classifier was added
         """
         return definition
 

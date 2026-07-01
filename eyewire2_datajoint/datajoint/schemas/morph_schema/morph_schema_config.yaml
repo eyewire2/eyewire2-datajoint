@@ -3,6 +3,14 @@
 # {linspace: [start, stop, num]}, {log_arange: [start, stop, step]}
 # (log_arange produces np.append(0, 10**np.arange(...))), or explicit lists.
 
+datasets:
+  - ds: 1
+    ds_name: "ew1"
+    ds_description: "Eyewire 1 — mouse retina"
+  - ds: 2
+    ds_name: "ew2"
+    ds_description: "Eyewire 2 — mouse retina, 16x16x40 nm voxel size"
+
 skel_params:
   - skel_kws_id: 0
     skel_kws:
@@ -29,16 +37,10 @@ warpers:
     ds: 1
     warper_id: 1
     warper_kws: {date: "20251016"}
-  - surface_id: 1
-    ds: 2
-    warper_id: 1
-    warper_kws: {date: "20251016"}
   - surface_id: 2
     ds: 2
     warper_id: 2
     warper_kws: {date: "20260424"}
-
-skel_final_warp_restriction: "warper_id=2 AND surface_id=2"
 
 density_polar_params:
   - polar_dens_id: 1

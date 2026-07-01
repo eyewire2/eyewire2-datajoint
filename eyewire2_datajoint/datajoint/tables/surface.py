@@ -1,4 +1,5 @@
 import os
+from abc import abstractmethod
 
 import datajoint as dj
 
@@ -9,17 +10,20 @@ class SACSurfaceTemplate(dj.Manual):
     @property
     def definition(self):
         definition = f"""
-        surface_id : tinyint unsigned
-        ds: tinyint unsigned  # Dataset ID, 1 for Eyewire 1, 2 for Eyewire 2, 3 and higher for other datasets
+        surface_id : int8
+        -> self.tab_dataset
         ---
         surface_path: varchar(255)  # Path to the surface file
         global_map_path: varchar(255)  # Path to the global map file
         """
         return definition
 
+    @property
+    @abstractmethod
+    def tab_dataset(self):
+        pass
+
     def add1(self, surface_id: int, ds: int, surface_path: str, global_map_path: str):
-        if ds < 1 or ds > 255:
-            raise ValueError("ds must be between 1 and 255")
         if not os.path.isfile(global_map_path):
             raise FileNotFoundError(f"Global map file {global_map_path} does not exist.")
         if not os.path.isfile(surface_path):

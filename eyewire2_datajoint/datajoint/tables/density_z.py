@@ -16,7 +16,7 @@ class DensityZParamsTemplate(dj.Manual):
     @property
     def definition(self):
         definition = f"""
-        z_dens_id : tinyint unsigned
+        z_dens_id : int8
         ---
         z_dens_kws: <blob>  # parameters for skeletonization
         """
@@ -65,6 +65,8 @@ class DensityZTemplate(dj.Computed):
         z_dens_kws = (self.tab_z_dens_params & key).fetch1('z_dens_kws')
 
         skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
         skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=True)
         z_dens, zmin, zmax = compute_density_z(skel=skel, **z_dens_kws)
 

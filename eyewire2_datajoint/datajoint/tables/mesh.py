@@ -6,7 +6,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import datajoint as dj
 
-from eyewire2_datajoint.utils import get_data_path
+from eyewire2_datajoint.utils.paths import get_data_dir
 
 
 class MeshTemplate(dj.Computed):
@@ -18,7 +18,7 @@ class MeshTemplate(dj.Computed):
         definition = f"""
         -> self.tab_cell
         ---
-        mesh_file : <filepath@meshes>
+        mesh_file : <filepath@data>
         """
         return definition
 
@@ -35,17 +35,16 @@ class MeshTemplate(dj.Computed):
             pass
 
     @staticmethod
-    def _save_mesh(mesh_obj, mesh_file, compress):
-        """Save mesh bytes to disk, optionally compressing to .obj.gz."""
+    def _get_data_dir(ds):
+        return get_data_dir(ds=ds, kind='mesh')
+
+    @staticmethod
+    def _save_mesh(mesh_obj, mesh_file):
+        """Save mesh bytes to disk, compressed as .obj.gz."""
         mesh_file_gz = mesh_file + '.gz'
-        if compress:
-            with gzip.open(mesh_file_gz, 'wb') as f:
-                f.write(mesh_obj)
-            return mesh_file_gz
-        else:
-            with open(mesh_file, 'wb') as f:
-                f.write(mesh_obj)
-            return mesh_file
+        with gzip.open(mesh_file_gz, 'wb') as f:
+            f.write(mesh_obj)
+        return mesh_file_gz
 
     @staticmethod
     def _compress_existing(mesh_file):
@@ -58,138 +57,131 @@ class MeshTemplate(dj.Computed):
         return mesh_file_gz
 
     @staticmethod
-    def _resolve_existing(mesh_file, compress):
+    def _resolve_existing(mesh_file):
         """
         Check whether a mesh file already exists on disk.
 
-        Returns the path to the existing file (compressed or not) if found,
-        or None if the file needs to be downloaded.
-        If an uncompressed file exists and compress=True, it is compressed in place.
+        Returns the .gz path if found. If only the uncompressed .obj exists,
+        compresses it in place and returns the .gz path. Returns None if neither exists.
         """
         mesh_file_gz = mesh_file + '.gz'
-        if compress and os.path.exists(mesh_file_gz):
+        if os.path.exists(mesh_file_gz):
             return mesh_file_gz
         if os.path.exists(mesh_file):
-            if compress:
-                return MeshTemplate._compress_existing(mesh_file)
-            return mesh_file
+            return MeshTemplate._compress_existing(mesh_file)
         return None
 
-    def make(self, key, verbose=False, download_missing=True, compress=True):
+    def _save_fetched_cells(self, mesh, cells, data_dir, verbose=False):
+        """Save already-fetched CloudVolume meshes for `cells`. Returns {cell: saved_path}."""
+        results = {}
+        for cell in cells:
+            mesh_obj = mesh[int(cell)].to_obj()
+            mesh_file = os.path.join(data_dir, f"{cell}.obj")
+            saved_path = self._save_mesh(mesh_obj, mesh_file)
+            if verbose > 1:
+                print(f"Saved {saved_path}")
+            results[cell] = saved_path
+        return results
+
+    def make(self, key, verbose=False, download_missing=True):
         cell, ds = (self.tab_cell & key).fetch1('cell', 'ds')
 
-        location = os.path.join(get_data_path(ds=ds), 'mesh')
-        if not os.path.isdir(location):
-            raise FileNotFoundError(f"Data path {location} does not exist.")
+        if verbose:
+            print(f"Processing cell {cell} with key {key}")
 
-        mesh_file = os.path.join(location, f"{cell}.obj")
+        data_dir = self._get_data_dir(ds)
+        mesh_file = os.path.join(data_dir, f"{cell}.obj")
 
-        if ds == 2:
-            existing = self._resolve_existing(mesh_file, compress)
+        if verbose:
+            print(f"Checking for existing mesh file: {mesh_file}")
+
+        if ds == 1:  # Eyewire 1: mesh files are already downloaded
+            existing = self._resolve_existing(mesh_file)
+            if existing is None:
+                raise FileNotFoundError(f"Mesh file {mesh_file} does not exist for cell {cell} with ds {ds}")
+            mesh_file = existing
+        else:
+            existing = self._resolve_existing(mesh_file)
             if existing is not None:
                 if verbose:
                     print(f"Skip: {existing}; already exists.")
                 mesh_file = existing
             elif download_missing:
                 if verbose:
-                    print(f"Download: {mesh_file}:")
-
+                    print(f"Download: {mesh_file}")
                 try:
                     mesh = self._cv.mesh.get(cell, remove_duplicate_vertices=True)
-                    mesh_obj = mesh[int(cell)].to_obj()
+                    mesh_file = self._save_fetched_cells(mesh, [cell], data_dir, verbose)[cell]
                 except KeyboardInterrupt:
-                    raise KeyboardInterrupt
+                    raise
                 except Exception as e:
                     print(e)
                     return
-
-                mesh_file = self._save_mesh(mesh_obj, mesh_file, compress)
             else:
+                if verbose:
+                    print(f"Mesh file does not exist for cell {cell} (ds={ds}), download_missing=False")
                 return
-        else:
-            if not os.path.exists(mesh_file):
-                raise FileNotFoundError(f"Mesh file {mesh_file} does not exist for cell {cell} with ds {ds}")
 
-        self.insert1({
-            **key,
-            'mesh_file': mesh_file
-        }, skip_duplicates=True)
+        self.insert1({**key, 'mesh_file': mesh_file}, skip_duplicates=True)
 
-    def download_batches(self, keys=None, batch_size=50, verbose=False, compress=True):
+    def download_batches(self, ds=2, keys=None, batch_size=50, verbose=False):
         """
-        Download meshes in batches for ew=2 cells.
+        Download meshes in batches for ew={ds} cells.
 
         Parameters
         ----------
+        ds : int, default=2
+            Eyewire dataset version.
         keys : list of dict, optional
             List of keys to download. If None, uses all unpopulated keys.
         batch_size : int, default=50
             Number of cells to download per batch.
         verbose : bool, default=False
             Whether to print progress information.
-        compress : bool, default=False
-            Whether to compress .obj files with gzip after saving.
         """
-        # Get keys to process
+        if ds not in [2]:
+            raise NotImplementedError(f"Batch download is only implemented for ds=2, not ds={ds}")
+
         if keys is None:
-            keys = ((self.key_source - self) & "ds=2").fetch('KEY')
+            keys = ((self.key_source - self) & f"ds={ds}").fetch('KEY')
 
-        # Get location for ds=2
-        location = os.path.join(get_data_path(ds=2), 'mesh')
-        if not os.path.isdir(location):
-            raise FileNotFoundError(f"Data path {location} does not exist.")
+        data_dir = self._get_data_dir(ds)
 
-        # Process in batches
         for i in range(0, len(keys), batch_size):
             batch_keys = keys[i:i + batch_size]
 
-            # Separate cells that need downloading from those that already exist
             cells_to_download = []
             batch_inserts = []
-            key_map = {}  # Map cell_id to key
+            key_map = {}
 
             for key in batch_keys:
                 cell = (self.tab_cell & key).fetch1('cell')
-                mesh_file = os.path.join(location, f"{cell}.obj")
+                mesh_file = os.path.join(data_dir, f"{cell}.obj")
                 key_map[cell] = key
 
-                existing = self._resolve_existing(mesh_file, compress)
+                existing = self._resolve_existing(mesh_file)
                 if existing is not None:
                     batch_inserts.append({**key, 'mesh_file': existing})
                 else:
                     cells_to_download.append(cell)
 
             if verbose:
-                print(
-                    f"Batch {i // batch_size + 1}: {len(cells_to_download)} to download, {len(batch_inserts)} to skip")
+                print(f"Batch {i // batch_size + 1}: {len(cells_to_download)} to download, {len(batch_inserts)} to skip")
 
-            # Download batch
             if cells_to_download:
                 try:
                     if verbose:
                         print(f"Downloading {len(cells_to_download)} cells...")
-
                     try:
                         mesh = self._cv.mesh.get(cells_to_download, remove_duplicate_vertices=True)
                     except (IndexError, KeyError):
                         print(f"Error fetching meshes for cells: {cells_to_download}. Skipping this batch.")
                         continue
-
-                    for cell in cells_to_download:
-                        mesh_obj = mesh[int(cell)].to_obj()
-                        mesh_file = os.path.join(location, f"{cell}.obj")
-                        mesh_file = self._save_mesh(mesh_obj, mesh_file, compress)
-
-                        if verbose > 1:
-                            print(f"Saved{'and compressed' if compress else ''}: {mesh_file}")
-
-                        # Add to batch inserts
-                        batch_inserts.append({**key_map[cell], 'mesh_file': mesh_file})
-
+                    saved = self._save_fetched_cells(mesh, cells_to_download, data_dir, verbose)
+                    batch_inserts.extend({**key_map[cell], 'mesh_file': path} for cell, path in saved.items())
                 except KeyboardInterrupt:
-                    raise KeyboardInterrupt
+                    raise
 
-            # Insert entire batch at once
             if batch_inserts:
                 self.insert(batch_inserts, skip_duplicates=True, allow_direct_insert=True)
                 if verbose > 1:
@@ -226,9 +218,11 @@ class MeshTemplate(dj.Computed):
             {'compressed': int, 'reconciled': int, 'rows_updated': int,
              'errors': [(path, exception), ...]}
         """
-        location = os.path.join(get_data_path(ds=ds), 'mesh')
-        if not os.path.isdir(location):
-            raise FileNotFoundError(f"Data path {location} does not exist.")
+        data_root = dj.config.get_store_spec('data')['location']
+        data_dir = os.path.join(data_root, f'morphologies-ew{ds}', 'mesh')
+
+        if not os.path.isdir(data_dir):
+            raise FileNotFoundError(f"Data path {data_dir} does not exist.")
 
         errors = []
         compressed_count = 0
@@ -237,13 +231,13 @@ class MeshTemplate(dj.Computed):
 
         # ---------- Phase 1: compress .obj files in parallel ----------
         obj_files = [
-            os.path.join(location, fname)
-            for fname in os.listdir(location)
+            os.path.join(data_dir, fname)
+            for fname in os.listdir(data_dir)
             if fname.endswith('.obj')
         ]
 
         if verbose:
-            print(f"Found {len(obj_files)} uncompressed .obj files in {location}")
+            print(f"Found {len(obj_files)} uncompressed .obj files in {data_dir}")
 
         if obj_files:
             with ProcessPoolExecutor(max_workers=n_workers) as executor:

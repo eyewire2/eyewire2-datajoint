@@ -73,7 +73,7 @@ class GaussXYTemplate(dj.Computed):
 
         xy_dens, xmin, xmax, ymin, ymax = (self.tab_xy_dens & key).fetch1('xy_dens', 'xmin', 'xmax', 'ymin', 'ymax')
         xy_gauss_fit, xy_gauss_qi = (self & key).fetch1('xy_gauss_fit', 'xy_gauss_qi')
-        skel = sk.io.load_npz((self.tab_skel_final & key).fetch1('skel_file'))
+        skel = sk.io.load_npz((self.tab_skel_final & key).fetch1('skel_file').full_path)
 
         plot_dist2d_comparison(
             skel=skel,

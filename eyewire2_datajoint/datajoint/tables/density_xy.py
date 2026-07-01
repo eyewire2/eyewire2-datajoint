@@ -17,7 +17,7 @@ class DensityXYParamsTemplate(dj.Manual):
     @property
     def definition(self):
         definition = f"""
-        xy_dens_id : tinyint unsigned
+        xy_dens_id : int8
         ---
         xy_dens_kws: <blob>  # parameters for skeletonization
         """
@@ -70,6 +70,8 @@ class DensityXYTemplate(dj.Computed):
         bin_size = xy_dens_kws.pop('bin_size', 10.)
 
         ds, skel_file, swc_file = (self.tab_skel_final & key).fetch1('ds', 'skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
         skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=True)
 
         margin_bins = xy_dens_kws.pop('margin_bins', 1)
@@ -95,6 +97,8 @@ class DensityXYTemplate(dj.Computed):
             key = np.random.choice(self.fetch('KEY'))
 
         skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
         xy_dens, xmin, xmax, ymin, ymax = (self & key).fetch1('xy_dens', 'xmin', 'xmax', 'ymin', 'ymax')
 
         skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=False)

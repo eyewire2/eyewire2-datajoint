@@ -1,29 +1,5 @@
 import os
-
-
-def get_data_path(ew1=None, ds=None):
-    if ds is not None:
-        ds = int(ds)
-        if ew1 is not None:
-            raise ValueError("Specify either ds or ew1, not both.")
-        ew1 = ds == 1
-    else:
-        if ew1 is None:
-            raise ValueError("Specify either ds or ew1, not both.")
-
-    if ew1:
-        server_path = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew1/"
-        local_path = "Y:/data/Eyewire2/morphologies-ew1/"
-    else:
-        server_path = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/"
-        local_path = "Y:/data/Eyewire2/morphologies-ew2/"
-        
-    if os.path.isdir(server_path):
-        return server_path
-    elif os.path.isdir(local_path):
-        return local_path
-    else:
-        raise IOError("Path does not exist")
+import datajoint as dj
 
 
 def print_tree(startpath, prefix=""):
@@ -40,3 +16,14 @@ def print_tree(startpath, prefix=""):
             extension = "    " if i == entries_count - 1 else "│   "
             print_tree(path, prefix + extension)
 
+
+
+def get_data_dir(ds, kind: str):
+    """Build and validate the {kind} directory for the given dataset."""
+    _accepted_kinds = {'mesh', 'skel', 'json', 'skel_final', 'skel_aug'}
+    if kind not in _accepted_kinds:
+        raise ValueError(f"Invalid kind: {kind}. Must be one of {_accepted_kinds}.")
+
+    data_root = dj.config.get_store_spec('data')['location']
+    data_dir = os.path.join(data_root, f'morphologies-ew{ds}', kind)
+    return data_dir

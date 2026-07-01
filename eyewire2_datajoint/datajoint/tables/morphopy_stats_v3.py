@@ -23,18 +23,18 @@ class MorphoPyStatAllTemplate(dj.Computed):
     def definition(self):
         definition = f"""
             -> self.tab_skel_final
-            post_has_axon : tinyint  # Has Axon? 1 = True, 0 = False
+            post_has_axon : bool  # Has Axon?
             ---
-            branch_points : int 
+            branch_points : int32
             width : float32
             depth : float32
             height : float32
-            stems : int
-            tips : int
+            stems : int32
+            tips : int32
             total_length : float32
             total_surface : float32
             total_volume : float32
-            max_branch_order : int
+            max_branch_order : int32
             tree_asymmetry : float32
             max_segment_path_length : float32
             median_intermediate_segment_pl : float32
@@ -78,6 +78,7 @@ class MorphoPyStatAllTemplate(dj.Computed):
 
     def make(self, key, verbose=False, dry_run=False, timeit=False):
         skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
+        skel_file = skel_file.full_path
         post_has_axon = 0 if post_has_axon is None else post_has_axon
 
         t0 = time.time()
@@ -110,7 +111,7 @@ class MorphoPyStatAllTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
         stats = (self & key).fetch1()
-        skel_file = (self.tab_skel_final.proj('skel_file', post_has_axon_='post_has_axon') & key).fetch1('skel_file')
+        skel_file = (self.tab_skel_final.proj('skel_file', post_has_axon_='post_has_axon') & key).fetch1('skel_file').full_path
         skel = load_morph(skel_file, target_unit='um',
                           zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, drop_axon=True,
                           to_morphopy=False, verbose=False)
@@ -131,7 +132,7 @@ class MorphoPyStatRadiiTemplate(dj.Computed):
     def definition(self):
         definition = f"""
             -> self.tab_skel_final
-            post_has_axon : tinyint  # Has Axon? 1 = True, 0 = False
+            post_has_axon : bool  # Has Axon? 1 = True, 0 = False
             ---
             total_surface : float32
             total_volume : float32
@@ -157,8 +158,9 @@ class MorphoPyStatRadiiTemplate(dj.Computed):
 
     def make(self, key, verbose=False, dry_run=False, timeit=False):      
         skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
-        post_has_axon = 0 if post_has_axon is None else post_has_axon
-        
+        skel_file = skel_file.full_path
+        post_has_axon = False if post_has_axon is None else bool(post_has_axon)
+
         t0 = time.time()
         morph = load_morph(skel_file, target_unit='um',
                         zlim=self._zlim, rlim=self._rlim, r_center=self._r_center,
@@ -189,7 +191,7 @@ class MorphoPyStatRadiiTemplate(dj.Computed):
             key = np.random.choice(self.fetch('KEY'))
 
         stats = (self & key).fetch1()
-        skel_file = (self.tab_skel_final.proj('skel_file', post_has_axon_='post_has_axon') & key).fetch1('skel_file')
+        skel_file = (self.tab_skel_final.proj('skel_file', post_has_axon_='post_has_axon') & key).fetch1('skel_file').full_path
         skel = load_morph(skel_file, target_unit='um',
                           zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, drop_axon=True,
                           to_morphopy=False, verbose=False)
@@ -210,9 +212,9 @@ class MorphoPyStatAxonTemplate(dj.Computed):
     def definition(self):
         definition = f"""
             -> self.tab_skel_final
-            post_has_axon : tinyint  # Has Axon? 1 = True, 0 = False
+            post_has_axon : bool  # Has Axon?
             ---
-            branch_points : int
+            branch_points : int32
             total_length : float32
             path_angle_median : float32
             path_angle_mean : float32
@@ -237,7 +239,8 @@ class MorphoPyStatAxonTemplate(dj.Computed):
 
     def make(self, key, verbose=False, dry_run=False, timeit=False):
         skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
-        post_has_axon = 0 if post_has_axon is None else post_has_axon
+        skel_file = skel_file.full_path
+        post_has_axon = False if post_has_axon is None else bool(post_has_axon)
 
         t0 = time.time()
         morph = load_morph(skel_file, target_unit='um',

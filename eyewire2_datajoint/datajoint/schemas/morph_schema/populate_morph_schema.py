@@ -14,9 +14,7 @@ import datajoint as dj
 import numpy as np
 import pandas as pd
 import yaml
-from tqdm import tqdm
 
-from eyewire2_datajoint import utils
 from eyewire2_datajoint.datajoint.schemas.morph_schema.morph_schema import *
 
 # ============================================================
@@ -25,7 +23,7 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.morph_schema import *
 
 _CONFIG_FILE = Path(__file__).parent / "morph_schema_config.yaml"
 with open(_CONFIG_FILE) as _f:
-    _CONFIG = yaml.safe_load(_f)
+    CONFIG = yaml.safe_load(_f)
 
 
 def _parse_edge(spec):
@@ -63,139 +61,111 @@ NUCLEI = [
 ]
 
 
-EW2_MASTER_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_cells/"
-MASTER_COL_DICT = dict(
-    cell_col="Latest SegID",
-    cell_fallback_col="Proofread SegID",
-    nuc_col="Latest NucID",
-    row_col="Index",
-    link_col="Proofread Link",
-    status_col="Status",
-    status_alt_col="Exclude (empty will be treated as Include)",
-    ais_col='AIS annotated?',
-    cellclass_col="Cell Class",
-    cellclass_alt_col="Cell Class (machine)",
-    celltype_col="Cell Type",
-    celltype_alt_col="Other Type",
-    celltype_conf_col="Reliability Human Label",
-    ew1type_col="EyeWire1 type (for RGCs) human label",
-    ew1type_conf_col="Reliability EyeWire1 human label",
-    ew2type_col="EW2 type",
-    soma_col="Soma Coords",
-    nuc_coords_col="Nuc Coords",
-    soma_layer_col="Machine soma location",
-)
+EW2_MAIN_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_cells/"
+
+_COL_FILE = Path(__file__).parent / "main_all_cells_columns.yaml"
+with open(_COL_FILE) as _f:
+    MAIN_COL_DICT = yaml.safe_load(_f)
 
 
 # ============================================================
 # Helper functions
 # ============================================================
 
-def setup():
+def setup(schema_name = "ageuler_eyewire_ii_morph_v2", create_schema=True, create_tables=True):
     username = getpass.getuser()
-    config_file = f'{os.path.expanduser("~")}/datajoint/dj_{username}_conf.json'
+    config_file = f'{os.path.expanduser("~")}/datajoint/dj2_{username}_conf.json'
     assert os.path.isfile(config_file), f'Config file not found: {config_file}'
     dj.config.load(config_file)
-    schema_name = "ageuler_eyewire_ii_morph"
-    dj.config['schema_name'] = schema_name
-    print("schema_name:", schema_name)
+    dj.config['stores'] = {
+        'data':  {'protocol': 'file', 'location': '/gpfs01/berens/data/data/Eyewire2/'},
+    }
+    print("a schema_name:", schema_name)
     dj.conn()
-    morph_schema.activate(schema_name, create_schema=True, create_tables=True)
+    morph_schema.activate(schema_name, create_schema=create_schema, create_tables=create_tables)
+    return morph_schema
+
+
+def populate_dataset():
+    for d in CONFIG['datasets']:
+        Dataset().add1(ds=d['ds'], ds_name=d['ds_name'], ds_description=d.get('ds_description', ''))
 
 
 def populate_spreadsheets():
-    # DS1: EW1 museum cells
-    Spreadsheet().add1(spsh_id=1, ds=1, spsh_file='ew1-museum', col_dict=dict(), is_file=False)
-    ew1_rgc_list = [
-        cell_id
-        for key in utils.ew1_urls
-        for cell_id in utils.extract_neuron_ids(utils.ew1_urls[key])
-        if key not in ['OFF-SAC', 'ON-SAC']]
-    Cell().add(cells=ew1_rgc_list, ds=1)
-    df1_labels = utils.get_df_ew1(add_categories=False)
-    df1_rgc = (Cell & "ds=1").to_pandas().reset_index()
-    df1_rgc['spsh_id'] = (Spreadsheet() & "spsh_file='ew1-museum'").fetch1('spsh_id')
-    df1_rgc['nuc'] = None
-    df1_rgc['status'] = 'Complete'
-    df1_rgc['cellclass'] = 'RGC'
-    df1_rgc['celltype'] = df1_rgc['cell'].apply(lambda x: df1_labels.loc[x, 'ew1_label'])
-    df1_rgc['soma_layer'] = 'GCL'
-    SpreadsheetCell().insert(df1_rgc, allow_direct_insert=True, skip_duplicates=True)
-
-    # DS2: nucleus detection cells
-    Spreadsheet().add1(spsh_id=10, ds=2, spsh_file='nuclei', col_dict=dict(), is_file=False)
-    df_nuclei = pd.DataFrame({'cell': NUCLEI})
-    df_nuclei['spsh_id'] = (Spreadsheet() & "spsh_file='nuclei'").fetch1('spsh_id')
-    df_nuclei['ds'] = 2
-    df_nuclei['nuc'] = None
-    df_nuclei['status'] = 'Complete'
-    df_nuclei['cellclass'] = 'Nucleus'
-    df_nuclei['celltype'] = 'Nucleus'
-    SpreadsheetCell().insert(df_nuclei, allow_direct_insert=True, skip_duplicates=True)
-
-    # DS2: main CSV spreadsheet
-    spsh_file = os.path.join(EW2_MASTER_DIR, 'Eyewire II Proofread Cells Main List - All Cells 2026-06-25b.csv')
-    assert os.path.isfile(spsh_file)
-    df_master = pd.read_csv(spsh_file, dtype=str)
-    for k, v in MASTER_COL_DICT.items():
-        assert v in df_master.columns, v
-    (Spreadsheet() & "ds=2 and spsh_id=1").delete()
-    Spreadsheet().add1(spsh_file=spsh_file, spsh_id=1, ds=2, is_file=True, col_dict=MASTER_COL_DICT)
-    SpreadsheetCell().populate("ds=2 and spsh_id=1")
-    Cell().insert(
-        [dict(cell=cell, ds=2) for cell in np.unique((SpreadsheetCell & "ds=2").fetch('cell'))],
-        skip_duplicates=True)
-    print(f"ds=2 cells: {len(Cell & 'ds=2')}")
-
+    pass
+    
 
 def populate_mesh():
     Mesh().compress_existing(ds=2, verbose=True, n_workers=20)
     Mesh().populate(dict(ds=1), make_kwargs=dict(verbose=False, download_missing=False),
                     processes=1, display_progress=True)
-    Mesh().populate(dict(ds=2), make_kwargs=dict(verbose=False, download_missing=True),
-                    processes=1, display_progress=True, suppress_errors=True)
     Mesh().download_batches(verbose=True, compress=True, batch_size=10)
     Mesh().populate(dict(ds=2), make_kwargs=dict(verbose=False, download_missing=True),
                     processes=1, display_progress=True, suppress_errors=True)
     print('done mesh')
 
 
-def populate_json_annotations():
-    JsonState().populate(dict(ds=2), processes=20, make_kwargs=dict(exists='accept'),
+def populate_json_annotations(restriction="ds=2"):
+    JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
                          display_progress=True, suppress_errors=True)
-    JsonAnnots().populate(processes=30, display_progress=True, suppress_errors=True)
+    JsonAnnots().populate(restriction, processes=20, display_progress=True, suppress_errors=True)
 
 
-def populate_supervoxel_lineages():
-    spsh_file = (Spreadsheet & "ds=2 and spsh_id=1").fetch1('spsh_file')
-    df_spsh = pd.read_csv(spsh_file, dtype=str)
-    total = len(df_spsh)
-    for source_col, out_prefix in [("Nuc Coords", "nuc_vox"), ("Soma Coords", "soma_vox")]:
-        n_valid, n_wrong_length, n_non_numeric = utils.parse_coords(df_spsh, source_col, out_prefix)
-        print(f"[{source_col}] Parsed {n_valid}/{total} rows successfully.")
-        print(f"  Wrong number of parts (not 3): {n_wrong_length}")
-        print(f"  Non-numeric values:            {n_non_numeric}")
-    df_sid = SupervoxelFromCoord().to_pandas().reset_index().set_index(["seg_vox_x", "seg_vox_y", "seg_vox_z"])
-    for prefix in ['soma_vox_', 'nuc_vox_']:
-        x_col, y_col, z_col = f'{prefix}x', f'{prefix}y', f'{prefix}z'
-        df_coords = df_spsh.loc[df_spsh[x_col] > 0, [x_col, y_col, z_col]].set_index([x_col, y_col, z_col])
-        df_coords = df_coords[~df_coords.index.isin(df_sid.index)].reset_index()
-        for i, row in tqdm(df_coords.iterrows(), total=len(df_coords), desc=prefix):
-            SupervoxelFromCoord().insert_from_coord(row.values, skip_duplicates=True, suppress_errors=True)
+def populate_supervoxel_lineages(ds=2, spsh_id=1):
+    SupervoxelFromCoord().sync_from_spreadsheet(ds=ds, spsh_id=spsh_id, spreadsheet_cell_tab=SpreadsheetCell)
+    SupervoxelLineage().populate_from_csv()
     SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True)
     SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
 
 
+def populate_skel_params():
+    for skel_params_i in CONFIG['skel_params']:
+        if len(SkelParams() & f"skel_kws_id={skel_params_i['skel_kws_id']}") == 0:
+            SkelParams().add1(skel_kws_id=skel_params_i['skel_kws_id'], skel_kws=skel_params_i['skel_kws'])
+
+
 def populate_skel():
-    for params in _CONFIG['skel_params']:
-        pid = params['skel_kws_id']
-        if len(SkelParams() & dict(skel_kws_id=pid)) == 0:
-            SkelParams().add1(skel_kws_id=pid, skel_kws=params['skel_kws'])
-    Skel().populate(
-        dict(skel_kws_id=0), display_progress=True, suppress_errors=True,
-        make_kwargs=dict(exists='accept', verbose=False, expect_soma=True),
-        processes=10)
-    print('done skeletonize')
+    ds_list = Spreadsheet().fetch('ds')
+    for ds in ds_list:
+        print('#'*60, f'\nSkeletonize {ds=}', '\n' + '#'*60)
+        Skel().populate(
+            f"ds={ds}",
+            display_progress=True, suppress_errors=False,
+            make_kwargs=dict(exists='accept', verbose=False, expect_soma=(ds==2)),
+            processes=5)
+
+
+def populate_sac_surface_warper():
+    for s in CONFIG['sac_surfaces']:
+        key = dict(surface_id=s['surface_id'], ds=s['ds'])
+        if len(SACSurface() & key) == 0:
+            SACSurface().add1(
+                **key,
+                surface_path=s['surface_path'],
+                global_map_path=s['global_map_path'],
+            )
+    for w in CONFIG['warpers']:
+        key = dict(surface_id=w['surface_id'], ds=w['ds'], warper_id=w['warper_id'])
+        if len(Warper() & key) == 0:
+            Warper().add1(**key, warper_kws=w['warper_kws'])
+
+
+def populate_skel_final():
+    SkelFinal().populate(
+        Cell.proj() - SkelFinal().proj(),
+        display_progress=True, processes=10, suppress_errors=True,
+        make_kwargs=dict(exists='accept', verbose=False),
+    )
+    print(f"SkelFinal with skel_file IS NULL: {len(SkelFinal() & 'skel_file IS NULL')}")
+    cells = SkelFinal().fetch('cell')
+    if len(np.unique(cells)) != len(cells):
+        print('WARNING: CELL DUPLICATES!!!')
+    for cellclass in ['RGC', 'AC']:
+        print(cellclass)
+        keys = (SkelFinal & f"post_cellclass='{cellclass}' and ds=2").fetch('KEY')
+        failed_keys = SkelFinal().post_populate(keys, kind='axon', processes=5, suppress_errors=True)
+        print(f"Completed {cellclass}. Failed keys: {len(failed_keys)}")
+    print('done postprocessing')
 
 
 def populate_cell_coords():
@@ -212,42 +182,7 @@ def populate_cell_coords():
     CellCoord().populate(
         [f"cell={int(cell)}" for cell in cells_wo_coord],
         processes=1, make_kwargs=dict(verbose=False), display_progress=True, suppress_errors=True)
-
-
-def populate_sac_surface_warper():
-    for s in _CONFIG['sac_surfaces']:
-        key = dict(surface_id=s['surface_id'], ds=s['ds'])
-        if len(SACSurface() & key) == 0:
-            SACSurface().add1(
-                **key,
-                surface_path=s['surface_path'],
-                global_map_path=s['global_map_path'],
-            )
-    for w in _CONFIG['warpers']:
-        key = dict(surface_id=w['surface_id'], ds=w['ds'], warper_id=w['warper_id'])
-        if len(Warper() & key) == 0:
-            Warper().add1(**key, warper_kws=w['warper_kws'])
-
-
-def populate_skel_final():
-    warp_restriction = _CONFIG['skel_final_warp_restriction']
-    SkelFinal().populate(
-        Cell.proj() - SkelFinal().proj(),
-        warp_restriction,
-        display_progress=True, processes=10, suppress_errors=True,
-        make_kwargs=dict(exists='accept', verbose=False),
-    )
-    print(f"SkelFinal with skel_file IS NULL: {len(SkelFinal() & 'skel_file IS NULL')}")
-    cells = SkelFinal().fetch('cell')
-    if len(np.unique(cells)) != len(cells):
-        print('WARNING: CELL DUPLICATES!!!')
-    for cellclass in ['RGC', 'AC']:
-        print(cellclass)
-        keys = (SkelFinal & f"post_cellclass='{cellclass}' and ds=2").fetch('KEY')
-        failed_keys = SkelFinal().post_populate(keys, kind='axon', processes=5, suppress_errors=True)
-        print(f"Completed {cellclass}. Failed keys: {len(failed_keys)}")
-    print('done postprocessing')
-
+    
 
 def populate_hits_edge():
     HitsEdge().populate(processes=20, display_progress=True)
@@ -272,7 +207,7 @@ def populate_morphopy_stats():
 
 
 def populate_polar_density():
-    for cfg in _CONFIG['density_polar_params']:
+    for cfg in CONFIG['density_polar_params']:
         pid = cfg['polar_dens_id']
         if len(DensityPolarParams() & dict(polar_dens_id=pid)) == 0:
             polar_dens_kws = dict(cfg['polar_dens_kws'])
@@ -317,6 +252,7 @@ def populate_sholl():
 # ============================================================
 
 STEPS = [
+    'dataset',
     'spreadsheets',
     'mesh',
     'json_annotations',
@@ -334,6 +270,7 @@ STEPS = [
 ]
 
 _STEP_FN = {
+    'dataset':            populate_dataset,
     'spreadsheets':       populate_spreadsheets,
     'mesh':               populate_mesh,
     'json_annotations':   populate_json_annotations,
@@ -352,6 +289,7 @@ _STEP_FN = {
 
 
 def main(
+    dataset=True,
     spreadsheets=True,
     mesh=True,
     json_annotations=True,
@@ -369,6 +307,7 @@ def main(
 ):
     setup()
     flags = dict(
+        dataset=dataset,
         spreadsheets=spreadsheets,
         mesh=mesh,
         json_annotations=json_annotations,

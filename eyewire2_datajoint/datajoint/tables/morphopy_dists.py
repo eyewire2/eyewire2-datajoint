@@ -54,7 +54,7 @@ class MorphoPyDistsTemplate(dj.Computed):
             pass
 
     def make(self, key, verbose: bool = False):
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
         morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
 
         if len(morph.get_dendrite_nodes()) < 20 or len(morph.get_branchpoints()) < 1:
@@ -77,6 +77,8 @@ class MorphoPyDistsTemplate(dj.Computed):
             key = np.random.choice(self.fetch('KEY'))
 
         skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
         skel = load_skel(swc_file or skel_file, target_unit='um')
         fig, ax = plt.subplots(1, 1, figsize=(6, 6))
         projection(ax=ax, skel=skel, plane='xy', draw_edges=True, color_by='ntype')

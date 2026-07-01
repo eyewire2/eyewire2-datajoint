@@ -18,15 +18,15 @@ class MorphoPyStatsTemplate(dj.Computed):
     def definition(self):
         definition = f"""
         -> self.tab_skel_final
-        post_has_cal : tinyint  # Has radius calibration? 1 = True, 0 = False
-        post_has_axon : tinyint  # Has Axon? 1 = True, 0 = False
+        post_has_cal : bool  # Has radius calibration?
+        post_has_axon : bool  # Has Axon?
         ---
-        branch_points : int 
+        branch_points : int32
         width : float32
         depth : float32
         height : float32
         tips : float32
-        stems : int
+        stems : int32
         total_length : float32
         avg_thickness : float32
         max_thickness : float32
@@ -45,7 +45,7 @@ class MorphoPyStatsTemplate(dj.Computed):
         max_branch_angle : float32
         min_branch_angle : float32
         mean_branch_angle : float32
-        max_degree : int
+        max_degree : int32
         tree_asymmetry : float32
         max_path_dist_to_soma = NULL : float32
         mean_soma_exit_angle = NULL : float32
@@ -66,11 +66,9 @@ class MorphoPyStatsTemplate(dj.Computed):
 
     def make(self, key, verbose: bool = False):
         skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
+        skel_file = skel_file.full_path
         post_has_axon = 0 if post_has_axon is None else post_has_axon
-        if len(self.tab_skel_final.CalibratedRadii & key) > 0:
-            post_has_cal = int((self.tab_skel_final.CalibratedRadii & key).fetch1('post_has_cal'))
-        else:
-            post_has_cal = 0
+        post_has_cal = 0  # radii calibration tracked by SkelFinalCal table
         morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
 
         if len(morph.get_dendrite_nodes()) < 20 or len(morph.get_branchpoints()) < 1:
@@ -88,6 +86,8 @@ class MorphoPyStatsTemplate(dj.Computed):
             key = np.random.choice(self.fetch('KEY'))
         stats = (self & key).fetch1()
         skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
         skel = load_skel(swc_file or skel_file)
         fig, ax = plt.subplots(1, 1, figsize=(6, 6))
         print(stats)

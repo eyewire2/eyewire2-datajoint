@@ -21,13 +21,18 @@ CELL_RLIM = None
 ##########################################################################
 
 @morph_schema
-class Cell(tables.CellTemplate):
+class Dataset(tables.DatasetTemplate):
     pass
 
 
 @morph_schema
+class Cell(tables.CellTemplate):
+    tab_dataset = Dataset
+
+
+@morph_schema
 class Spreadsheet(tables.SpreadsheetTemplate):
-    pass
+    tab_dataset = Dataset
 
 
 @morph_schema
@@ -53,14 +58,16 @@ class Mesh(tables.MeshTemplate):
 
 
 @morph_schema
-class Supervoxel(tables.SupervoxelFromCoordTemplate):
+class SupervoxelFromCoord(tables.SupervoxelFromCoordTemplate):
     _cv = cv
+    _sv_cache_csv = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/lineage/coords_to_supervoxel_lookup.csv"
 
 
 @morph_schema
 class SupervoxelLineage(tables.SupervoxelLineageTemplate):
     _client = cave_client
-    tab_sv = Supervoxel
+    _lineage_cache_csv = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/lineage/supervoxel_lineage_lookup.csv"
+    tab_sv = SupervoxelFromCoord
 
     class Lineage(tables.SupervoxelLineageTemplate.Lineage):
         pass
@@ -112,7 +119,7 @@ class Skel(tables.SkelTemplate):
 
 @morph_schema
 class SACSurface(tables.SACSurfaceTemplate):
-    pass
+    tab_dataset = Dataset
 
 
 @morph_schema
@@ -124,15 +131,16 @@ class Warper(tables.WarperTemplate):
 class SkelFinal(tables.SkelFinalTemplate):
     tab_warper = Warper
     tab_mesh = Mesh
-    tab_spsh_cell = SpreadsheetCell
     tab_skel = Skel
-    tab_cellclass = CellClass
 
     class Soma(tables.SkelFinalTemplate.Soma):
         pass
 
-    class CalibratedRadii(tables.SkelFinalTemplate.CalibratedRadii):
-        pass
+
+@morph_schema
+class SkelFinalCal(tables.SkelFinalCalTemplate):
+    tab_skel_final = SkelFinal
+    tab_mesh = Mesh
 
 
 ##########################################################################
@@ -201,16 +209,16 @@ class MorphoPyStatAxon(tables.MorphoPyStatAxonTemplate):
 @morph_schema
 class MorphoPyStatCalibratedRadii(tables.MorphoPyStatRadiiTemplate):
     _zlim = CELL_ZLIM
-    _rlim = CELL_RLIM 
+    _rlim = CELL_RLIM
     _r_center = 'soma'
     _radius_metric = 'calibrated'
     tab_skel_final = SkelFinal
-    
+    tab_skel_final_cal = SkelFinalCal
+
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL"
-                    & (self.tab_skel_final.CalibratedRadii() & "post_has_cal=1")).proj()
+            return (self.tab_skel_final & "skel_file IS NOT NULL").proj() & self.tab_skel_final_cal().proj()
         except (AttributeError, TypeError):
             pass
 

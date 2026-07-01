@@ -18,7 +18,7 @@ class ConvexHullTemplate(dj.Computed):
     def definition(self):
         definition = f"""
         -> self.tab_skel_final
-        post_has_axon : tinyint  # Has Axon? 1 = True, 0 = False
+        post_has_axon : bool  # Has Axon? 1 = True, 0 = False
         ---
         hull_perimeter : float32  # perimeter of the convex hull in um
         hull_area : float32  # area of the convex hull in um^2
@@ -41,6 +41,8 @@ class ConvexHullTemplate(dj.Computed):
 
     def make(self, key, exists: str = 'error', verbose: bool = False):
         skel_file, swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file', 'post_has_axon')
+        skel_file = skel_file.full_path if skel_file is not None else None
+        swc_file = swc_file.full_path if swc_file is not None else None
         post_has_axon = 0 if post_has_axon is None else post_has_axon
         skel = load_skel(swc_file or skel_file, zlim=self._zlim)
 
@@ -79,6 +81,8 @@ class ConvexHullTemplate(dj.Computed):
             key = np.random.choice(self.fetch('KEY'))
 
         skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path if skel_file is not None else None
+        swc_file = swc_file.full_path if swc_file is not None else None
         hull_points = (self & key).fetch1('hull_points')
         skel = load_skel(swc_file or skel_file)
 

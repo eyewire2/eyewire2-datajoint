@@ -19,7 +19,7 @@ class MorphoPyShollTemplate(dj.Computed):
         definition = f"""
         -> self.tab_skel_final
         ---
-        sholl_profile_max : int
+        sholl_profile_max : int32
         sholl_profile : <blob>
         """
         return definition
@@ -37,7 +37,7 @@ class MorphoPyShollTemplate(dj.Computed):
             pass
 
     def make(self, key, verbose: bool = False):
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
         morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
 
         if len(morph.get_dendrite_nodes()) < 20 or len(morph.get_branchpoints()) < 1:
@@ -59,7 +59,7 @@ class MorphoPyShollTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
         counts = (self & key).fetch1('sholl_profile')
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
         morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
 
         tree = morph.get_dendritic_tree() if self._use_dendrites else morph.get_axonal_tree()

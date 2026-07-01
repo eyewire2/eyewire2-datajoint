@@ -306,14 +306,14 @@ class HitsEdgeTemplate(dj.Computed):
         return f"""
         -> self.tab_skel
         ---
-        n_dendrite_tips : int      # Number of dendritic tips (ntype=3)
-        n_hits_boundary : smallint  # Dendritic tips hitting any effective boundary
-        n_hits_zmax : smallint
-        n_hits_zmin : smallint
-        n_hits_xmax : smallint      # Hits near xmax side of per-z convex hull
-        n_hits_xmin : smallint
-        n_hits_ymax : smallint
-        n_hits_ymin : smallint
+        n_dendrite_tips : int32      # Number of dendritic tips (ntype=3)
+        n_hits_boundary : int16  # Dendritic tips hitting any effective boundary
+        n_hits_zmax : int16
+        n_hits_zmin : int16
+        n_hits_xmax : int16      # Hits near xmax side of per-z convex hull
+        n_hits_xmin : int16
+        n_hits_ymax : int16
+        n_hits_ymin : int16
         """
 
     @property
@@ -348,7 +348,7 @@ class HitsEdgeTemplate(dj.Computed):
         return cls._volume_boundary
 
     def make(self, key):
-        skel_file = (self.tab_skel & key).fetch1('skel_file')
+        skel_file = (self.tab_skel & key).fetch1('skel_file').full_path
         skel = load_skel(skel_file, target_unit='um')
         dendrite_tips = get_dendrite_tips(skel)
 
@@ -375,7 +375,7 @@ class HitsEdgeTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel & key).fetch1('skel_file')
+        skel_file = (self.tab_skel & key).fetch1('skel_file').full_path
         print(skel_file)
         skel = load_skel(skel_file, target_unit='um')
 

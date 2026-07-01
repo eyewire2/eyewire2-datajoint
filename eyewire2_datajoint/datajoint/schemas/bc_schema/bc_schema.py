@@ -21,13 +21,18 @@ BC_RLIM = (0, 100)
 ##########################################################################
 
 @bc_schema
-class Cell(tables.CellTemplate):
+class Dataset(tables.DatasetTemplate):
     pass
 
 
 @bc_schema
+class Cell(tables.CellTemplate):
+    tab_dataset = Dataset
+
+
+@bc_schema
 class Spreadsheet(tables.SpreadsheetTemplate):
-    pass
+    tab_dataset = Dataset
 
 
 @bc_schema
@@ -141,15 +146,16 @@ class Warper(tables.WarperTemplate):
 class SkelFinal(tables.SkelFinalTemplate):
     tab_warper = Warper
     tab_mesh = Mesh
-    tab_spsh_cell = SpreadsheetCell
     tab_skel = Skel
-    tab_cellclass = CellClass
 
     class Soma(tables.SkelFinalTemplate.Soma):
         pass
 
-    class CalibratedRadii(tables.SkelFinalTemplate.CalibratedRadii):
-        pass
+
+@bc_schema
+class SkelFinalCal(tables.SkelFinalCalTemplate):
+    tab_skel_final = SkelFinal
+    tab_mesh = Mesh
 
 
 ##########################################################################
@@ -188,16 +194,16 @@ class MorphoPyStatAll(tables.MorphoPyStatAllTemplate):
 @bc_schema
 class MorphoPyStatCalibratedRadii(tables.MorphoPyStatRadiiTemplate):
     _zlim = BC_ZLIM
-    _rlim = BC_RLIM 
+    _rlim = BC_RLIM
     _r_center = 'soma'
     _radius_metric = 'calibrated'
     tab_skel_final = SkelFinal
-    
+    tab_skel_final_cal = SkelFinalCal
+
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL"
-                    & (self.tab_skel_final.CalibratedRadii() & "post_has_cal=1")).proj()
+            return (self.tab_skel_final & "skel_file IS NOT NULL").proj() & self.tab_skel_final_cal().proj()
         except (AttributeError, TypeError):
             pass
 

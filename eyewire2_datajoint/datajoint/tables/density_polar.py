@@ -16,7 +16,7 @@ class DensityPolarParamsTemplate(dj.Manual):
     @property
     def definition(self):
         definition = f"""
-        polar_dens_id : tinyint unsigned
+        polar_dens_id : int8
         ---
         r_edges : <blob>
         t_edges : <blob>
@@ -107,6 +107,8 @@ class DensityPolarTemplate(dj.Computed):
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
         
         skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
         skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
@@ -215,6 +217,8 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
         
         skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
         skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
 
         polar_profile_dict = get_xyz_profile(

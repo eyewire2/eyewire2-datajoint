@@ -741,8 +741,8 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
         -> self.tab_skel.proj(cell1="cell", skel_kws_id1="skel_kws_id", skel_file1="skel_file")
         -> self.tab_skel.proj(cell2="cell", skel_kws_id2="skel_kws_id", skel_file2="skel_file")
         ---
-        n_seeds     : int           # contact seeds found from skeleton pair
-        n_sites     : int           # contact sites after approximation
+        n_seeds     : int32           # contact seeds found from skeleton pair
+        n_sites     : int32           # contact sites after approximation
         total_area  : float32         # total contact area (µm²)
         centers     : <blob>      # (N, 3) contact site centres in nm
         areas       : <blob>      # (N,) contact site areas in µm²
@@ -911,9 +911,9 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
         -> self.tab_skel.proj(cell1="cell", skel_kws_id1="skel_kws_id", skel_file1="skel_file")
         -> self.tab_skel.proj(cell2="cell", skel_kws_id2="skel_kws_id", skel_file2="skel_file")
         ---
-        n_seeds     : int           # contact seeds found from skeleton pair
-        n_sites_raw : int           # contact sites before quality filtering
-        n_sites     : int           # contact sites after quality filtering
+        n_seeds     : int32           # contact seeds found from skeleton pair
+        n_sites_raw : int32           # contact sites before quality filtering
+        n_sites     : int32           # contact sites after quality filtering
         total_area  : float32         # total contact area across filtered sites (µm²)
         centers     : <blob>      # (N, 3) contact site centres in nm  (filtered)
         areas       : <blob>      # (N,) contact site areas in nm²  (filtered)
@@ -1189,11 +1189,11 @@ class CrossContactSitesApproxTemplate(_CrossContactSitesBase, ContactSitesApprox
         return f"""
         cell1 : varchar(18)
         cell2 : varchar(18)
-        skel_kws_id : tinyint unsigned
-        ew : tinyint unsigned
+        skel_kws_id : int8
+        ew : int8
         ---
-        n_seeds     : int           # contact seeds found from skeleton pair
-        n_sites     : int           # contact sites after approximation
+        n_seeds     : int32           # contact seeds found from skeleton pair
+        n_sites     : int32           # contact sites after approximation
         total_area  : float32         # total contact area (µm²)
         centers     : <blob>      # (N, 3) contact site centres in nm
         areas       : <blob>      # (N,) contact site areas in µm²
@@ -1239,12 +1239,12 @@ class CrossContactSitesMeshTemplate(_CrossContactSitesBase, ContactSitesMeshTemp
         return f"""
         cell1 : varchar(18)
         cell2 : varchar(18)
-        skel_kws_id : tinyint unsigned
-        ew : tinyint unsigned
+        skel_kws_id : int8
+        ew : int8
         ---
-        n_seeds     : int           # contact seeds found from skeleton pair
-        n_sites_raw : int           # contact sites before quality filtering
-        n_sites     : int           # contact sites after quality filtering
+        n_seeds     : int32           # contact seeds found from skeleton pair
+        n_sites_raw : int32           # contact sites before quality filtering
+        n_sites     : int32           # contact sites after quality filtering
         total_area  : float32         # total contact area across filtered sites (µm²)
         centers     : <blob>      # (N, 3) contact site centres in nm  (filtered)
         areas       : <blob>      # (N,) contact site areas in nm²  (filtered)

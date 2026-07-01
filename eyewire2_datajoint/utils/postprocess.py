@@ -52,15 +52,16 @@ def detect_soma_and_connect_skeleton(
         verbose=verbose,
     )
 
-    skel = skel.rebuild_mst(verbose=verbose)
+    if skel.nodes.shape[0] > 1:
+        skel = skel.rebuild_mst(verbose=verbose)
 
-    skel = skel.prune_neurites(
-        mesh_vertices=mesh_vertices,
-        tip_extent_factor=tip_extent_factor,
-        stem_extent_factor=stem_extent_factor,
-        drop_single_node_branches=True,
-        verbose=verbose,
-    )
+        skel = skel.prune_neurites(
+            mesh_vertices=mesh_vertices,
+            tip_extent_factor=tip_extent_factor,
+            stem_extent_factor=stem_extent_factor,
+            drop_single_node_branches=True,
+            verbose=verbose,
+        )
 
     return skel, post_info
 
@@ -135,7 +136,6 @@ def warp_skeleton(
 def postprocess_axon(
         skel: Skeleton,
         *,
-        cellclass: str | None,
         ais_xyz_um: tuple[float, float, float] | None,
         vanishing_point_xy: np.ndarray | None = None,
         drop_proximal_um: float = 150.0,
@@ -147,10 +147,6 @@ def postprocess_axon(
         verbose: bool = False,
         plot: bool = False,
 ):
-    if cellclass is not None:
-        cellclass = cellclass.lower()
-        if not cellclass in ['rgc', 'bc', 'hc', 'ac', 'glia', 'nucleus', 'fragment']:
-            raise ValueError(f"Unknown cellclass: {cellclass}")
     post_info = {}
     if ais_xyz_um is not None:
         post_info['input_ais'] = ais_xyz_um
@@ -687,6 +683,12 @@ def detect_axon(
             warn('Aborting axon detection: Skeleton has too few nodes.')
         detected_axon = False
         return detected_axon, [], "ERR1"
+    
+    if 1 not in skel.ntype:
+        if verbose:
+            warn('Aborting axon detection: Skeleton has no soma node.')
+        detected_axon = False
+        return detected_axon, [], "ERR2"
 
     if reset_axon_ntypes:
         dendrite_type = 3 if np.any(skel.ntype == 3) else 0

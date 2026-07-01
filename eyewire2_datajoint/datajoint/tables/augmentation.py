@@ -9,7 +9,8 @@ import numpy as np
 import skeliner as sk
 from matplotlib import pyplot as plt
 
-from eyewire2_datajoint.utils import get_data_path, load_skel, save_skel_to_npz
+from eyewire2_datajoint.utils import load_skel
+from eyewire2_datajoint.utils.paths import get_data_dir
 from eyewire2_datajoint.utils.augmentation import sample_from_2d_histogram, augment_skel
 
 
@@ -19,8 +20,8 @@ class AugmentParamsTemplate(dj.Manual):
     @property
     def definition(self):
         definition = f"""
-        aug_id : tinyint unsigned
-        ds : tinyint unsigned  # Dataset ID, 1 for Eyewire 1, 2 for Eyewire 2, 3 and higher for other datasets
+        aug_id : int8
+        ds : int8  # Dataset ID, 1 for Eyewire 1, 2 for Eyewire 2, 3 and higher for other datasets
         ---
         rotation_max : float32  # maximum +/- rotation angle in degrees. +/- 180 means full rotation
         prob_hflip : float32  # probability of flipping the skeleton horizontally
@@ -201,12 +202,12 @@ class AugmentSkelTemplate(dj.Computed):
         -> self.tab_aug_seed
         -> self.tab_skel_final
         ---
-        skel_file : <filepath@swcaug>  # augmented skeleton file
+        skel_file : <filepath@data>  # augmented skeleton file
         aug_frac_removed : float32  # fraction of skeleton nodes removed during augmentation
         aug_n_dropped : int64  # number of branches dropped
         aug_rotation : float32  # rotation angle in degrees
-        aug_hflip : tinyint unsigned  # whether the skeleton was flipped horizontally
-        aug_vflip : tinyint unsigned  # whether the skeleton was flipped vertically
+        aug_hflip : bool  # whether the skeleton was flipped horizontally
+        aug_vflip : bool  # whether the skeleton was flipped vertically
         aug_x_pos : float32  # x position in um
         aug_y_pos : float32  # y position in um
         """
@@ -253,7 +254,7 @@ class AugmentSkelTemplate(dj.Computed):
     @staticmethod
     def save_skel(skel_file, skel):
         skel.convert_unit(target_unit='um')
-        save_skel_to_npz(skel, skel_file)
+        skel.to_npz(skel_file)
 
     def make(self, key, exists: str = 'overwrite', verbose: bool = False):
         if not exists in {'error', 'skip', 'overwrite'}:
@@ -261,6 +262,7 @@ class AugmentSkelTemplate(dj.Computed):
 
         aug_hash = (self.tab_aug_params & key).fetch1('aug_hash')
         cell, ds, skel_file = (self.tab_skel_final & key).fetch1('cell', 'ds', 'skel_file')
+        skel_file = skel_file.full_path
 
         aug_params = (self.tab_aug_params & key).fetch1()
         xmin, xmax, ymin, ymax = aug_params['xmin'], aug_params['xmax'], aug_params['ymin'], aug_params['ymax']
@@ -277,9 +279,7 @@ class AugmentSkelTemplate(dj.Computed):
 
         sx, sy = (self.tab_skel_final.Soma & key).fetch1('soma_x_um', 'soma_y_um')
 
-        location = os.path.join(get_data_path(ds=ds), 'swc-aug')
-        if not os.path.isdir(location):
-            raise FileNotFoundError(f"Data path {location} does not exist.")
+        location = get_data_dir(ds=ds, kind='swc-aug')
 
         os.makedirs(os.path.join(location, aug_hash), exist_ok=True)
         skel_aug_file = os.path.join(location, aug_hash, f"{cell}_aug{sample_id}.npz")
@@ -360,8 +360,8 @@ class AugmentSkelTemplate(dj.Computed):
 
         key.pop('sample_id')
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        skel_aug_files = (self & key).fetch('skel_file')
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
+        skel_aug_files = [f.full_path for f in (self & key).fetch('skel_file')]
 
         skel = load_skel(skel_file)
         skels_aug = [load_skel(f) for f in skel_aug_files]

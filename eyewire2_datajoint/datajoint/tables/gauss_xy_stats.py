@@ -62,7 +62,7 @@ class GaussXYStatsTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
         skel = sk.io.load_npz(skel_file)
 
         model_params = (self.tab_gauss_xy & key).fetch1('xy_gauss_fit')
