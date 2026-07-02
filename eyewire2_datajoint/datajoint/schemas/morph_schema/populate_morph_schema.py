@@ -3,6 +3,41 @@ Populate morph schema (DataJoint v2).
 
 Run as a script for a full pipeline run, or import and call individual
 functions as needed — each assumes its prerequisites are already populated.
+
+Pipeline steps run in order (see STEPS): dataset, spreadsheets, mesh,
+json_annotations, supervoxel_lineages, skel, cell_coords, sac_surface_warper,
+skel_final, hits_edge, convex_hull, morphopy_stats, polar_density,
+z_properties, sholl.
+
+CLI usage — run only a subset of steps, or run everything except a subset:
+
+    uv run populate_morph_schema.py --only mesh
+    uv run populate_morph_schema.py --only mesh skel
+    uv run populate_morph_schema.py --skip morphopy_stats polar_density sholl
+
+`--only` and `--skip` are mutually exclusive. With neither flag, all steps run.
+
+Interactive/script usage — call `main()` with the steps you want set to
+True and the rest to False (each defaults to True), or call the
+`populate_*` function for a single step directly. Either way you must call
+`setup()` first to load the DataJoint config and activate the schema:
+
+    from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import (
+        setup, main, populate_mesh,
+    )
+
+    setup()  # required before any populate_* call — loads dj.config, activates schema
+    populate_mesh()  # populate only meshes
+
+    # or, equivalently, restrict main() to a single step:
+    main(dataset=False, spreadsheets=False, mesh=True, json_annotations=False,
+         supervoxel_lineages=False, skel=False, cell_coords=False,
+         sac_surface_warper=False, skel_final=False, hits_edge=False,
+         convex_hull=False, morphopy_stats=False, polar_density=False,
+         z_properties=False, sholl=False)
+
+Note `main()` also calls `setup()` internally, so don't call `setup()` again
+if you're going through `main()`.
 """
 
 import getpass
@@ -37,28 +72,6 @@ def _parse_edge(spec):
     if 'log_arange' in spec:
         return np.append(0, 10 ** np.arange(*spec['log_arange']))
     raise ValueError(f"Unknown edge specification: {spec}")
-
-
-# ============================================================
-# Static data
-# ============================================================
-
-NUCLEI = [
-    720575940560795627, 720575940560796651, 720575940560817131, 720575940563109444, 720575940563134020, 720575940564511400, 720575940564726184, 720575940564745384, 720575940565361046, 720575940565363094,
-    720575940568311510, 720575940552023318, 720575940581276214, 720575940554964045, 720575940577869177, 720575940556732574, 720575940559221863, 720575940559398767, 720575940553763383, 720575940558296564, 720575940530131771,
-    720575940549383401, 720575940565121054, 720575940548324365, 720575940542810594, 720575940568964116, 720575940558692561, 720575940550998188, 720575940544154922, 720575940563416560, 720575940553870321, 720575940556336046,
-    720575940566595384, 720575940563392496, 720575940568727809, 720575940585402260, 720575940549706443,
-    720575940536724199, 720575940542329952, 720575940542444896, 720575940551784775, 720575940542960680, 720575940555529633, 720575940551898695, 720575940552134471, 720575940570227961, 720575940555123617, 720575940560792336,
-    720575940562889661, 720575940551928029, 720575940550977687, 720575940540814214, 720575940569749537, 720575940551964125, 720575940552221917, 720575940558443765, 720575940555109025, 720575940557560236, 720575940548276169,
-    720575940566627905, 720575940553393647, 720575940553892342, 720575940555716785,
-    720575940496077969, 720575940530337431, 720575940530811478, 720575940530846550, 720575940539432070, 720575940547713967, 720575940547715899, 720575940549068256, 720575940549073376, 720575940549332576, 720575940550043377,
-    720575940554425255, 720575940554698663, 720575940554892228, 720575940555441368, 720575940555443672, 720575940556090159, 720575940556171057, 720575940557778755, 720575940557899796, 720575940558188921, 720575940558872073,
-    720575940559308651, 720575940560716690, 720575940562465286, 720575940562945892, 720575940563078244, 720575940563516989, 720575940564008373, 720575940564215100, 720575940564332900, 720575940564940158, 720575940564967919,
-    720575940565367464, 720575940567324958, 720575940567399033, 720575940567414814, 720575940567927582,
-    720575940567955998, 720575940567960606, 720575940567961374, 720575940567969822, 720575940568481406, 720575940568989982, 720575940569130526, 720575940569427135, 720575940576868298, 720575940584161334,
-    720575940546586482, 720575940547260232, 720575940551459011, 720575940551678538, 720575940551849566, 720575940552410743, 720575940552679825, 720575940554313290, 720575940558592176, 720575940560633655, 720575940561865226,
-    720575940569193310, 720575940571931280, 720575940573018412, 720575940574625234, 720575940575573429, 720575940576723460,
-]
 
 
 EW2_MAIN_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_cells/"
@@ -96,13 +109,19 @@ def populate_spreadsheets():
     
 
 def populate_mesh():
+    # Compress existing meshes
+    Mesh().compress_existing(ds=1, verbose=True, n_workers=20)
     Mesh().compress_existing(ds=2, verbose=True, n_workers=20)
-    Mesh().populate(dict(ds=1), make_kwargs=dict(verbose=False, download_missing=False),
-                    processes=1, display_progress=True)
-    Mesh().download_batches(verbose=True, compress=True, batch_size=10)
+
+    # Add already downloaded meshes
+    Mesh().populate(make_kwargs=dict(verbose=False, download_missing=False), processes=30, display_progress=True)
+    
+    # Download missing meshes and populate
+    print(f'Downloading {len(Cell() - Mesh())} meshes and populating...')
+
+    Mesh().download_batches(verbose=True, batch_size=10)
     Mesh().populate(dict(ds=2), make_kwargs=dict(verbose=False, download_missing=True),
                     processes=1, display_progress=True, suppress_errors=True)
-    print('done mesh')
 
 
 def populate_json_annotations(restriction="ds=2"):
@@ -111,11 +130,15 @@ def populate_json_annotations(restriction="ds=2"):
     JsonAnnots().populate(restriction, processes=20, display_progress=True, suppress_errors=True)
 
 
-def populate_supervoxel_lineages(ds=2, spsh_id=1):
+def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None):
+    if date is None:
+        import datetime
+        date = datetime.datetime.now().strftime("%Y-%m-%d")
+        
     SupervoxelFromCoord().sync_from_spreadsheet(ds=ds, spsh_id=spsh_id, spreadsheet_cell_tab=SpreadsheetCell)
     SupervoxelLineage().populate_from_csv()
     SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True)
-    SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
+    SupervoxelLineage().update_lineage(f"fetched_at<'{date}'", verbose=1, display_progress=True)
 
 
 def populate_skel_params():
@@ -151,21 +174,14 @@ def populate_sac_surface_warper():
 
 
 def populate_skel_final():
-    SkelFinal().populate(
-        Cell.proj() - SkelFinal().proj(),
-        display_progress=True, processes=10, suppress_errors=True,
-        make_kwargs=dict(exists='accept', verbose=False),
-    )
-    print(f"SkelFinal with skel_file IS NULL: {len(SkelFinal() & 'skel_file IS NULL')}")
-    cells = SkelFinal().fetch('cell')
-    if len(np.unique(cells)) != len(cells):
-        print('WARNING: CELL DUPLICATES!!!')
-    for cellclass in ['RGC', 'AC']:
-        print(cellclass)
-        keys = (SkelFinal & f"post_cellclass='{cellclass}' and ds=2").fetch('KEY')
-        failed_keys = SkelFinal().post_populate(keys, kind='axon', processes=5, suppress_errors=True)
-        print(f"Completed {cellclass}. Failed keys: {len(failed_keys)}")
-    print('done postprocessing')
+    ds_list = Spreadsheet().fetch('ds')
+    for ds in ds_list:
+        print('#'*60, f'\n{ds=}', '\n' + '#'*60)
+        SkelFinal().populate(
+            f"ds={ds}",
+            display_progress=True, suppress_errors=False,
+            make_kwargs=dict(exists='accept', verbose=False),
+            processes=5)
 
 
 def populate_cell_coords():

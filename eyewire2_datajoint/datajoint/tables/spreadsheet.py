@@ -144,8 +144,9 @@ class SpreadsheetTemplate(dj.Manual):
             gsheet_url: Google Sheets URL or spreadsheet key. Required only when no DB
                 entry exists yet (first-time setup).
             spsh_cell_tab: SpreadsheetRow table instance to sync (optional).
-            tab_cell: Cell table instance to sync new cell IDs into (optional).
-                Requires spsh_cell_tab. Adds new cell IDs only; never deletes.
+            tab_cell: Cell table instance to sync cell IDs into (optional). Requires
+                spsh_cell_tab. Always adds new cell IDs; removes cells no longer in
+                any spreadsheet for this ds only if confirm_deletions=True.
             sheet_name: Worksheet name; None uses the first worksheet.
             credentials_path: Path to service-account JSON; None uses OAuth2 user flow.
             confirm_deletions: If True, rows present in the DB but absent from the new
@@ -200,9 +201,11 @@ class SpreadsheetTemplate(dj.Manual):
             csv_path: Path to the manually downloaded CSV file.
             col_dict: Column-mapping dict; uses the stored one if not given.
             spsh_cell_tab: SpreadsheetRow table instance to sync (optional).
-            tab_cell: Cell table instance to sync new cell IDs into (optional).
-                Requires spsh_cell_tab. Adds new cell IDs only; never deletes.
-            confirm_deletions: If True, rows absent from the CSV are deleted.
+            tab_cell: Cell table instance to sync cell IDs into (optional). Requires
+                spsh_cell_tab. Always adds new cell IDs; removes cells no longer in
+                any spreadsheet for this ds only if confirm_deletions=True.
+            confirm_deletions: If True, rows absent from the CSV are deleted, and
+                stale cells (see tab_cell above) are removed too.
             run_if_name_not_new : If True, runs the sync even if the CSV filename is not newer than the stored latest_csv.
         """
         key = {'ds': ds, 'spsh_id': spsh_id}
@@ -234,7 +237,8 @@ class SpreadsheetTemplate(dj.Manual):
                                      confirm_deletions=confirm_deletions)
 
         if tab_cell is not None and spsh_cell_tab is not None:
-            tab_cell.sync_from_spreadsheet(key['ds'], key['spsh_id'], spsh_cell_tab)
+            tab_cell.sync_from_spreadsheet(key['ds'], key['spsh_id'], spsh_cell_tab,
+                                           remove=confirm_deletions, prompt=False)
 
 
 class SpreadsheetRowTemplate(dj.Computed):

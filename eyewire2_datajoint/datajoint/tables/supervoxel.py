@@ -150,26 +150,8 @@ class SupervoxelFromCoordTemplate(dj.Manual):
 
     # --------------------------------------------------------------------
 
-    def sync_from_spreadsheet(self, ds: int, spsh_id: int, spreadsheet_cell_tab,
-                              remove_stale=False) -> int:
-        """
-        Insert supervoxel lookup coordinates from SpreadsheetRow soma and nucleus annotations.
-
-        Fetches stored voxel coordinates and calls insert_from_coord() for each
-        coordinate not already in the table.
-
-        Args:
-            ds: Dataset ID.
-            spsh_id: Spreadsheet ID.
-            spreadsheet_cell_tab: SpreadsheetRow table class (unrestricted; restricted
-                internally to ds/spsh_id).
-            remove_stale: If True, delete rows whose coords are no longer in the
-                spreadsheet (cascades to SupervoxelLineage — use with care).
-
-        Returns:
-            Number of newly inserted supervoxel rows.
-        """
-        import warnings
+    def _target_coords(self, ds: int, spsh_id: int, spreadsheet_cell_tab) -> set:
+        """Soma + nucleus voxel coords annotated for (ds, spsh_id) in spreadsheet_cell_tab."""
         spreadsheet_row_tab = spreadsheet_cell_tab & {'ds': ds, 'spsh_id': spsh_id}
 
         target_coords = set()
@@ -196,14 +178,36 @@ class SupervoxelFromCoordTemplate(dj.Manual):
                     int(row['nuc_annot_z_vox']),
                 ))
 
-        existing_coords = set(zip(*[
+        return target_coords
+
+    def _existing_coords(self) -> set:
+        return set(zip(*[
             self.fetch('seg_vox_x').tolist(),
             self.fetch('seg_vox_y').tolist(),
             self.fetch('seg_vox_z').tolist(),
         ])) if len(self) > 0 else set()
 
+    def add_from_spreadsheet(self, ds: int, spsh_id: int, spreadsheet_cell_tab) -> int:
+        """
+        Insert supervoxel lookup coordinates from SpreadsheetRow soma and nucleus annotations.
+
+        Fetches stored voxel coordinates and calls insert_from_coord() for each
+        coordinate not already in the table. Non-destructive.
+
+        Args:
+            ds: Dataset ID.
+            spsh_id: Spreadsheet ID.
+            spreadsheet_cell_tab: SpreadsheetRow table class (unrestricted; restricted
+                internally to ds/spsh_id).
+
+        Returns:
+            Number of newly inserted supervoxel rows.
+        """
+        target_coords = self._target_coords(ds, spsh_id, spreadsheet_cell_tab)
+        existing_coords = self._existing_coords()
+
         new_coords = target_coords - existing_coords
-        print(f"[sync_from_spreadsheet] {len(new_coords)} new coords to insert "
+        print(f"[add_from_spreadsheet] {len(new_coords)} new coords to insert "
               f"(total target={len(target_coords)}, existing={len(existing_coords)})")
 
         csv_cache = self._load_csv_cache()
@@ -226,25 +230,73 @@ class SupervoxelFromCoordTemplate(dj.Manual):
                 else:
                     n_failed += 1
 
-        print(f"[sync_from_spreadsheet] inserted {n_inserted} supervoxels, "
+        print(f"[add_from_spreadsheet] inserted {n_inserted} supervoxels, "
               f"{n_failed} failed/skipped")
+        return n_inserted
 
-        if remove_stale:
-            stale_coords = existing_coords - target_coords
-            if stale_coords:
-                warnings.warn(
-                    f"[sync_from_spreadsheet] remove_stale=True: deleting {len(stale_coords)} "
-                    f"stale coord(s) — this cascades to SupervoxelLineage."
-                )
-                _safemode = dj.config.get('safemode', True)
-                dj.config['safemode'] = False
-                try:
-                    for x, y, z in stale_coords:
-                        (self & {'seg_vox_x': x, 'seg_vox_y': y, 'seg_vox_z': z}).delete()
-                finally:
-                    dj.config['safemode'] = _safemode
-                print(f"[sync_from_spreadsheet] deleted {len(stale_coords)} stale coord(s)")
+    def remove_not_in_spreadsheet(self, ds: int, spsh_id: int, spreadsheet_cell_tab,
+                                   prompt: bool = True) -> int:
+        """
+        Delete supervoxel coords no longer annotated (as soma/nucleus) for (ds, spsh_id)
+        in spreadsheet_cell_tab.
 
+        Destructive — cascades to SupervoxelLineage for the removed coord(s).
+
+        Args:
+            ds: Dataset ID.
+            spsh_id: Spreadsheet ID.
+            spreadsheet_cell_tab: SpreadsheetRow table class (unrestricted; restricted
+                internally to ds/spsh_id).
+            prompt: If True (default), uses DataJoint's standard delete prompt and
+                waits for interactive confirmation before deleting. If False, deletes
+                without asking.
+
+        Returns:
+            Number of coords actually removed.
+        """
+        target_coords = self._target_coords(ds, spsh_id, spreadsheet_cell_tab)
+        existing_coords = self._existing_coords()
+        stale_coords = existing_coords - target_coords
+
+        if not stale_coords:
+            print(f"[remove_not_in_spreadsheet] no stale coords for ds={ds}, spsh_id={spsh_id}")
+            return 0
+
+        print(f"[remove_not_in_spreadsheet] {len(stale_coords)} stale coord(s) no longer "
+              f"annotated for ds={ds}, spsh_id={spsh_id}")
+
+        before = len(self)
+        (self & [{'seg_vox_x': x, 'seg_vox_y': y, 'seg_vox_z': z} for x, y, z in stale_coords]).delete(prompt=prompt)
+        after = len(self)
+        n_removed = before - after
+        print(f"[remove_not_in_spreadsheet] removed {n_removed} coord(s)")
+        return n_removed
+
+    def sync_from_spreadsheet(self, ds: int, spsh_id: int, spreadsheet_cell_tab,
+                              add: bool = True, remove: bool = True, prompt: bool = True) -> int:
+        """
+        Sync this table against a spreadsheet: add new coords and/or remove stale ones.
+
+        Args:
+            ds: Dataset ID.
+            spsh_id: Spreadsheet ID.
+            spreadsheet_cell_tab: SpreadsheetRow table class (unrestricted; restricted
+                internally to ds/spsh_id).
+            add: If True (default), insert coords annotated for (ds, spsh_id) that
+                aren't in this table yet. See add_from_spreadsheet().
+            remove: If True (default), delete coords no longer annotated for
+                (ds, spsh_id). See remove_not_in_spreadsheet().
+            prompt: Passed to remove_not_in_spreadsheet() — whether to wait for
+                interactive confirmation before deleting. Ignored if remove=False.
+
+        Returns:
+            Number of newly inserted supervoxel rows (0 if add=False).
+        """
+        n_inserted = 0
+        if add:
+            n_inserted = self.add_from_spreadsheet(ds, spsh_id, spreadsheet_cell_tab)
+        if remove:
+            self.remove_not_in_spreadsheet(ds, spsh_id, spreadsheet_cell_tab, prompt=prompt)
         return n_inserted
 
 

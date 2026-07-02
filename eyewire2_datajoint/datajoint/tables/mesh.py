@@ -124,9 +124,14 @@ class MeshTemplate(dj.Computed):
 
         self.insert1({**key, 'mesh_file': mesh_file}, skip_duplicates=True)
 
-    def download_batches(self, ds=2, keys=None, batch_size=50, verbose=False):
+    def download_batches(self, ds=2, keys=None, batch_size=10, n_workers=4, verbose=False):
         """
         Download meshes in batches for ew={ds} cells.
+
+        Downloading (network-bound, via CloudVolume) and compressing+writing
+        (CPU/disk-bound) are pipelined: mesh writes for batch N are handed off
+        to a pool of worker processes, and the main process moves on to
+        downloading batch N+1 without waiting for them to finish.
 
         Parameters
         ----------
@@ -134,8 +139,10 @@ class MeshTemplate(dj.Computed):
             Eyewire dataset version.
         keys : list of dict, optional
             List of keys to download. If None, uses all unpopulated keys.
-        batch_size : int, default=50
+        batch_size : int, default=10
             Number of cells to download per batch.
+        n_workers : int, default=4
+            Number of worker processes used to compress and write mesh files.
         verbose : bool, default=False
             Whether to print progress information.
         """
@@ -147,45 +154,80 @@ class MeshTemplate(dj.Computed):
 
         data_dir = self._get_data_dir(ds)
 
-        for i in range(0, len(keys), batch_size):
-            batch_keys = keys[i:i + batch_size]
+        with ProcessPoolExecutor(max_workers=n_workers) as executor:
+            pending = []  # [(future, key), ...] mesh writes in flight
 
-            cells_to_download = []
-            batch_inserts = []
-            key_map = {}
+            def drain(block):
+                """Insert rows for finished writes; if block, wait for all of them."""
+                nonlocal pending
+                still_pending = []
+                inserts = []
+                for fut, key in pending:
+                    if block or fut.done():
+                        try:
+                            inserts.append({**key, 'mesh_file': fut.result()})
+                        except Exception as e:
+                            print(f"Error writing mesh for key {key}: {e}")
+                    else:
+                        still_pending.append((fut, key))
+                pending = still_pending
+                if inserts:
+                    self.insert(inserts, skip_duplicates=True, allow_direct_insert=True)
+                    if verbose > 1:
+                        print(f"Inserted {len(inserts)} records into table")
 
-            for key in batch_keys:
-                cell = (self.tab_cell & key).fetch1('cell')
-                mesh_file = os.path.join(data_dir, f"{cell}.obj")
-                key_map[cell] = key
+            try:
+                for i in range(0, len(keys), batch_size):
+                    batch_keys = keys[i:i + batch_size]
 
-                existing = self._resolve_existing(mesh_file)
-                if existing is not None:
-                    batch_inserts.append({**key, 'mesh_file': existing})
-                else:
-                    cells_to_download.append(cell)
+                    # Pick up any writes from previous batches that finished
+                    # in the background while we were downloading.
+                    drain(block=False)
 
-            if verbose:
-                print(f"Batch {i // batch_size + 1}: {len(cells_to_download)} to download, {len(batch_inserts)} to skip")
+                    cells_to_download = []
+                    batch_inserts = []
+                    key_map = {}
 
-            if cells_to_download:
-                try:
+                    for key in batch_keys:
+                        cell = (self.tab_cell & key).fetch1('cell')
+                        mesh_file = os.path.join(data_dir, f"{cell}.obj")
+                        key_map[cell] = key
+
+                        existing = self._resolve_existing(mesh_file)
+                        if existing is not None:
+                            batch_inserts.append({**key, 'mesh_file': existing})
+                        else:
+                            cells_to_download.append(cell)
+
                     if verbose:
-                        print(f"Downloading {len(cells_to_download)} cells...")
-                    try:
-                        mesh = self._cv.mesh.get(cells_to_download, remove_duplicate_vertices=True)
-                    except (IndexError, KeyError):
-                        print(f"Error fetching meshes for cells: {cells_to_download}. Skipping this batch.")
-                        continue
-                    saved = self._save_fetched_cells(mesh, cells_to_download, data_dir, verbose)
-                    batch_inserts.extend({**key_map[cell], 'mesh_file': path} for cell, path in saved.items())
-                except KeyboardInterrupt:
-                    raise
+                        print(f"Batch {i // batch_size + 1}: {len(cells_to_download)} to download, {len(batch_inserts)} to skip")
 
-            if batch_inserts:
-                self.insert(batch_inserts, skip_duplicates=True, allow_direct_insert=True)
-                if verbose > 1:
-                    print(f"Inserted {len(batch_inserts)} records into table")
+                    if cells_to_download:
+                        if verbose:
+                            print(f"Downloading {len(cells_to_download)} cells...")
+                        try:
+                            mesh = self._cv.mesh.get(cells_to_download, remove_duplicate_vertices=True)
+                        except (IndexError, KeyError):
+                            print(f"Error fetching meshes for cells: {cells_to_download}. Skipping this batch.")
+                            mesh = None
+
+                        if mesh is not None:
+                            for cell in cells_to_download:
+                                mesh_obj = mesh[int(cell)].to_obj()
+                                mesh_file = os.path.join(data_dir, f"{cell}.obj")
+                                fut = executor.submit(_write_mesh_bytes, mesh_obj, mesh_file)
+                                pending.append((fut, key_map[cell]))
+
+                    if batch_inserts:
+                        self.insert(batch_inserts, skip_duplicates=True, allow_direct_insert=True)
+                        if verbose > 1:
+                            print(f"Inserted {len(batch_inserts)} records into table")
+
+                # Wait for the last batch's writes to finish and insert them.
+                drain(block=True)
+            except KeyboardInterrupt:
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
 
     def compress_existing(self, ds=2, n_workers=4, verbose=False):
         """
@@ -312,6 +354,14 @@ class MeshTemplate(dj.Computed):
                     print(f"  {path}: {err}")
 
         return summary
+
+
+def _write_mesh_bytes(mesh_bytes, mesh_file):
+    """Worker for parallel mesh writing. Gzip-compresses `mesh_bytes` to `mesh_file`.gz."""
+    mesh_file_gz = mesh_file + '.gz'
+    with gzip.open(mesh_file_gz, 'wb') as f:
+        f.write(mesh_bytes)
+    return mesh_file_gz
 
 
 def _compress_or_reconcile_one(obj_file):
