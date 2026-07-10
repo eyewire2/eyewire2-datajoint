@@ -3,6 +3,7 @@ import os
 import shutil
 from abc import abstractmethod
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from tqdm import tqdm
 
 import datajoint as dj
 
@@ -42,17 +43,14 @@ class MeshTemplate(dj.Computed):
     def _save_mesh(mesh_obj, mesh_file):
         """Save mesh bytes to disk, compressed as .obj.gz."""
         mesh_file_gz = mesh_file + '.gz'
-        with gzip.open(mesh_file_gz, 'wb') as f:
-            f.write(mesh_obj)
+        _atomic_gzip_write(mesh_obj, mesh_file_gz)
         return mesh_file_gz
 
     @staticmethod
     def _compress_existing(mesh_file):
         """Compress an existing .obj file to .obj.gz and remove the original."""
         mesh_file_gz = mesh_file + '.gz'
-        with open(mesh_file, 'rb') as f_in:
-            with gzip.open(mesh_file_gz, 'wb') as f_out:
-                shutil.copyfileobj(f_in, f_out)
+        _atomic_gzip_copy(mesh_file, mesh_file_gz)
         os.remove(mesh_file)
         return mesh_file_gz
 
@@ -355,12 +353,80 @@ class MeshTemplate(dj.Computed):
 
         return summary
 
+    def remove_corrupted_meshes(self, ds=2, restriction="", verbose=False):
+        """
+        Find mesh files for this ds that fail a full gzip decompression pass
+        (e.g. left truncated by an interrupted write) and remove them: deletes
+        the DB row (cascading to downstream tables) and the bad file from
+        disk, so a later populate()/download_batches() call re-downloads them.
+
+        Parameters
+        ----------
+        ds : int, default=2
+            Which dataset to check.
+        verbose : bool, default=False
+            Print progress information.
+
+        Returns
+        -------
+        list of dict
+            {'key':..., 'mesh_file':..., 'error':...} for each removed entry.
+        """
+        from tqdm import tqdm
+
+        keys, mesh_files = (self & f"ds={ds}" & restriction).fetch('KEY', 'mesh_file')
+
+        removed = []
+        for key, mesh_file in tqdm(zip(keys, mesh_files), total=len(keys), desc="Checking mesh files"):
+            mesh_file = mesh_file.full_path
+            try:
+                with gzip.open(mesh_file, 'rb') as f:
+                    while f.read(1 << 20):
+                        pass
+            except Exception as e:
+                if verbose:
+                    print(f"Corrupt: {mesh_file} ({e})")
+                (self & key).delete(prompt=False)
+                if os.path.exists(mesh_file):
+                    os.remove(mesh_file)
+                removed.append({'key': key, 'mesh_file': mesh_file, 'error': e})
+
+        if verbose:
+            print(f"Removed {len(removed)} corrupted mesh(es)")
+
+        return removed
+
+
+def _atomic_gzip_write(data, dest_path):
+    """Gzip-write `data` to `dest_path` atomically (temp file + rename)."""
+    tmp_path = f"{dest_path}.tmp{os.getpid()}"
+    try:
+        with gzip.open(tmp_path, 'wb') as f:
+            f.write(data)
+        os.replace(tmp_path, dest_path)
+    except BaseException:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
+
+
+def _atomic_gzip_copy(src_path, dest_path):
+    """Gzip-compress `src_path` into `dest_path` atomically (temp file + rename)."""
+    tmp_path = f"{dest_path}.tmp{os.getpid()}"
+    try:
+        with open(src_path, 'rb') as f_in, gzip.open(tmp_path, 'wb') as f_out:
+            shutil.copyfileobj(f_in, f_out)
+        os.replace(tmp_path, dest_path)
+    except BaseException:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
+
 
 def _write_mesh_bytes(mesh_bytes, mesh_file):
     """Worker for parallel mesh writing. Gzip-compresses `mesh_bytes` to `mesh_file`.gz."""
     mesh_file_gz = mesh_file + '.gz'
-    with gzip.open(mesh_file_gz, 'wb') as f:
-        f.write(mesh_bytes)
+    _atomic_gzip_write(mesh_bytes, mesh_file_gz)
     return mesh_file_gz
 
 
@@ -378,10 +444,7 @@ def _compress_or_reconcile_one(obj_file):
         if os.path.exists(gz_file):
             os.remove(obj_file)
             return (obj_file, 'reconciled', gz_file)
-        # Inline compression (equivalent to MeshTemplate._compress_existing) so
-        # the worker doesn't need to import the class.
-        with open(obj_file, 'rb') as f_in, gzip.open(gz_file, 'wb') as f_out:
-            shutil.copyfileobj(f_in, f_out)
+        _atomic_gzip_copy(obj_file, gz_file)
         os.remove(obj_file)
         return (obj_file, 'compressed', gz_file)
     except Exception as e:

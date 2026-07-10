@@ -126,8 +126,8 @@ def populate_mesh():
 
 def populate_json_annotations(restriction="ds=2"):
     JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
-                         display_progress=True, suppress_errors=True)
-    JsonAnnots().populate(restriction, processes=20, display_progress=True, suppress_errors=True)
+                     display_progress=True, suppress_errors=True)
+    JsonAnnots().populate(restriction, processes=10, display_progress=True, suppress_errors=False)
 
 
 def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None):
@@ -147,14 +147,14 @@ def populate_skel_params():
             SkelParams().add1(skel_kws_id=skel_params_i['skel_kws_id'], skel_kws=skel_params_i['skel_kws'])
 
 
-def populate_skel():
+def populate_skel(exists='accept'):
     ds_list = Spreadsheet().fetch('ds')
     for ds in ds_list:
         print('#'*60, f'\nSkeletonize {ds=}', '\n' + '#'*60)
         Skel().populate(
             f"ds={ds}",
-            display_progress=True, suppress_errors=False,
-            make_kwargs=dict(exists='accept', verbose=False, expect_soma=(ds==2)),
+            display_progress=True, suppress_errors=True,
+            make_kwargs=dict(exists=exists, verbose=False, expect_soma=(ds==2)),
             processes=5)
 
 
@@ -179,7 +179,7 @@ def populate_skel_final():
         print('#'*60, f'\n{ds=}', '\n' + '#'*60)
         SkelFinal().populate(
             f"ds={ds}",
-            display_progress=True, suppress_errors=False,
+            display_progress=True, suppress_errors=True,
             make_kwargs=dict(exists='accept', verbose=False),
             processes=5)
 

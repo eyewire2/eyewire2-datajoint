@@ -14,6 +14,8 @@ def detect_soma_and_connect_skeleton(
         skel: Skeleton,
         mesh: trimesh.Trimesh,
         *,
+        soma_seed_point: np.ndarray | None = None,   # NEW
+        soma_shift_warn_factor: float = 5.0,          # NEW
         soma_radius_percentile_threshold=99.9,
         soma_radius_distance_factor=4.0,
         soma_min_nodes=3,
@@ -29,13 +31,37 @@ def detect_soma_and_connect_skeleton(
 
     mesh_vertices = np.asarray(mesh.vertices, dtype=np.float64)
     skel.ntype[:] = 3
-    skel = skel.detect_soma(
-        soma_radius_percentile_threshold=soma_radius_percentile_threshold,
-        soma_radius_distance_factor=soma_radius_distance_factor,
-        soma_min_nodes=soma_min_nodes,
-        mesh_vertices=mesh_vertices,
-        verbose=verbose,
-    )
+
+    if soma_seed_point is not None:
+        # Known-good soma location: reroot there directly instead of the
+        # radius-percentile heuristic in detect_soma(), which is blind to
+        # location and could pick a different node/cluster.
+        seed_point = np.asarray(soma_seed_point, dtype=np.float64)
+        seed_node = int(np.argmin(np.linalg.norm(skel.nodes - seed_point, axis=1)))
+
+        old_center = skel.soma.center
+        old_radius = float(skel.soma.spherical_radius)
+        shift = float(np.linalg.norm(skel.nodes[seed_node] - old_center))
+        post_info["soma_seed_shift"] = shift
+        post_info["soma_seed_shift_factor"] = shift / old_radius if old_radius > 0 else float("inf")
+
+        if old_radius > 0 and shift > soma_shift_warn_factor * old_radius:
+            warn(
+                f"soma_seed_point is {shift:.1f} away from the current root "
+                f"({shift / old_radius:.1f}x the current soma radius of {old_radius:.1f}) "
+                "-- verify soma_seed_point matches this mesh/skeleton before trusting the result.",
+                stacklevel=2,
+            )
+
+        skel = skel.reroot(node_id=seed_node, set_soma_ntype=True, verbose=verbose)
+    else:
+        skel = skel.detect_soma(
+            soma_radius_percentile_threshold=soma_radius_percentile_threshold,
+            soma_radius_distance_factor=soma_radius_distance_factor,
+            soma_min_nodes=soma_min_nodes,
+            mesh_vertices=mesh_vertices,
+            verbose=verbose,
+        )
 
     skel = skel.merge_near_soma_nodes(
         mesh_vertices=mesh_vertices,
@@ -46,15 +72,14 @@ def detect_soma_and_connect_skeleton(
     )
 
     skel.bridge_gaps(
-        bridge_max_factor=None,  # adaptive heuristic
+        bridge_max_factor=None,
         bridge_recalc_after=None,
-        rebuild_mst=False,  # rebuild happens in the next stage
+        rebuild_mst=False,
         verbose=verbose,
     )
 
     if skel.nodes.shape[0] > 1:
         skel = skel.rebuild_mst(verbose=verbose)
-
         skel = skel.prune_neurites(
             mesh_vertices=mesh_vertices,
             tip_extent_factor=tip_extent_factor,
@@ -63,7 +88,7 @@ def detect_soma_and_connect_skeleton(
             verbose=verbose,
         )
 
-    return skel, post_info
+    return skel, post_inf
 
 
 def warp_skeleton(
@@ -790,4 +815,17 @@ def reroot_cellclass_based(skel, cellclass):
         skel.extra['postprocessing']['rerooted_no_soma_old_root_pos'] = old_root_pos
         skel.extra['postprocessing']['rerooted_no_soma_new_root_pos'] = new_root_pos
 
+    return skel
+
+
+def reanchor_soma(
+    skel,
+    soma_seed_point,
+    *,
+    verbose: bool = True,
+):
+    """Reroot skel to the node closest to soma_seed_point."""
+    seed_point = np.asarray(soma_seed_point, dtype=np.float64)
+    seed_node = int(np.argmin(np.linalg.norm(skel.nodes - seed_point, axis=1)))
+    skel = skel.reroot(node_id=seed_node, set_soma_ntype=True, verbose=verbose)
     return skel

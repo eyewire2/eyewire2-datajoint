@@ -11,11 +11,11 @@ from tqdm import tqdm
 from eyewire2_datajoint.utils import plot_skel, load_mesh, load_skel
 from eyewire2_datajoint.utils.paths import get_data_dir
 from eyewire2_datajoint.utils.finalize_skeleton import finalize_skel
-from eyewire2_datajoint.utils.postprocess import postprocess_axon
 
 
 class SkelFinalTemplate(dj.Computed):
     database = ""
+    _voxel_size_nm = (16, 16, 40)  # nm per voxel — set in subclass if different
 
     # Axon direction filter — override in subclass to tune or disable.
     # vanishing_point_xy: (x, y) in µm toward which all axons converge (e.g. optic disc).
@@ -79,6 +79,11 @@ class SkelFinalTemplate(dj.Computed):
         pass
 
     @property
+    @abstractmethod
+    def tab_soma_annotated(self):
+        pass
+
+    @property
     def key_source(self):
         try:
             return self.tab_warper.proj() * self.tab_skel.proj()
@@ -95,6 +100,25 @@ class SkelFinalTemplate(dj.Computed):
             skel_file = (self.tab_skel & key).fetch1('skel_file').full_path
         if mesh_file is None:
             mesh_file = (self.tab_mesh & key).fetch1('mesh_file').full_path
+
+        soma_xs, soma_ys, soma_zs = (
+                self.tab_soma_annotated & key).fetch(
+                    'soma_annot_x_vox', 'soma_annot_y_vox', 'soma_annot_z_vox')
+
+        soma_annot_xyz_vox = [
+            (int(x), int(y), int(z))
+            for x, y, z in zip(soma_xs, soma_ys, soma_zs)
+            if x is not None and y is not None and z is not None
+        ]
+
+        n_soma_annots = len(soma_annot_xyz_vox)
+
+        if n_soma_annots >= 1:
+            if n_soma_annots > 1:
+                warnings.warn(f"Found multiple soma annotations for {key}. Using first one.")
+            soma_seed_point_nm = np.array(soma_annot_xyz_vox[0]) * np.array(self._voxel_size_nm)
+        else:
+            soma_seed_point_nm = None
 
         warper_kws, pywarper_version = (self.tab_warper & key).fetch1('warper_kws', 'pywarper_version')
         if pywarper_version != pywarper.__version__:
@@ -115,16 +139,7 @@ class SkelFinalTemplate(dj.Computed):
             skel=skel,
             mesh=mesh,
             global_map=global_map,
-            verbose=verbose,
-            run_stage_soma=True,
-            run_stage_warp=True,
-            run_stage_reroot=True,
-        )
-
-        skel_final.convert_unit(target_unit='um')
-        skel_final, post_info_class = postprocess_axon(
-            skel=skel_final,
-            ais_xyz_um=None,
+            soma_seed_point_nm=soma_seed_point_nm,
             vanishing_point_xy=self.vanishing_point_xy,
             drop_proximal_um=self.drop_proximal_um,
             max_angle_deg=self.max_angle_deg,
@@ -132,8 +147,11 @@ class SkelFinalTemplate(dj.Computed):
             max_ais_dist_um=self.max_ais_dist_um,
             max_subtree_eval_um=self.max_subtree_eval_um,
             verbose=verbose,
+            run_stage_soma=True,
+            run_stage_warp=True,
+            run_stage_reroot=True,
+            run_stage_axon=True,
         )
-        modification_info['class'] = post_info_class
 
         return skel_final, modification_info
 

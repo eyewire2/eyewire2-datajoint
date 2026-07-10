@@ -85,8 +85,14 @@ class CellTemplate(dj.Manual):
             print(f"remove_not_in_spreadsheet: no stale cells for ds={ds}")
             return 0
 
+        sorted_cells = sorted(stale_cells)
+        max_shown = 20
+        cells_str = (
+            str(sorted_cells) if len(sorted_cells) <= max_shown
+            else f"{sorted_cells[:max_shown]} ... and {len(sorted_cells) - max_shown} more"
+        )
         print(f"remove_not_in_spreadsheet: {len(stale_cells)} cell(s) no longer in any "
-              f"spreadsheet for ds={ds}: {sorted(stale_cells)}")
+              f"spreadsheet for ds={ds}: {cells_str}")
 
         before = len(self & {'ds': ds})
         (self & [{'cell': c, 'ds': ds} for c in stale_cells]).delete(prompt=prompt)

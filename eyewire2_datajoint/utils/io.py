@@ -331,26 +331,32 @@ def load_mesh(mesh_file: str | os.PathLike) -> Trimesh:
         # Database has .obj path but file is compressed
         # Decompress to temporary file
         temp_fd, temp_path = tempfile.mkstemp(suffix='.obj')
+        fd_owned = False
         try:
             with gzip.open(mesh_file + '.gz', 'rb') as f_in:
                 with os.fdopen(temp_fd, 'wb') as f_out:
+                    fd_owned = True
                     shutil.copyfileobj(f_in, f_out)
             mesh_file = temp_path
         except:
-            os.close(temp_fd)
+            if not fd_owned:
+                os.close(temp_fd)
             if os.path.exists(temp_path):
                 os.remove(temp_path)
             raise
     elif mesh_file.endswith('.gz') and os.path.isfile(mesh_file):
         # Database has .gz path, decompress to temporary file
         temp_fd, temp_path = tempfile.mkstemp(suffix='.obj')
+        fd_owned = False
         try:
             with gzip.open(mesh_file, 'rb') as f_in:
                 with os.fdopen(temp_fd, 'wb') as f_out:
+                    fd_owned = True
                     shutil.copyfileobj(f_in, f_out)
             mesh_file = temp_path
         except:
-            os.close(temp_fd)
+            if not fd_owned:
+                os.close(temp_fd)
             if os.path.exists(temp_path):
                 os.remove(temp_path)
             raise

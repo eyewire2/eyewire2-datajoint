@@ -147,6 +147,7 @@ class SkelFinal(tables.SkelFinalTemplate):
     tab_warper = Warper
     tab_mesh = Mesh
     tab_skel = Skel
+    tab_soma_annotated = SpreadsheetCell
 
     class Soma(tables.SkelFinalTemplate.Soma):
         pass

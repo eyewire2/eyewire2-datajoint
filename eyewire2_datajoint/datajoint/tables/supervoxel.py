@@ -187,18 +187,25 @@ class SupervoxelFromCoordTemplate(dj.Manual):
             self.fetch('seg_vox_z').tolist(),
         ])) if len(self) > 0 else set()
 
-    def add_from_spreadsheet(self, ds: int, spsh_id: int, spreadsheet_cell_tab) -> int:
+    def add_from_spreadsheet(self, ds: int, spsh_id: int, spreadsheet_cell_tab,
+                              display_progress: bool = True) -> int:
         """
         Insert supervoxel lookup coordinates from SpreadsheetRow soma and nucleus annotations.
 
         Fetches stored voxel coordinates and calls insert_from_coord() for each
         coordinate not already in the table. Non-destructive.
 
+        Coords already present in the CSV cache are batch-inserted (cheap — no
+        CloudVolume lookup needed). Only coords missing from the cache require a
+        live, one-at-a-time CloudVolume lookup via insert_from_coord().
+
         Args:
             ds: Dataset ID.
             spsh_id: Spreadsheet ID.
             spreadsheet_cell_tab: SpreadsheetRow table class (unrestricted; restricted
                 internally to ds/spsh_id).
+            display_progress: If True (default), show a tqdm progress bar while
+                inserting.
 
         Returns:
             Number of newly inserted supervoxel rows.
@@ -211,24 +218,40 @@ class SupervoxelFromCoordTemplate(dj.Manual):
               f"(total target={len(target_coords)}, existing={len(existing_coords)})")
 
         csv_cache = self._load_csv_cache()
-        n_inserted = 0
+        cached_coords = [c for c in new_coords if c in csv_cache]
+        uncached_coords = [c for c in new_coords if c not in csv_cache]
+        print(f"[add_from_spreadsheet] {len(cached_coords)} coord(s) found in CSV cache "
+              f"(fast batch insert), {len(uncached_coords)} require a live "
+              f"CloudVolume lookup (slow, one at a time)")
+
+        if display_progress:
+            from tqdm import tqdm
+        else:
+            tqdm = lambda x, **kw: x  # noqa: E731
+
         n_failed = 0
-        for coord in new_coords:
-            if coord in csv_cache:
-                sv_id = csv_cache[coord]
-                row = {'seg_vox_x': coord[0], 'seg_vox_y': coord[1], 'seg_vox_z': coord[2]}
-                if sv_id is None:
-                    n_failed += 1  # known failure — re-record without hitting _cv
-                else:
-                    row['super_vox_id'] = sv_id
-                    n_inserted += 1
-                self.insert1(row, skip_duplicates=True)
+        cached_rows = []
+        for coord in cached_coords:
+            sv_id = csv_cache[coord]
+            row = {'seg_vox_x': coord[0], 'seg_vox_y': coord[1], 'seg_vox_z': coord[2]}
+            if sv_id is None:
+                n_failed += 1  # known failure — re-record without hitting _cv
             else:
-                result = self.insert_from_coord(coord, skip_duplicates=True, suppress_errors=True)
-                if result is not None:
-                    n_inserted += 1
-                else:
-                    n_failed += 1
+                row['super_vox_id'] = sv_id
+            cached_rows.append(row)
+
+        n_inserted = len(cached_rows) - n_failed
+        chunk_size = 5000
+        chunks = [cached_rows[i:i + chunk_size] for i in range(0, len(cached_rows), chunk_size)]
+        for chunk in tqdm(chunks, desc="[add_from_spreadsheet] batch-inserting cached coords"):
+            self.insert(chunk, skip_duplicates=True)
+
+        for coord in tqdm(uncached_coords, desc="[add_from_spreadsheet] CloudVolume lookups"):
+            result = self.insert_from_coord(coord, skip_duplicates=True, suppress_errors=True)
+            if result is not None:
+                n_inserted += 1
+            else:
+                n_failed += 1
 
         print(f"[add_from_spreadsheet] inserted {n_inserted} supervoxels, "
               f"{n_failed} failed/skipped")
@@ -273,7 +296,8 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         return n_removed
 
     def sync_from_spreadsheet(self, ds: int, spsh_id: int, spreadsheet_cell_tab,
-                              add: bool = True, remove: bool = True, prompt: bool = True) -> int:
+                              add: bool = True, remove: bool = True, prompt: bool = True,
+                              display_progress: bool = True) -> int:
         """
         Sync this table against a spreadsheet: add new coords and/or remove stale ones.
 
@@ -288,13 +312,16 @@ class SupervoxelFromCoordTemplate(dj.Manual):
                 (ds, spsh_id). See remove_not_in_spreadsheet().
             prompt: Passed to remove_not_in_spreadsheet() — whether to wait for
                 interactive confirmation before deleting. Ignored if remove=False.
+            display_progress: Passed to add_from_spreadsheet() — whether to show a
+                tqdm progress bar while inserting.
 
         Returns:
             Number of newly inserted supervoxel rows (0 if add=False).
         """
         n_inserted = 0
         if add:
-            n_inserted = self.add_from_spreadsheet(ds, spsh_id, spreadsheet_cell_tab)
+            n_inserted = self.add_from_spreadsheet(ds, spsh_id, spreadsheet_cell_tab,
+                                                    display_progress=display_progress)
         if remove:
             self.remove_not_in_spreadsheet(ds, spsh_id, spreadsheet_cell_tab, prompt=prompt)
         return n_inserted
@@ -488,7 +515,7 @@ class SupervoxelLineageTemplate(dj.Computed):
         print(f"[_load_csv_cache] loaded {len(cache)} lineage entries from {path}")
         return cache
 
-    def populate_from_csv(self, path=None, source=None) -> int:
+    def populate_from_csv(self, path=None, source=None, verbose: bool = True) -> int:
         """Restore lineage entries from the CSV cache without querying CAVE.
 
         Inserts master + lineage rows for every supervoxel in the cache that is
@@ -498,15 +525,21 @@ class SupervoxelLineageTemplate(dj.Computed):
             path: CSV path. Falls back to self._lineage_cache_csv if None.
             source: Optional DataJoint table/expression with a super_vox_id attribute.
                 If given, only entries whose super_vox_id is in source are restored.
+            verbose: If True (default), print progress and info messages.
 
         Returns:
             Number of master rows inserted.
         """
+        if verbose:
+            print(f"[populate_from_csv] restoring lineage from CSV cache {path or self._lineage_cache_csv}")
         cache = self._load_csv_cache(path)
         if not cache:
-            print("[populate_from_csv] cache empty or file not found — nothing to do")
+            if verbose:
+                print("[populate_from_csv] cache empty or file not found — nothing to do")
             return 0
 
+        if verbose:
+            print(f"[populate_from_csv] {len(cache)} supervoxels in cache")
         if source is not None:
             source_ids = set(source.fetch('super_vox_id').tolist())
             cache = {sv_id: data for sv_id, data in cache.items() if sv_id in source_ids}
@@ -515,7 +548,8 @@ class SupervoxelLineageTemplate(dj.Computed):
         new_items = {sv_id: data for sv_id, data in cache.items() if sv_id not in existing_ids}
 
         if not new_items:
-            print("[populate_from_csv] all entries already present — nothing to do")
+            if verbose:
+                print("[populate_from_csv] all entries already present — nothing to do")
             return 0
 
         master_rows = [
@@ -529,11 +563,16 @@ class SupervoxelLineageTemplate(dj.Computed):
             for n in data['nodes']
         ]
 
-        self.insert(master_rows, skip_duplicates=True)
-        self.Lineage().insert(lineage_rows, skip_duplicates=True)
+        if verbose:
+            print(f"[populate_from_csv] inserting {len(master_rows)} master rows, "
+                  f"{len(lineage_rows)} lineage nodes")
 
-        print(f"[populate_from_csv] inserted {len(master_rows)} master rows, "
-              f"{len(lineage_rows)} lineage nodes")
+        self.insert(master_rows, skip_duplicates=True, allow_direct_insert=True)
+        self.Lineage().insert(lineage_rows, skip_duplicates=True, allow_direct_insert=True)
+
+        if verbose:
+            print(f"[populate_from_csv] done.")
+
         return len(master_rows)
 
     # --- update path -----------------------------------------------------

@@ -380,8 +380,14 @@ class SpreadsheetRowTemplate(dj.Computed):
         # --- Handle rows no longer in the sheet ---
         to_delete_ids = existing_row_ids - new_row_ids
         if to_delete_ids:
+            sorted_ids = sorted(to_delete_ids)
+            max_shown = 20
+            ids_str = (
+                str(sorted_ids) if len(sorted_ids) <= max_shown
+                else f"{sorted_ids[:max_shown]} ... and {len(sorted_ids) - max_shown} more"
+            )
             print(f"[sync_rows] {len(to_delete_ids)} rows are in the DB but not in the "
-                  f"new download: {sorted(to_delete_ids)}")
+                  f"new download: {ids_str}")
             if confirm_deletions:
                 _safemode = dj.config.get('safemode', True)
                 dj.config['safemode'] = False
@@ -440,25 +446,23 @@ class SpreadsheetRowTemplate(dj.Computed):
         # --- Handle cell IDs (now nullable — segment IDs change during proofreading) ---
         cell_col = col_dict.get('cell_col')
         if cell_col and cell_col in df.columns:
-            if key.get('ds', None) == 2:
-                cell_ok = df[cell_col].apply(
-                    lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False
-                )
-            else:
-                cell_ok = df[cell_col].apply(
-                    lambda x: pd.notna(x)
-                )
+            require_18_digits = key.get('ds', None) == 2
+
+            def is_valid_id(x):
+                if pd.isna(x):
+                    return False
+                s = str(x)
+                return s.isdigit() and (not require_18_digits or len(s) == 18)
+
+            cell_ok = df[cell_col].apply(is_valid_id)
 
             if 'cell_fallback_col' in col_dict:
                 fallback_col = col_dict['cell_fallback_col']
                 if fallback_col in df.columns:
-                    fallback_ok = df.loc[~cell_ok, fallback_col].apply(
-                        lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False
-                    )
+                    fallback_ok = df.loc[~cell_ok, fallback_col].apply(is_valid_id)
+                    print(f"Used fallback cell ID for {fallback_ok.sum()} rows.")
                     df.loc[~cell_ok & fallback_ok, cell_col] = df.loc[~cell_ok & fallback_ok, fallback_col]
-                    cell_ok = df[cell_col].apply(
-                        lambda x: len(str(x)) == 18 and str(x).isdigit() if pd.notna(x) else False
-                    )
+                    cell_ok = df[cell_col].apply(is_valid_id)
 
             if (~cell_ok).any():
                 invalid_ids = df[~cell_ok][cell_col].unique()
