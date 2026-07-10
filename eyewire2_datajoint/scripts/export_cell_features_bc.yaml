@@ -1,0 +1,28 @@
+# Export config for bc_schema (bipolar cell subset).
+# See export_cell_features.py for how each section is used.
+# bc_schema has no JsonAnnots, MorphoPyStatAxon, or MorphoPySholl tables — keep
+# those joins disabled here. It does have RibbonCounts, which morph_schema lacks.
+
+connection:
+  schema: bc
+
+dataset:
+  ds: 2
+  spsh_ids: [1]
+
+joins:
+  hits_edge: true
+  ribbon_counts: true
+  convex_hull: true
+  convex_hull_ipl: true
+  json_annots: false
+  axon_stats: false
+  sholl: false
+
+density:
+  polar_dens_ids: [1, 2, 4]
+  z_percentile_polar_dens_ids: [1, 4]
+
+output:
+  dir: data/all_bcs
+  filename_template: "df_all_bcs_{timestamp}.pickle"
