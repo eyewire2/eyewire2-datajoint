@@ -1,6 +1,6 @@
 [project]
 name = "eyewire2-datajoint"
-version = "1.0.0"
+version = "1.1.0"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -17,8 +17,10 @@ dependencies = [
     "meshparty",
     "pandas",
     "plotly",
-    "scikit-sparse",
     "gspread>=6.0.0",
+    #"scikit-sparse",
+    "scipy>=1.18.0",
+    "scikit-learn>=1.9.0",
 ]
 
 [build-system]
