@@ -19,7 +19,7 @@ from pathlib import Path
 import yaml
 
 from eyewire2_datajoint.utils.dj_connect import connect
-from eyewire2_datajoint.utils.paths import resolve_data_dir
+from eyewire2_datajoint.utils.paths import resolve_data_dir, set_data_dir
 
 POLAR_DENS_KEYS = [
     'total_length',
@@ -138,7 +138,9 @@ def save_dataframe(df, cfg):
     return out_path
 
 
-def main(config_path):
+def main(config_path, data_dir=None):
+    if data_dir:
+        set_data_dir(data_dir)
     cfg = load_config(config_path)
     tabs = connect(cfg)
     df = build_dataframe(tabs, cfg)
@@ -152,5 +154,10 @@ if __name__ == '__main__':
         default=str(Path(__file__).parent / 'export_cell_features_morph.yaml'),
         help='Path to export config YAML file.',
     )
+    parser.add_argument(
+        '--data-dir',
+        default=None,
+        help='Override the base data directory (default: repo-root data/ folder).',
+    )
     args = parser.parse_args()
-    main(args.config)
+    main(args.config, args.data_dir)

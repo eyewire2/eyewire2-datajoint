@@ -26,7 +26,7 @@ from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_pre
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
 from eyewire2_datajoint.utils.dj_connect import connect
 from eyewire2_datajoint.utils.features import bimodality_coefficient_pdf
-from eyewire2_datajoint.utils.paths import resolve_data_dir
+from eyewire2_datajoint.utils.paths import resolve_data_dir, set_data_dir
 
 BASIS_TYPES = {
     'bspline': skfda.representation.basis.BSplineBasis,
@@ -211,7 +211,9 @@ def write_to_db(df, cfg):
     print(f"Wrote {len(df_labels)} predictions under classifier_id={classifier_id} ({classifier_name})")
 
 
-def main(config_path):
+def main(config_path, data_dir=None):
+    if data_dir:
+        set_data_dir(data_dir)
     cfg = load_config(config_path)
     df = load_data(cfg)
     df = apply_mislabel_overrides(df, cfg)
@@ -230,5 +232,10 @@ if __name__ == '__main__':
         default=str(Path(__file__).parent / 'rgc_ac_classifier_config.yaml'),
         help='Path to classifier config YAML file.',
     )
+    parser.add_argument(
+        '--data-dir',
+        default=None,
+        help='Override the base data directory (default: repo-root data/ folder).',
+    )
     args = parser.parse_args()
-    main(args.config)
+    main(args.config, args.data_dir)

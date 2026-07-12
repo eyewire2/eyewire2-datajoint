@@ -8,14 +8,26 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 
 
+def set_data_dir(path):
+    """Override the base directory resolve_data_dir() resolves relative paths against.
+
+    Intended for a script's `--data-dir` CLI flag, called once before any
+    resolve_data_dir() lookups happen.
+    """
+    global DATA_DIR
+    DATA_DIR = Path(path)
+
+
 def resolve_data_dir(subpath) -> Path:
-    """Resolve a script's data directory against the repo-root `data/` folder.
+    """Resolve a script's data directory against the base data directory.
 
     Scripts under eyewire2_datajoint/scripts/**/ read/write pickles via YAML
-    config values like `dir: all_cells`. Resolving those against the
-    repo-root `data/` directory (rather than the process's current working
-    directory) means a script behaves the same no matter where it's invoked
-    from. Absolute paths pass through unchanged.
+    config values like `dir: all_cells`. Resolving those against a fixed base
+    directory (rather than the process's current working directory) means a
+    script behaves the same no matter where it's invoked from. Defaults to
+    the repo-root `data/` folder; override with set_data_dir() (e.g. from a
+    `--data-dir` CLI flag) to point at a different location. Absolute paths
+    always pass through unchanged.
     """
     subpath = Path(subpath)
     return subpath if subpath.is_absolute() else DATA_DIR / subpath
