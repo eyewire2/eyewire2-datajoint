@@ -8,8 +8,8 @@ YAML config file; see export_cell_features_morph.yaml / export_cell_features_bc.
 for examples.
 
 Usage:
-    uv run eyewire2_datajoint/scripts/export_cell_features.py --config eyewire2_datajoint/scripts/export_cell_features_morph.yaml
-    uv run eyewire2_datajoint/scripts/export_cell_features.py --config eyewire2_datajoint/scripts/export_cell_features_bc.yaml
+    uv run eyewire2_datajoint/scripts/1_export_features/export_cell_features.py --config eyewire2_datajoint/scripts/1_export_features/export_cell_features_morph.yaml
+    uv run eyewire2_datajoint/scripts/1_export_features/export_cell_features.py --config eyewire2_datajoint/scripts/1_export_features/export_cell_features_bc.yaml
 """
 
 import argparse
@@ -17,6 +17,9 @@ from datetime import datetime
 from pathlib import Path
 
 import yaml
+
+from eyewire2_datajoint.utils.dj_connect import connect
+from eyewire2_datajoint.utils.paths import resolve_data_dir
 
 POLAR_DENS_KEYS = [
     'total_length',
@@ -43,22 +46,6 @@ AXON_KEYS = [
 def load_config(config_path):
     with open(config_path) as f:
         return yaml.safe_load(f)
-
-
-def connect(cfg):
-    schema = cfg['connection']['schema']
-    if schema == 'morph':
-        from eyewire2_datajoint.datajoint.schemas.morph_schema import populate_morph_schema as pop
-        schema_name = cfg['connection'].get('schema_name', 'ageuler_eyewire_ii_morph_v2')
-        pop.setup(schema_name=schema_name, create_schema=False, create_tables=False)
-        from eyewire2_datajoint.datajoint.schemas.morph_schema import morph_schema as tabs
-    elif schema == 'bc':
-        from eyewire2_datajoint.datajoint.schemas.bc_schema import populate_bc_schema as pop
-        pop.setup()
-        from eyewire2_datajoint.datajoint.schemas.bc_schema import bc_schema as tabs
-    else:
-        raise ValueError(f"Unknown connection.schema {schema!r}, expected 'morph' or 'bc'")
-    return tabs
 
 
 def _get_table(tabs, join_name, attr_name):
@@ -142,7 +129,7 @@ def build_dataframe(tabs, cfg):
 
 def save_dataframe(df, cfg):
     out_cfg = cfg['output']
-    out_dir = Path(out_cfg['dir'])
+    out_dir = resolve_data_dir(out_cfg['dir'])
     out_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().replace(minute=0, second=0, microsecond=0).strftime('%Y-%m-%d-%Hh')
     out_path = out_dir / out_cfg['filename_template'].format(timestamp=timestamp)

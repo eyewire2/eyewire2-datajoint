@@ -1,5 +1,24 @@
 import os
+from pathlib import Path
+
 import datajoint as dj
+
+# eyewire2_datajoint/utils/paths.py -> repo root is two levels up.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = PROJECT_ROOT / "data"
+
+
+def resolve_data_dir(subpath) -> Path:
+    """Resolve a script's data directory against the repo-root `data/` folder.
+
+    Scripts under eyewire2_datajoint/scripts/**/ read/write pickles via YAML
+    config values like `dir: all_cells`. Resolving those against the
+    repo-root `data/` directory (rather than the process's current working
+    directory) means a script behaves the same no matter where it's invoked
+    from. Absolute paths pass through unchanged.
+    """
+    subpath = Path(subpath)
+    return subpath if subpath.is_absolute() else DATA_DIR / subpath
 
 
 def print_tree(startpath, prefix=""):

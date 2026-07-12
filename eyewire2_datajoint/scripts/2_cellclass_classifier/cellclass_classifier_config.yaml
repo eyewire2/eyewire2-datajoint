@@ -1,12 +1,9 @@
-# Config for rgc_ac_classifier.py — trains RGC/AC celltype classifier.
-# Reads the "all_neurons" pickle produced by cellclass_classifier.py.
+# Config for cellclass_classifier.py — trains BC/AC/RGC/HC/.../Fragment classifier.
 
 input:
-  dir: data/all_neurons
-  # drop leftover engineered-feature columns from the previous pipeline stage
-  # before re-deriving new ones (compute_combined_features re-drops columns
-  # with the *current* prefix automatically, but this covers a differing prefix too)
-  drop_prefixes: ["ALLemb_"]
+  # resolved against the repo-root data/ directory
+  all_cells_dir: all_cells
+  all_bcs_dir: all_bcs
 
 # Cells that are obviously mislabeled in the spreadsheet — manual corrections.
 mislabel_overrides:
@@ -95,24 +92,31 @@ mislabel_overrides:
     - 720575940563667558
 
 filters:
-  high_conf_thresh: 0.75
-  not_strongly_against_thresh: 0.25
-  fillna_zero: ["n_true_end", "n_cant_fix", "n_hits_edge", "axon_total_length", "axon_branch_points"]
+  bc_hull_diameter_max: 80
+  bc_hull_perimeter_max: 300
+  bc_hull_shape_idx_thresh: 0.2
+  bc_height_min: 10
+  valid_statuses: ["ok", "Complete", "Complete (cut off)", "Unknown"]
+  valid_classes: ["BC", "AC", "RGC", "HC", "Nucleus", "Vascular", "Glia", "Fragment"]
+  invalid_types: ["other", "unknown", "new-other", "on-off - subtype unknown", "motion sensor"]
 
 features:
-  polar_dens_id: 2
+  fillna_zero: ["n_true_end", "n_cant_fix", "n_hits_edge", "axon_total_length", "axon_branch_points"]
+  weight_n_per_celltype: 200
+  weight_seed: 42
+  polar_dens_id: 1
   rad_basis: {type: bspline, n_basis: 7}
   theta_basis: {type: fourier, n_basis: 6}
   z_basis: {type: bspline, n_basis: 22}
   z_2d_basis: {type: bspline, n_basis: 11}
   n_r: 4
-  n_t: 2
-  n_z: 12
-  n_rt_res: 3
-  n_rz_res: 3
-  n_tz_res: 3
+  n_t: 1
+  n_z: 10
+  n_rt_res: 0
+  n_rz_res: 5
+  n_tz_res: 0
   log_scale_vars:
-    - total_length_2
+    - total_length_1
     - tips
     - branch_points
     - ipl_hull_diameter
@@ -127,10 +131,8 @@ features:
     - radius_q95
     - median_intermediate_segment_pl
     - median_terminal_segment_pl
-    - axon_total_length
-    - axon_branch_points
   add_features:
-    - log_total_length_2
+    - log_total_length_1
     - soma_z_um
     - log_tips
     - log_branch_points
@@ -139,10 +141,6 @@ features:
     - log_median_intermediate_segment_pl
     - log_median_terminal_segment_pl
     - log_tortuosity_median
-    - z_bc
-    - z_kurt
-    - z_skew
-    - t_bc
     - branch_angle_median
     - branch_angle_mean
     - branch_angle_std
@@ -158,47 +156,40 @@ features:
     - log_radius_std
     - log_radius_q5
     - log_radius_q95
-    - log_axon_total_length
-    - log_axon_branch_points
+    - axon_total_length
+    - axon_branch_points
+    - n_true_end
+    - n_cant_fix
+    - n_hits_edge
   clip_range_pc: [-20, 20]
   clip_range_scalar: [-20, 20]
   prefix: "ALLemb_"
 
 classifier:
-  target_col: celltype
+  target_col: cellclass
   apply_augmentation: false
   balance_rare_classes: false
   augment_ratio: 0.5
   noise_level: 0.1
   class_weight: balanced
   random_state: 100
-  max_depth: 7
+  max_depth: 8
   calibrate: true
   test_size: 0.2
   val_size: 0.2
-  top_k: 3
   other_threshold: 0.0
-  ultra_rare_min_count: 3
-  ignore_types_extra:
-    - A17
-    - A1
-    - "ON small OFF large"
-    - "Medium-field low in IPL"
-    - "Medium-field low in IPL sustained"
-    - "Medium-field low in IPL transient"
-    - "Medium-field deep in IPL"
 
 output:
-  dir: data/rgcs_and_acs
-  filename_template: "df_rgcs_and_acs_{timestamp}.pickle"
-  feat_names_filename_template: "df_rgcs_and_acs_feat_names_{timestamp}.csv"
+  dir: all_neurons   # resolved against the repo-root data/ directory
+  filename_template: "df_all_neurons_{timestamp}.pickle"
+  feat_names_filename_template: "df_all_neurons_feat_names_{timestamp}.csv"
 
 db_write:
   connection:
     schema: morph
     schema_name: ageuler_eyewire_ii_morph_v2
-  classifier_table: CellTypeClassifier
-  label_table: CellType
+  classifier_table: CellClassClassifier
+  label_table: CellClass
   classifier_name_prefix: MP
   valid_cellclass: false
   ds: 2

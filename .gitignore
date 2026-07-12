@@ -1,5 +1,6 @@
 .idea
 data
+!data/README.md
 
 # Python-generated files
 __pycache__/

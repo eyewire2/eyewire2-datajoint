@@ -12,7 +12,7 @@ plotting/exploration was dropped — see PLAN_CLASSIFIER_PORT.md for the audit
 of what was and wasn't load-bearing for the labels.
 
 Usage:
-    uv run eyewire2_datajoint/scripts/classifier/cellclass_classifier.py --config eyewire2_datajoint/scripts/classifier/cellclass_classifier_config.yaml
+    uv run eyewire2_datajoint/scripts/2_cellclass_classifier/cellclass_classifier.py --config eyewire2_datajoint/scripts/2_cellclass_classifier/cellclass_classifier_config.yaml
 """
 
 import argparse
@@ -24,10 +24,11 @@ import pandas as pd
 import skfda.representation.basis
 import yaml
 
-from eyewire2_datajoint.scripts.export_cell_features import connect
 from eyewire2_datajoint.utils.classifier import predict_top_classes, train_random_forest
 from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_predictions
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
+from eyewire2_datajoint.utils.dj_connect import connect
+from eyewire2_datajoint.utils.paths import resolve_data_dir
 
 BASIS_TYPES = {
     'bspline': skfda.representation.basis.BSplineBasis,
@@ -41,7 +42,8 @@ def load_config(config_path):
 
 
 def _latest_pickle(directory):
-    files = sorted(p for p in Path(directory).iterdir() if p.suffix == '.pickle')
+    directory = resolve_data_dir(directory)
+    files = sorted(p for p in directory.iterdir() if p.suffix == '.pickle')
     if not files:
         raise FileNotFoundError(f"No .pickle files found in {directory}")
     return files[-1]
@@ -200,7 +202,7 @@ def train_and_predict(df, feat_cols_norm, cfg):
 
 def save_outputs(df, feat_cols_norm, cfg):
     out_cfg = cfg['output']
-    out_dir = Path(out_cfg['dir'])
+    out_dir = resolve_data_dir(out_cfg['dir'])
     out_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().replace(minute=0, second=0, microsecond=0).strftime('%Y-%m-%d-%Hh')
 
