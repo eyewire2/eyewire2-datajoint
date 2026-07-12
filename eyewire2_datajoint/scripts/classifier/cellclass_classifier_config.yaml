@@ -1,0 +1,194 @@
+# Config for cellclass_classifier.py — trains BC/AC/RGC/HC/.../Fragment classifier.
+
+input:
+  all_cells_dir: data/all_cells
+  all_bcs_dir: data/all_bcs
+
+# Cells that are obviously mislabeled in the spreadsheet — manual corrections.
+mislabel_overrides:
+  BC:
+    - 720575940545827589
+    - 720575940550870848
+    - 720575940551270216
+    - 720575940562117815
+    - 720575940575879598
+    - 720575940559989128
+  Fragment:
+    - 720575940545808389
+    - 720575940551582463
+    - 720575940557804836
+    - 720575940560947947
+    - 720575940561202334
+    - 720575940563400096
+    - 720575940564592228
+    - 720575940564726884
+    - 720575940564959732
+    - 720575940565167977
+    - 720575940565843361
+    - 720575940567870215
+    - 720575940570217525
+    - 720575940572844185
+    - 720575940573687088
+    - 720575940578475466
+    - 720575940579718257
+    - 720575940546801804
+    - 720575940548262278
+    - 720575940550176551
+    - 720575940551541759
+    - 720575940552627546
+    - 720575940553655320
+    - 720575940556522701
+    - 720575940556591431
+    - 720575940556614631
+    - 720575940556722381
+    - 720575940557007107
+    - 720575940557288290
+    - 720575940557737823
+    - 720575940558596397
+    - 720575940559578501
+    - 720575940559897777
+    - 720575940560084060
+    - 720575940560610256
+    - 720575940560739920
+    - 720575940562029822
+    - 720575940562307767
+    - 720575940563011744
+    - 720575940563522871
+    - 720575940563855462
+    - 720575940564525533
+    - 720575940565226991
+    - 720575940565235695
+    - 720575940565892318
+    - 720575940566086402
+    - 720575940566535736
+    - 720575940567392587
+    - 720575940567604630
+    - 720575940568024948
+    - 720575940569848329
+    - 720575940570235701
+    - 720575940570413236
+    - 720575940570915181
+    - 720575940576367981
+    - 720575940576800877
+    - 720575940577252100
+    - 720575940585212694
+    - 720575940552050133
+    - 720575940554666010
+    - 720575940555163619
+    - 720575940555700034
+    - 720575940555805050
+    - 720575940556565831
+    - 720575940559745052
+    - 720575940560078257
+    - 720575940563508976
+    - 720575940568861003
+    - 720575940569766977
+    - 720575940548114054
+    - 720575940550094166
+    - 720575940550555305
+    - 720575940554833116
+    - 720575940555470234
+    - 720575940563667558
+
+filters:
+  bc_hull_diameter_max: 80
+  bc_hull_perimeter_max: 300
+  bc_hull_shape_idx_thresh: 0.2
+  bc_height_min: 10
+  valid_statuses: ["ok", "Complete", "Complete (cut off)", "Unknown"]
+  valid_classes: ["BC", "AC", "RGC", "HC", "Nucleus", "Vascular", "Glia", "Fragment"]
+  invalid_types: ["other", "unknown", "new-other", "on-off - subtype unknown", "motion sensor"]
+
+features:
+  fillna_zero: ["n_true_end", "n_cant_fix", "n_hits_edge", "axon_total_length", "axon_branch_points"]
+  weight_n_per_celltype: 200
+  weight_seed: 42
+  polar_dens_id: 1
+  rad_basis: {type: bspline, n_basis: 7}
+  theta_basis: {type: fourier, n_basis: 6}
+  z_basis: {type: bspline, n_basis: 22}
+  z_2d_basis: {type: bspline, n_basis: 11}
+  n_r: 4
+  n_t: 1
+  n_z: 10
+  n_rt_res: 0
+  n_rz_res: 5
+  n_tz_res: 0
+  log_scale_vars:
+    - total_length_1
+    - tips
+    - branch_points
+    - ipl_hull_diameter
+    - ipl_hull_perimeter
+    - tortuosity_mean
+    - tortuosity_median
+    - tortuosity_std
+    - radius_mean
+    - radius_median
+    - radius_std
+    - radius_q5
+    - radius_q95
+    - median_intermediate_segment_pl
+    - median_terminal_segment_pl
+  add_features:
+    - log_total_length_1
+    - soma_z_um
+    - log_tips
+    - log_branch_points
+    - log_ipl_hull_diameter
+    - log_ipl_hull_perimeter
+    - log_median_intermediate_segment_pl
+    - log_median_terminal_segment_pl
+    - log_tortuosity_median
+    - branch_angle_median
+    - branch_angle_mean
+    - branch_angle_std
+    - branch_angle_q5
+    - branch_angle_q95
+    - path_angle_median
+    - path_angle_mean
+    - path_angle_std
+    - path_angle_q5
+    - path_angle_q95
+    - log_radius_mean
+    - log_radius_median
+    - log_radius_std
+    - log_radius_q5
+    - log_radius_q95
+    - axon_total_length
+    - axon_branch_points
+    - n_true_end
+    - n_cant_fix
+    - n_hits_edge
+  clip_range_pc: [-20, 20]
+  clip_range_scalar: [-20, 20]
+  prefix: "ALLemb_"
+
+classifier:
+  target_col: cellclass
+  apply_augmentation: false
+  balance_rare_classes: false
+  augment_ratio: 0.5
+  noise_level: 0.1
+  class_weight: balanced
+  random_state: 100
+  max_depth: 8
+  calibrate: true
+  test_size: 0.2
+  val_size: 0.2
+  other_threshold: 0.0
+
+output:
+  dir: data/all_neurons
+  filename_template: "df_all_neurons_{timestamp}.pickle"
+  feat_names_filename_template: "df_all_neurons_feat_names_{timestamp}.csv"
+
+db_write:
+  connection:
+    schema: morph
+    schema_name: ageuler_eyewire_ii_morph_v2
+  classifier_table: CellClassClassifier
+  label_table: CellClass
+  classifier_name_prefix: MP
+  valid_cellclass: false
+  ds: 2

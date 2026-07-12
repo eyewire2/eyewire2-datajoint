@@ -1,6 +1,39 @@
 # Plan: port classifier notebooks to proper scripts
 
-## ACTION REQUIRED BEFORE CODING RESUMES
+## STATUS: implemented
+
+The blocker below was resolved — the user ported `dataframe`/`classifier`/
+`combine_features`/`fda`/`features` logic into `eyewire2_datajoint/utils/`
+(`classifier.py`, `fda.py`, `combine_features.py`, `features.py`). All three
+scripts are now written:
+
+- `eyewire2_datajoint/scripts/classifier/cellclass_classifier.py` (+ config)
+- `eyewire2_datajoint/scripts/classifier/rgc_ac_classifier.py` (+ config)
+- `eyewire2_datajoint/scripts/classifier/bc_classifier.py` (+ config)
+
+Plus `eyewire2_datajoint/utils/classifier_db.py`, a small shared helper for
+the classifier-id lookup/creation and label-table insert used identically by
+all three scripts' DB-write step. `pyproject.toml` gained `scikit-fda`,
+`seaborn`, `matplotlib` (the user had already added `scikit-learn`/`scipy`
+themselves).
+
+One correctness note discovered while wiring the DB write: this repo's
+`LabelsTemplate.definition` builds its primary key from `-> self.tab_cell`,
+whose actual field is `ds` (not `ew`, unlike the original notebooks' `ew`
+column) — the scripts use `ds` throughout to match. Also, rather than the
+original notebooks' two different cell-validity checks (`df_cells.index`
+membership vs. a live `key_source` intersection), all three scripts now use
+one shared `classifier_db.filter_valid_cells()` that filters `df_labels` to
+cells present in the target schema's `Cell` table for the given `ds` —
+equivalent effect, less duplicated logic.
+
+**Not yet run against a live database** — nobody in this session has DB
+access. Before trusting the DB-write step, run each script once and verify:
+the `df_labels` column set exactly matches what `CellClass`/`CellType`
+expect, and that `filter_valid_cells` doesn't unexpectedly drop cells it
+shouldn't (or fail to drop cells it should).
+
+## ACTION REQUIRED BEFORE CODING RESUMES (historical — resolved)
 
 This is the one blocker. Everything else below is settled.
 

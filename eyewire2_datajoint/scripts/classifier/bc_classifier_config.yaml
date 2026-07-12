@@ -1,0 +1,92 @@
+# Config for bc_classifier.py — trains BC celltype classifier.
+# Reads the "all_neurons" pickle produced by cellclass_classifier.py.
+# Writes to bc_schema (not morph_schema) — BC celltype labels live there.
+
+input:
+  dir: data/all_neurons
+  drop_prefixes: ["ALLemb_"]
+
+# Cells that are obviously mislabeled in the spreadsheet — manual corrections.
+# (empty in the original notebook — no corrections logged yet for this stage)
+mislabel_overrides:
+  AC: []
+  Fragment: []
+
+filters:
+  high_conf_thresh: 0.75
+  not_strongly_against_thresh: 0.25
+  ribbon_ipl_count_min: 35
+
+weights:
+  bw_method: 0.1
+  vmin_percentile: 0
+  vmax_percentile: 98
+  scale: 3
+  offset: 1
+
+features:
+  polar_dens_id: 4
+  z_basis: {type: bspline, n_basis: 50}
+  n_r: 0
+  n_t: 0
+  n_z: 12
+  log_scale_vars:
+    - total_length_4
+    - ipl_hull_diameter
+    - ipl_hull_perimeter
+    - tips
+    - branch_points
+    - tortuosity_mean
+    - tortuosity_median
+    - tortuosity_std
+    - radius_mean
+    - radius_median
+    - radius_std
+    - radius_q5
+    - radius_q95
+    - median_intermediate_segment_pl
+    - median_terminal_segment_pl
+  add_features:
+    - log_total_length_4
+    - log_ipl_hull_diameter
+    - log_ipl_hull_perimeter
+    - path_angle_median
+    - path_angle_q5
+    - path_angle_q95
+    - log_radius_median
+    - log_radius_q5
+    - log_radius_q95
+  clip_range_pc: [-10, 10]
+  clip_range_scalar: [-10, 10]
+  prefix: "BCemb_"
+
+classifier:
+  target_col: celltype
+  apply_augmentation: false
+  balance_rare_classes: false
+  augment_ratio: 0.5
+  noise_level: 0.1
+  class_weight: balanced
+  random_state: 100
+  max_depth: 8
+  calibrate: true
+  test_size: 0.2
+  val_size: 0.2
+  top_k: 3
+  other_threshold: 0.0
+  ultra_rare_min_count: 3
+  ignore_types_extra: []
+
+output:
+  dir: data/bcs
+  filename_template: "df_bcs_{timestamp}.pickle"
+  feat_names_filename_template: "df_bcs_feat_names_{timestamp}.csv"
+
+db_write:
+  connection:
+    schema: bc
+  classifier_table: CellTypeClassifier
+  label_table: CellType
+  classifier_name_prefix: MP
+  valid_cellclass: false
+  ds: 2
