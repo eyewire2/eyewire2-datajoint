@@ -13,6 +13,7 @@ Usage:
 """
 
 import argparse
+import logging
 from datetime import date, datetime
 from pathlib import Path
 
@@ -27,6 +28,9 @@ from eyewire2_datajoint.utils.combine_features import compute_combined_features
 from eyewire2_datajoint.utils.dj_connect import connect
 from eyewire2_datajoint.utils.features import bimodality_coefficient_pdf
 from eyewire2_datajoint.utils.paths import resolve_data_dir, set_data_dir
+from eyewire2_datajoint.utils.script_logging import setup_logging
+
+logger = logging.getLogger(__name__)
 
 BASIS_TYPES = {
     'bspline': skfda.representation.basis.BSplineBasis,
@@ -55,12 +59,14 @@ def _make_basis(spec):
 
 def load_data(cfg):
     path = _latest_pickle(cfg['input']['dir'])
-    print(f"Loading {path}")
+    logger.info(f"Loading {path}")
     df = pd.read_pickle(path)
     drop_prefixes = tuple(cfg['input'].get('drop_prefixes', []))
     if drop_prefixes:
-        df = df.drop(columns=[c for c in df.columns if c.startswith(drop_prefixes)])
-    print(f"Loaded dataframe shape: {df.shape}")
+        dropped_cols = [c for c in df.columns if c.startswith(drop_prefixes)]
+        logger.debug(f"Dropping {len(dropped_cols)} leftover columns with prefixes {drop_prefixes}")
+        df = df.drop(columns=dropped_cols)
+    logger.info(f"Loaded dataframe shape: {df.shape}")
     return df
 
 
@@ -88,7 +94,7 @@ def filter_candidates(df, cfg):
 
     polar_dens_id = cfg['features']['polar_dens_id']
     df = df[is_AC_or_RGC & df[f"polar_dens_z_{polar_dens_id}"].notnull()].copy()
-    print(f"RGC/AC candidate rows: {df.shape}")
+    logger.info(f"RGC/AC candidate rows: {df.shape}")
     return df
 
 
@@ -120,7 +126,7 @@ def engineer_features(df, cfg):
         prefix=feat_cfg.get('prefix', ''),
         plot=False,
     )
-    print(f"Engineered {len(feat_cols_norm)} normalized feature columns")
+    logger.info(f"Engineered {len(feat_cols_norm)} normalized feature columns")
     return df, feat_cols_norm
 
 
@@ -133,8 +139,10 @@ def train_and_predict(df, feat_cols_norm, cfg):
     celltypes_all, celltype_counts = np.unique(df[target_col][df['valid_celltype']], return_counts=True)
     ultra_rare = set(celltypes_all[celltype_counts < clf_cfg.get('ultra_rare_min_count', 3)])
     ignore_types = ultra_rare.union(clf_cfg.get('ignore_types_extra', []))
+    logger.debug(f"Ignoring {len(ignore_types)} celltypes: {sorted(ignore_types)}")
 
     incl_clf = incl_emb & df['valid_celltype'] & ~df[target_col].isin(ignore_types)
+    logger.info(f"Training on {int(incl_clf.sum())}/{len(df)} rows (target={target_col!r})")
 
     clf = train_random_forest(
         X=df.loc[incl_clf, feat_cols_norm].values,
@@ -177,7 +185,7 @@ def save_outputs(df, feat_cols_norm, cfg):
     feat_path = out_dir / out_cfg['feat_names_filename_template'].format(timestamp=timestamp)
     pd.DataFrame(columns=feat_cols_norm).to_csv(feat_path)
 
-    print(f"Saved {df.shape} dataframe to {df_path}")
+    logger.info(f"Saved {df.shape} dataframe to {df_path}")
     return df_path
 
 
@@ -201,28 +209,39 @@ def write_to_db(df, cfg):
         .set_index('cell')
     )
     df_labels = df_labels[df_labels['ds'] == ds]
+    logger.debug(f"{len(df_labels)} label rows before Cell-existence filter")
     df_labels = filter_valid_cells(df_labels, tabs.Cell, ds)
 
-    classifier_id = write_predictions(
+    write_predictions(
         classifier_table, label_table, classifier_name,
         valid_cellclass=db_cfg.get('valid_cellclass', False),
         df_labels=df_labels,
     )
-    print(f"Wrote {len(df_labels)} predictions under classifier_id={classifier_id} ({classifier_name})")
 
 
-def main(config_path, data_dir=None):
+def main(config_path, data_dir=None, no_save=False, no_db_write=False, verbose=False, log_file=None):
+    setup_logging(verbose=verbose, log_file=log_file)
     if data_dir:
         set_data_dir(data_dir)
     cfg = load_config(config_path)
+    logger.debug(f"Config: {cfg}")
     df = load_data(cfg)
     df = apply_mislabel_overrides(df, cfg)
     df = filter_candidates(df, cfg)
     df, feat_cols_norm = engineer_features(df, cfg)
     df = train_and_predict(df, feat_cols_norm, cfg)
-    save_outputs(df, feat_cols_norm, cfg)
-    write_to_db(df, cfg)
-    print('done')
+
+    if no_save:
+        logger.info("--no-save set, skipping pickle write")
+    else:
+        save_outputs(df, feat_cols_norm, cfg)
+
+    if no_db_write:
+        logger.info("--no-db-write set, skipping database write")
+    else:
+        write_to_db(df, cfg)
+
+    logger.info("done")
 
 
 if __name__ == '__main__':
@@ -237,5 +256,25 @@ if __name__ == '__main__':
         default=None,
         help='Override the base data directory (default: repo-root data/ folder).',
     )
+    parser.add_argument(
+        '--no-save',
+        action='store_true',
+        help='Skip writing the output pickle/feature-names CSV (dry run).',
+    )
+    parser.add_argument(
+        '--no-db-write',
+        action='store_true',
+        help='Skip writing predictions to the database (dry run).',
+    )
+    parser.add_argument(
+        '--verbose',
+        action='store_true',
+        help='Enable DEBUG-level logging.',
+    )
+    parser.add_argument(
+        '--log-file',
+        default=None,
+        help='Also write logs to this file, in addition to the console.',
+    )
     args = parser.parse_args()
-    main(args.config, args.data_dir)
+    main(args.config, args.data_dir, args.no_save, args.no_db_write, args.verbose, args.log_file)

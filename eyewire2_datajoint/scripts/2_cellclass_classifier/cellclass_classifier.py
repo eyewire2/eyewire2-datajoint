@@ -16,6 +16,7 @@ Usage:
 """
 
 import argparse
+import logging
 from datetime import date, datetime
 from pathlib import Path
 
@@ -29,6 +30,9 @@ from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_pre
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
 from eyewire2_datajoint.utils.dj_connect import connect
 from eyewire2_datajoint.utils.paths import resolve_data_dir, set_data_dir
+from eyewire2_datajoint.utils.script_logging import setup_logging
+
+logger = logging.getLogger(__name__)
 
 BASIS_TYPES = {
     'bspline': skfda.representation.basis.BSplineBasis,
@@ -58,16 +62,19 @@ def _make_basis(spec):
 def load_data(cfg):
     cells_path = _latest_pickle(cfg['input']['all_cells_dir'])
     bcs_path = _latest_pickle(cfg['input']['all_bcs_dir'])
-    print(f"Loading {cells_path}")
+    logger.info(f"Loading {cells_path}")
     df_cells = pd.read_pickle(cells_path)
-    print(f"Loading {bcs_path}")
+    logger.debug(f"all_cells shape: {df_cells.shape}")
+    logger.info(f"Loading {bcs_path}")
     df_bcs = pd.read_pickle(bcs_path)
+    logger.debug(f"all_bcs shape: {df_bcs.shape}")
 
     df = pd.concat([df_cells, df_bcs])
+    n_dupes = df.index.duplicated(keep='first').sum()
     df = df[~df.index.duplicated(keep='first')]
     if 'is_labelled' in df.columns:
         df = df.drop(columns=['is_labelled'])
-    print(f"Merged dataframe shape: {df.shape}")
+    logger.info(f"Merged dataframe shape: {df.shape} ({n_dupes} duplicate index entries dropped)")
     return df
 
 
@@ -109,7 +116,9 @@ def compute_validity_masks(df, cfg):
         & df['valid_status']
         & ~invalid_bcs
     )
-    print(f"valid_cellclass={np.mean(df['valid_cellclass']):.0%}  valid_celltype={np.mean(df['valid_celltype']):.0%}")
+    logger.info(
+        f"valid_cellclass={np.mean(df['valid_cellclass']):.0%}  valid_celltype={np.mean(df['valid_celltype']):.0%} "
+        f"(invalid_bcs={int(invalid_bcs.sum())})")
     return df
 
 
@@ -134,6 +143,7 @@ def engineer_features(df, cfg):
 
     df['fda_weight'] = compute_weights(
         df, n=feat_cfg['weight_n_per_celltype'], seed=feat_cfg.get('weight_seed', 42))
+    logger.debug(f"fda_weight: {int((df['fda_weight'] > 0).sum())}/{len(df)} rows have nonzero weight")
 
     df, feat_cols_raw, feat_cols_norm = compute_combined_features(
         df,
@@ -154,7 +164,7 @@ def engineer_features(df, cfg):
         prefix=feat_cfg.get('prefix', ''),
         plot=False,
     )
-    print(f"Engineered {len(feat_cols_norm)} normalized feature columns")
+    logger.info(f"Engineered {len(feat_cols_norm)} normalized feature columns")
     return df, feat_cols_norm
 
 
@@ -164,6 +174,7 @@ def train_and_predict(df, feat_cols_norm, cfg):
 
     incl_features = (df['fda_weight'] > 0) & df[feat_cols_norm].notna().all(axis=1)
     incl_clf = incl_features & df['valid_cellclass']
+    logger.info(f"Training on {int(incl_clf.sum())}/{len(df)} rows (target={target_col!r})")
 
     clf = train_random_forest(
         X=df.loc[incl_clf, feat_cols_norm].values,
@@ -181,6 +192,7 @@ def train_and_predict(df, feat_cols_norm, cfg):
     )
 
     y_classes = np.unique(df.loc[incl_clf, target_col])
+    logger.info(f"Predicting over {y_classes.size} classes: {list(y_classes)}")
     df_pred = predict_top_classes(
         clf['rf'], df[feat_cols_norm].values, df=df,
         top_k=int(y_classes.size), other_threshold=clf_cfg.get('other_threshold', 0.0))
@@ -211,7 +223,7 @@ def save_outputs(df, feat_cols_norm, cfg):
     feat_path = out_dir / out_cfg['feat_names_filename_template'].format(timestamp=timestamp)
     pd.DataFrame(columns=feat_cols_norm).to_csv(feat_path)
 
-    print(f"Saved {df.shape} dataframe to {df_path}")
+    logger.info(f"Saved {df.shape} dataframe to {df_path}")
     return df_path
 
 
@@ -235,28 +247,39 @@ def write_to_db(df, df_pred, cfg):
         .set_index('cell')
     )
     df_labels = df_labels[df_labels['ds'] == ds]
+    logger.debug(f"{len(df_labels)} label rows before Cell-existence filter")
     df_labels = filter_valid_cells(df_labels, tabs.Cell, ds)
 
-    classifier_id = write_predictions(
+    write_predictions(
         classifier_table, label_table, classifier_name,
         valid_cellclass=db_cfg.get('valid_cellclass', False),
         df_labels=df_labels,
     )
-    print(f"Wrote {len(df_labels)} predictions under classifier_id={classifier_id} ({classifier_name})")
 
 
-def main(config_path, data_dir=None):
+def main(config_path, data_dir=None, no_save=False, no_db_write=False, verbose=False, log_file=None):
+    setup_logging(verbose=verbose, log_file=log_file)
     if data_dir:
         set_data_dir(data_dir)
     cfg = load_config(config_path)
+    logger.debug(f"Config: {cfg}")
     df = load_data(cfg)
     df = apply_mislabel_overrides(df, cfg)
     df = compute_validity_masks(df, cfg)
     df, feat_cols_norm = engineer_features(df, cfg)
     df, df_pred = train_and_predict(df, feat_cols_norm, cfg)
-    save_outputs(df, feat_cols_norm, cfg)
-    write_to_db(df, df_pred, cfg)
-    print('done')
+
+    if no_save:
+        logger.info("--no-save set, skipping pickle write")
+    else:
+        save_outputs(df, feat_cols_norm, cfg)
+
+    if no_db_write:
+        logger.info("--no-db-write set, skipping database write")
+    else:
+        write_to_db(df, df_pred, cfg)
+
+    logger.info("done")
 
 
 if __name__ == '__main__':
@@ -271,5 +294,25 @@ if __name__ == '__main__':
         default=None,
         help='Override the base data directory (default: repo-root data/ folder).',
     )
+    parser.add_argument(
+        '--no-save',
+        action='store_true',
+        help='Skip writing the output pickle/feature-names CSV (dry run).',
+    )
+    parser.add_argument(
+        '--no-db-write',
+        action='store_true',
+        help='Skip writing predictions to the database (dry run).',
+    )
+    parser.add_argument(
+        '--verbose',
+        action='store_true',
+        help='Enable DEBUG-level logging.',
+    )
+    parser.add_argument(
+        '--log-file',
+        default=None,
+        help='Also write logs to this file, in addition to the console.',
+    )
     args = parser.parse_args()
-    main(args.config, args.data_dir)
+    main(args.config, args.data_dir, args.no_save, args.no_db_write, args.verbose, args.log_file)

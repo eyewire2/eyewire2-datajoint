@@ -18,6 +18,12 @@ uv run eyewire2_datajoint/scripts/3_celltype_classifier/bc_classifier.py --confi
 
 - `--config PATH` — required-ish; each script defaults to its own config file in the same directory if omitted.
 - `--data-dir PATH` — override the base data directory for this run. Every `dir:` path in the config (`all_cells`, `all_neurons`, `bcs`, ...) resolves as a subfolder of this. Default: the repo-root `data/` folder, regardless of your current working directory.
+- `--no-save` — skip writing the output pickle (and feature-names CSV, for the classifier scripts). All four scripts have this.
+- `--no-db-write` — skip writing predictions to the database. Only on `cellclass_classifier.py`, `rgc_ac_classifier.py`, `bc_classifier.py` (`export_cell_features.py` doesn't write to the DB).
+- `--verbose` — DEBUG-level logging (config dump, per-join/per-step details, class lists, etc.) instead of the INFO-level default.
+- `--log-file PATH` — also write logs to this file, in addition to the console.
+
+Combine `--no-save --no-db-write` for a full dry run: it still runs feature engineering and training (so you get the same accuracy/timing output), it just skips both write steps at the end.
 
 ## Config files
 
@@ -39,4 +45,8 @@ The classifier scripts always load the *latest* `.pickle` in their input directo
 
 ## Database writes
 
-`cellclass_classifier.py`, `rgc_ac_classifier.py`, and `bc_classifier.py` write predictions to the DataJoint database (`CellClassClassifier`/`CellClass` or `CellTypeClassifier`/`CellType`) every time they run — there's no dry-run flag.
+`cellclass_classifier.py`, `rgc_ac_classifier.py`, and `bc_classifier.py` write predictions to the DataJoint database (`CellClassClassifier`/`CellClass` or `CellTypeClassifier`/`CellType`) every time they run unless `--no-db-write` is passed.
+
+## Logging
+
+All scripts log to the console via Python's `logging` module (INFO by default, `--verbose` for DEBUG). Pass `--log-file PATH` to also persist that run's log to a file — nothing is written to disk otherwise. There's no automatic log directory; point `--log-file` wherever you want (e.g. `data/logs/cellclass_$(date +%F_%H%M).log`).

@@ -1,6 +1,12 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 def connect(cfg):
     """Activate morph_schema or bc_schema from a script config's `connection` section."""
     schema = cfg['connection']['schema']
+    logger.info(f"Connecting to {schema} schema")
     if schema == 'morph':
         from eyewire2_datajoint.datajoint.schemas.morph_schema import populate_morph_schema as pop
         schema_name = cfg['connection'].get('schema_name', 'ageuler_eyewire_ii_morph_v2')
@@ -12,4 +18,5 @@ def connect(cfg):
         from eyewire2_datajoint.datajoint.schemas.bc_schema import bc_schema as tabs
     else:
         raise ValueError(f"Unknown connection.schema {schema!r}, expected 'morph' or 'bc'")
+    logger.debug(f"Activated schema module: {tabs}")
     return tabs
