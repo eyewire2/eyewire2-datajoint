@@ -18,13 +18,14 @@
 # %%
 import os
 
-[f for f in os.listdir('lists') if f.endswith(".txt")]
+latest_datestamp = sorted([f for f in os.listdir('sac_lists') if f.startswith("20")])[-1]
+print(latest_datestamp)
 
 # %%
 import numpy as np
 
-on_sacs = np.loadtxt('lists/on_sacs_2026-04-24-10h.txt', dtype=str)
-off_sacs = np.loadtxt('lists/off_sacs_2026-04-24-10h.txt', dtype=str)
+on_sacs = np.loadtxt(f'sac_lists/{latest_datestamp}/on_sacs_{latest_datestamp}.txt', dtype=str)
+off_sacs = np.loadtxt(f'sac_lists/{latest_datestamp}/off_sacs_{latest_datestamp}.txt', dtype=str)
 
 # %%
 len(on_sacs), len(off_sacs)
@@ -33,14 +34,13 @@ len(on_sacs), len(off_sacs)
 # ## Skel dir
 
 # %%
-skel_dir = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/swc/9e713c5362f2535135fe15417bfec1fa/"
+skel_dir = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/skel/197572403d25843e47aacdafefbf1fed/"
 
 len(os.listdir(skel_dir))
 
 # %%
+# Convert to swc
 import skeliner as sk
-
-# %%
 from tqdm import tqdm
 
 for cell in tqdm(np.concatenate([on_sacs, off_sacs])):
@@ -60,7 +60,6 @@ for cell in tqdm(np.concatenate([on_sacs, off_sacs])):
 on_sac_swc_paths = [os.path.join(skel_dir, f"{cell}.swc") for cell in on_sacs]
 off_sac_swc_paths = [os.path.join(skel_dir, f"{cell}.swc") for cell in off_sacs]
 
-# %%
 assert len(set(on_sacs).intersection(set(off_sacs))) == 0
 
 # %%
@@ -124,11 +123,11 @@ global_map = build_mapping(on_sac_surface,
 # %%
 from datetime import date
 
-day_stamp = date.today().strftime('%Y%m%d')
+datestamp = date.today().strftime('%Y%m%d')
 
 data_path = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2"
 
-warper_path = os.path.join(data_path, 'sac-surface', day_stamp)
+warper_path = os.path.join(data_path, 'sac-surface', datestamp)
 os.makedirs(warper_path, exist_ok=True)
 print(f'Saving warper to: {warper_path}')
 
