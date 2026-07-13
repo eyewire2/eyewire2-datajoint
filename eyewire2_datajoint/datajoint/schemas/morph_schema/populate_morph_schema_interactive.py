@@ -287,10 +287,10 @@ Warper()
 # # Final skeletons
 
 # %%
-Skel()
+len(Skel())
 
 # %%
-SkelFinal().delete()
+#SkelFinal().delete()
 
 # %%
 DEBUG = True
