@@ -1246,6 +1246,7 @@ dependencies = [
     { name = "fastmorph" },
     { name = "gspread" },
     { name = "ipykernel" },
+    { name = "matplotlib" },
     { name = "meshparty" },
     { name = "morphopy" },
     { name = "pandas" },
@@ -1253,6 +1254,7 @@ dependencies = [
     { name = "pywarper" },
     { name = "scikit-learn" },
     { name = "scipy" },
+    { name = "seaborn" },
     { name = "skeliner" },
 ]
 
@@ -1266,6 +1268,7 @@ requires-dist = [
     { name = "fastmorph" },
     { name = "gspread", specifier = ">=6.0.0" },
     { name = "ipykernel" },
+    { name = "matplotlib" },
     { name = "meshparty" },
     { name = "morphopy", specifier = ">=0.7.3" },
     { name = "pandas" },
@@ -1273,6 +1276,7 @@ requires-dist = [
     { name = "pywarper", specifier = ">=0.2.6" },
     { name = "scikit-learn", specifier = ">=1.9.0" },
     { name = "scipy", specifier = ">=1.18.0" },
+    { name = "seaborn" },
     { name = "skeliner", specifier = ">=0.2.7" },
 ]
 

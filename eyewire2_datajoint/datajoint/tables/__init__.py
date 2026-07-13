@@ -19,7 +19,6 @@ from .morphopy_stats_v2 import MorphoPyStatsV2Template
 from .morphopy_stats_v3 import MorphoPyStatAllTemplate, MorphoPyStatRadiiTemplate, MorphoPyStatAxonTemplate
 from .pairwise_dist import HullOverlapTemplate, CrossHullOverlapTemplate, CrossSkelHullOverlapTemplate
 from .percentiles_z import PercentilesZTemplate
-from .sac import SACTemplate
 from .skel import SkelParamsTemplate, SkelTemplate
 from .skel_final import SkelFinalTemplate
 from .skel_final_cal import SkelFinalCalTemplate
