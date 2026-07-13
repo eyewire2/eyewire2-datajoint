@@ -79,11 +79,6 @@ class SkelFinalTemplate(dj.Computed):
         pass
 
     @property
-    @abstractmethod
-    def tab_soma_annotated(self):
-        pass
-
-    @property
     def key_source(self):
         try:
             return self.tab_warper.proj() * self.tab_skel.proj()
@@ -101,24 +96,7 @@ class SkelFinalTemplate(dj.Computed):
         if mesh_file is None:
             mesh_file = (self.tab_mesh & key).fetch1('mesh_file').full_path
 
-        soma_xs, soma_ys, soma_zs = (
-                self.tab_soma_annotated & key).fetch(
-                    'soma_annot_x_vox', 'soma_annot_y_vox', 'soma_annot_z_vox')
-
-        soma_annot_xyz_vox = [
-            (int(x), int(y), int(z))
-            for x, y, z in zip(soma_xs, soma_ys, soma_zs)
-            if x is not None and y is not None and z is not None
-        ]
-
-        n_soma_annots = len(soma_annot_xyz_vox)
-
-        if n_soma_annots >= 1:
-            if n_soma_annots > 1:
-                warnings.warn(f"Found multiple soma annotations for {key}. Using first one.")
-            soma_seed_point_nm = np.array(soma_annot_xyz_vox[0]) * np.array(self._voxel_size_nm)
-        else:
-            soma_seed_point_nm = None
+        soma_annot_x_nm, soma_annot_y_nm, soma_annot_z_nm = (self.tab_skel.SomaCheck & key).fetch1('soma_annot_x_nm', 'soma_annot_y_nm', 'soma_annot_z_nm')
 
         warper_kws, pywarper_version = (self.tab_warper & key).fetch1('warper_kws', 'pywarper_version')
         if pywarper_version != pywarper.__version__:
@@ -139,7 +117,8 @@ class SkelFinalTemplate(dj.Computed):
             skel=skel,
             mesh=mesh,
             global_map=global_map,
-            soma_seed_point_nm=soma_seed_point_nm,
+            soma_seed_point_nm=np.array([soma_annot_x_nm, soma_annot_y_nm, soma_annot_z_nm]),
+            soma_ipl_exclusion_zbounds=(-5.0, 22.0) if key["ds"] == 1 else None,
             vanishing_point_xy=self.vanishing_point_xy,
             drop_proximal_um=self.drop_proximal_um,
             max_angle_deg=self.max_angle_deg,
@@ -149,7 +128,6 @@ class SkelFinalTemplate(dj.Computed):
             verbose=verbose,
             run_stage_soma=True,
             run_stage_warp=True,
-            run_stage_reroot=True,
             run_stage_axon=True,
         )
 

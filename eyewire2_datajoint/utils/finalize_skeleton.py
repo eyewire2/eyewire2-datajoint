@@ -3,7 +3,7 @@ import trimesh
 from skeliner import Skeleton
 
 from eyewire2_datajoint.utils.postprocess import detect_soma_and_connect_skeleton, warp_skeleton, \
-    reroot_cellclass_based, postprocess_axon
+    reroot_if_soma_in_ipl, postprocess_axon
 
 
 def finalize_skel(
@@ -12,6 +12,7 @@ def finalize_skel(
         *,
         global_map: dict,
         soma_seed_point_nm: np.ndarray | None = None,
+        soma_ipl_exclusion_zbounds: tuple[float, float] | None = None,
         vanishing_point_xy: np.ndarray | None = None,
         drop_proximal_um: float = 150.0,
         max_angle_deg: float = 45.0,
@@ -20,7 +21,6 @@ def finalize_skel(
         max_subtree_eval_um: float = 250.0,
         run_stage_soma: bool = True,
         run_stage_warp: bool = True,
-        run_stage_reroot: bool = True,
         run_stage_axon: bool = True,
         verbose: bool = False,
 ) -> tuple[Skeleton, dict]:
@@ -51,12 +51,11 @@ def finalize_skel(
         )
         post_info['warp'] = post_info_warp
 
-    if run_stage_reroot:
-        assert run_stage_warp, "Rerooting requires warped skeleton."
+    if soma_ipl_exclusion_zbounds is not None:
         if verbose:
-            print("[finalize_skel] Finalizing skeleton - rerooting based on soma presence...")
+            print("[finalize_skel] Finalizing skeleton - rejecting implausible in-IPL soma...")
         skel.convert_unit(target_unit='um')
-        skel = reroot_cellclass_based(skel, cellclass=None)
+        skel = reroot_if_soma_in_ipl(skel, *soma_ipl_exclusion_zbounds)
 
     if run_stage_axon:
         if verbose:

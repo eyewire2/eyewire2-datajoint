@@ -14,8 +14,8 @@ def detect_soma_and_connect_skeleton(
         skel: Skeleton,
         mesh: trimesh.Trimesh,
         *,
-        soma_seed_point: np.ndarray | None = None,   # NEW
-        soma_shift_warn_factor: float = 5.0,          # NEW
+        soma_seed_point: np.ndarray | None = None, 
+        soma_shift_warn_factor: float = 5.0,       
         soma_radius_percentile_threshold=99.9,
         soma_radius_distance_factor=4.0,
         soma_min_nodes=3,
@@ -54,6 +54,11 @@ def detect_soma_and_connect_skeleton(
             )
 
         skel = skel.reroot(node_id=seed_node, set_soma_ntype=True, verbose=verbose)
+        # skel.reroot() no-ops (incl. skipping the ntype update) when seed_node
+        # is already node 0 -- common here, since the skeleton is typically
+        # already rooted near the soma. Mark it explicitly so it isn't left as
+        # whatever `skel.ntype[:] = 3` set above.
+        skel.ntype[0] = 1
     else:
         skel = skel.detect_soma(
             soma_radius_percentile_threshold=soma_radius_percentile_threshold,
@@ -63,13 +68,21 @@ def detect_soma_and_connect_skeleton(
             verbose=verbose,
         )
 
-    skel = skel.merge_near_soma_nodes(
-        mesh_vertices=mesh_vertices,
-        inside_tol=inside_tol,
-        near_factor=near_factor,
-        fat_factor=fat_factor,
-        verbose=verbose,
-    )
+    # merge_near_soma_nodes tests neighbors against the *current* soma radius,
+    # which starts out too small for broad/irregular somas (bootstrapped from a
+    # single node's radius). Each merge refits a bigger soma, so repeat until
+    # a pass merges nothing new, instead of leaving real soma nodes stranded
+    # outside the first pass's too-small radius.
+    n_nodes_prev = None
+    while n_nodes_prev != skel.nodes.shape[0]:
+        n_nodes_prev = skel.nodes.shape[0]
+        skel = skel.merge_near_soma_nodes(
+            mesh_vertices=mesh_vertices,
+            inside_tol=inside_tol,
+            near_factor=near_factor,
+            fat_factor=fat_factor,
+            verbose=verbose,
+        )
 
     skel.bridge_gaps(
         bridge_max_factor=None,
@@ -156,6 +169,22 @@ def warp_skeleton(
     skel_norm.extra['nodes_raw'] = nodes
 
     return skel_norm, post_info
+
+
+def reroot_if_soma_in_ipl(skel: Skeleton, z_min: float = -5.0, z_max: float = 22.0) -> Skeleton:
+    """Reject a soma detection that landed inside the IPL -- real somas never
+    sit there, so this indicates a bad detection (e.g. a truncated mesh).
+    Rerooting to the most-vitread (min-z) leaf gives a better-placed root than
+    keeping the implausible one; the new root is not marked as a soma.
+
+    Assumes `skel` has already been through `warp_skeleton` (z = IPL depth,
+    0 = ON-SAC, 12 = OFF-SAC).
+    """
+    if z_min <= skel.soma.center[2] <= z_max:
+        skel = skel.reroot(axis="z", mode="min", prefer_leaves=True, rebuild_mst=True, verbose=False)
+        skel.ntype[skel.ntype == 1] = 3
+        skel.ntype[0] = -1
+    return skel
 
 
 def postprocess_axon(
@@ -782,41 +811,6 @@ def calibrate_radii(skel, mesh, verbose: bool = False):
         rays_num_outer=30,
         rays_thresh_outer=0.2,
     )
-
-def reroot_cellclass_based(skel, cellclass):
-    soma_layer_plausible = (skel.soma.center[2] > 12) or (skel.soma.center[2] < 0)
-    if cellclass is not None:
-        if cellclass.lower() in ['bc']:
-            soma_layer_plausible = skel.soma.center[2] > 20
-        elif cellclass.lower() in ['hc']:
-            soma_layer_plausible = skel.soma.center[2] > 30
-        elif cellclass.lower() in ['rgc', 'ac']:
-            soma_layer_plausible = (skel.soma.center[2] > 20) or (skel.soma.center[2] < -5)
-
-    post_has_soma = (
-            (1 in skel.ntype)  # Has soma type
-            & soma_layer_plausible  # Soma is in nucleus layer
-            & (len(skel.node2verts[0]) > 10)  # Soma has a minimum number of mesh vertices
-            & (skel.soma.equiv_radius > 1.7)  # Soma has a minimum size
-    )
-
-    if not post_has_soma:  # If soma is not present, set soma to max z-value
-        old_root_pos = skel.soma.center.copy()
-        skel = skel.reroot(
-            axis="z", mode="max", prefer_leaves=True, rebuild_mst=True, verbose=False)
-        skel.ntype[skel.ntype == 1] = 3
-        skel.ntype[0] = -1
-        new_root_pos = skel.soma.center.copy()
-
-        if 'postprocessing' not in skel.extra:
-            skel.extra['postprocessing'] = {}
-
-        skel.extra['postprocessing']['rerooted_no_soma'] = True
-        skel.extra['postprocessing']['rerooted_no_soma_old_root_pos'] = old_root_pos
-        skel.extra['postprocessing']['rerooted_no_soma_new_root_pos'] = new_root_pos
-
-    return skel
-
 
 def reanchor_soma(
     skel,

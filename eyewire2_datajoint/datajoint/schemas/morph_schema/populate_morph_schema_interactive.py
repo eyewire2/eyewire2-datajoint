@@ -290,25 +290,55 @@ Warper()
 Skel()
 
 # %%
+SkelFinal().delete()
+
+# %%
 DEBUG = True
 
-for ds in [1, 2]:
+for ds in [1]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     SkelFinal().populate(
         f"ds={ds}",
-        Skel() & "n_nodes > 50" if DEBUG else dict(),
+        Skel & "n_nodes>1000",
+        "cell='10007'",
         display_progress=True, suppress_errors=False,
-        make_kwargs=dict(exists='accept', verbose=False),
+        make_kwargs=dict(exists='overwrite', verbose=False),
         processes=1 if DEBUG else 5,
-        max_calls=5 if DEBUG else None,
+        max_calls=3 if DEBUG else None,
     )
 
 # %%
 SkelFinal()
 
 # %%
-for ds in [1, 2]:
-    (SkelFinal() & f"{ds=} AND n_nodes>50").plot1()
+# (SkelFinal * SkelFinal.Soma() & "cell='720575940537038003'").fetch1()
+
+# %%
+# (Skel & "cell='720575940537038003'").plot1();
+# (SkelFinal & "cell='720575940537038003'").plot1();
+
+# %%
+# (Skel & "cell='720575940538363059'").plot1();
+# (SkelFinal & "cell='720575940538363059'").plot1();
+
+# %%
+keys = SkelFinal().keys()
+
+for key in keys:
+    print(key)
+    (SkelFinal & key).plot1()
+    plt.show()
+
+# %%
+# for post_has_axon in [0, 1]:
+#     for post_has_soma in [0, 1]:
+#         for ds in [2, 1]:
+#             tab = SkelFinal() & f"{ds=} AND n_nodes>50 AND {post_has_soma=} AND {post_has_axon=}"
+#             if len(tab) > 0:
+#                 (tab).plot1()
+
+# %% [markdown]
+# ### Radius calibration
 
 # %%
 for ds in [2]:
