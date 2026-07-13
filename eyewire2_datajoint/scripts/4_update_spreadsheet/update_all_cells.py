@@ -1,5 +1,5 @@
 """
-Update the master Eyewire II spreadsheet from the current DataJoint database state.
+Update the main Eyewire II spreadsheet from the current DataJoint database state.
 
 Pipeline:
     1. Match each spreadsheet row to a database `cell` (via SpreadsheetCell), by seg ID,
@@ -29,25 +29,9 @@ from eyewire2_datajoint import utils
 from eyewire2_datajoint.utils import spreadsheet as spsh_utils
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import setup
 
-EW2_MASTER_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_cells/"
-MASTER_PREFIX = 'Eyewire II Proofread Cells Main List - All Cells'
 
-SEG_COLS_MASTER = ('Latest SegID', 'Proofread SegID')
-NUC_COLS_MASTER = ('Latest NucID', 'Proofread NucID')
-
-
-def load_master(ew2_master_dir=EW2_MASTER_DIR, verbose=True):
-    file_path = spsh_utils.get_latest_csv(ew2_master_dir, MASTER_PREFIX)
-    if verbose:
-        print(f"Loading master spreadsheet: {file_path}")
-    df_master = pd.read_csv(file_path, dtype=str)
-    if verbose:
-        print(f"  -> {df_master.shape[0]} rows, {df_master.shape[1]} columns")
-    return file_path, df_master
-
-
-def build_row_cell_mapping(df_master, SpreadsheetCell, spsh_id=1, ds=2, verbose=True):
-    """Step 1: match each df_master row to a database `cell` via seg ID, then nuc ID,
+def build_row_cell_mapping(df_main, SpreadsheetCell, spsh_id=1, ds=2, verbose=True):
+    """Step 1: match each df_main row to a database `cell` via seg ID, then nuc ID,
     then row index."""
     if verbose:
         print("\n--- Step 1: matching spreadsheet rows to database cells ---")
@@ -65,10 +49,10 @@ def build_row_cell_mapping(df_master, SpreadsheetCell, spsh_id=1, ds=2, verbose=
     row_to_cell = ref[ref['row'].notna()].drop_duplicates('row', keep='first').set_index('row')['cell'].to_dict()
 
     row_cell, match_source, unmatched = spsh_utils.match_rows_to_ids(
-        df_master,
+        df_main,
         tiers=[
-            ('seg', SEG_COLS_MASTER, cell_to_cell),
-            ('nuc', NUC_COLS_MASTER, nuc_to_cell),
+            ('seg', spsh_utils.SEG_COLS_MAIN, cell_to_cell),
+            ('nuc', spsh_utils.NUC_COLS_MAIN, nuc_to_cell),
         ],
         row_col='Index',
         row_to_id=row_to_cell,
@@ -76,7 +60,7 @@ def build_row_cell_mapping(df_master, SpreadsheetCell, spsh_id=1, ds=2, verbose=
     )
 
     if verbose:
-        total = df_master.shape[0]
+        total = df_main.shape[0]
         from collections import Counter
         src_counts = Counter(match_source.values())
         print(f"Total rows:          {total}")
@@ -88,14 +72,14 @@ def build_row_cell_mapping(df_master, SpreadsheetCell, spsh_id=1, ds=2, verbose=
     return row_cell
 
 
-def fill_missing_coords(df_master, row_cell, CellCoord, verbose=True):
+def fill_missing_coords(df_main, row_cell, CellCoord, verbose=True):
     """Step 2: reformat Nuc/Soma Coords, and fill missing Soma Coords from CellCoord
     lineage data (no database source exists for Nuc Coords)."""
     if verbose:
         print("\n--- Step 2: filling missing coordinates ---")
 
-    df_master['NEW Nuc Coords'] = df_master['Nuc Coords'].apply(spsh_utils.heal_coord)
-    df_master['NEW Soma Coords'] = df_master['Soma Coords'].apply(spsh_utils.heal_coord)
+    df_main['NEW Nuc Coords'] = df_main['Nuc Coords'].apply(spsh_utils.heal_coord)
+    df_main['NEW Soma Coords'] = df_main['Soma Coords'].apply(spsh_utils.heal_coord)
 
     df_lin = pd.DataFrame((CellCoord() * CellCoord().Lineage()).fetch())
     df_lin['cell'] = df_lin['cell'].astype(str)
@@ -108,25 +92,25 @@ def fill_missing_coords(df_master, row_cell, CellCoord, verbose=True):
 
     row_to_cell_str = {i: str(c) for i, c in row_cell.items()}
     n_filled, n_mismatched = spsh_utils.fill_missing_from_lookup(
-        df_master, row_to_cell_str, df_lin['Soma Coords'], 'NEW Soma Coords',
+        df_main, row_to_cell_str, df_lin['Soma Coords'], 'NEW Soma Coords',
         existing_col='Soma Coords', warn_label='Soma Coords', verbose=verbose,
     )
     if verbose:
         print(f"Soma Coords: filled {n_filled}, mismatched {n_mismatched}")
 
-    df_master['CHANGED Nuc Coords'] = np.where(
-        df_master['NEW Nuc Coords'].astype(str) != df_master['Nuc Coords'].astype(str), 'Yes', '')
-    df_master['CHANGED Soma Coords'] = np.where(
-        df_master['NEW Soma Coords'].astype(str) != df_master['Soma Coords'].astype(str), 'Yes', '')
+    df_main['CHANGED Nuc Coords'] = np.where(
+        df_main['NEW Nuc Coords'].astype(str) != df_main['Nuc Coords'].astype(str), 'Yes', '')
+    df_main['CHANGED Soma Coords'] = np.where(
+        df_main['NEW Soma Coords'].astype(str) != df_main['Soma Coords'].astype(str), 'Yes', '')
 
     if verbose:
-        print(f"Nuc Coords changed:  {(df_master['CHANGED Nuc Coords'] == 'Yes').sum()}")
-        print(f"Soma Coords changed: {(df_master['CHANGED Soma Coords'] == 'Yes').sum()}")
+        print(f"Nuc Coords changed:  {(df_main['CHANGED Nuc Coords'] == 'Yes').sum()}")
+        print(f"Soma Coords changed: {(df_main['CHANGED Soma Coords'] == 'Yes').sum()}")
 
-    return df_master
+    return df_main
 
 
-def fill_missing_supervoxels(df_master, SupervoxelFromCoord, verbose=True):
+def fill_missing_supervoxels(df_main, SupervoxelFromCoord, verbose=True):
     """Step 3: fill missing Nuc/Soma SupervoxID from the current segmentation at the
     recorded voxel coordinates; warn (without overwriting) on mismatches."""
     if verbose:
@@ -138,23 +122,23 @@ def fill_missing_supervoxels(df_master, SupervoxelFromCoord, verbose=True):
         ('NEW Nuc Coords', 'nuc_vox', 'Nuc SupervoxID'),
         ('NEW Soma Coords', 'soma_vox', 'Soma SupervoxID'),
     ]:
-        utils.parse_coords(df_master, source_col=coord_col, out_prefix=out_prefix)
+        utils.parse_coords(df_main, source_col=coord_col, out_prefix=out_prefix)
         x, y, z = f'{out_prefix}_x', f'{out_prefix}_y', f'{out_prefix}_z'
 
-        has_coord = (df_master[x] != -1) & (df_master[y] != -1) & (df_master[z] != -1)
+        has_coord = (df_main[x] != -1) & (df_main[y] != -1) & (df_main[z] != -1)
         row_to_voxel = {
             i: (row[x], row[y], row[z])
-            for i, row in df_master.loc[has_coord, [x, y, z]].iterrows()
+            for i, row in df_main.loc[has_coord, [x, y, z]].iterrows()
         }
 
         n_filled, n_mismatched = spsh_utils.fill_missing_from_lookup(
-            df_master, row_to_voxel, df_coord2sv['super_vox_id'], f'NEW {sv_col}',
+            df_main, row_to_voxel, df_coord2sv['super_vox_id'], f'NEW {sv_col}',
             existing_col=sv_col, warn_label=sv_col, verbose=verbose,
         )
         if verbose:
             print(f"{sv_col}: filled {n_filled}, mismatched {n_mismatched}")
 
-    return df_master
+    return df_main
 
 
 def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier, verbose=True):
@@ -169,7 +153,7 @@ def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier, verbose=T
     return type_classifier_id, class_classifier_id
 
 
-def update_classifier_predictions(df_master, row_cell, CellType, CellClass,
+def update_classifier_predictions(df_main, row_cell, CellType, CellClass,
                                    type_classifier_id, class_classifier_id, clear_missing=False, verbose=True):
     """Step 4: update the machine-prediction columns from the latest classifier run."""
     if verbose:
@@ -182,11 +166,11 @@ def update_classifier_predictions(df_master, row_cell, CellType, CellClass,
     df_type = df_type[~df_type.index.duplicated(keep='first')]
 
     n = spsh_utils.sync_column_from_lookup(
-        df_master, row_to_cell_str, df_type['label1'], 'NEW Cell Type (machine)', clear_missing=clear_missing)
+        df_main, row_to_cell_str, df_type['label1'], 'NEW Cell Type (machine)', clear_missing=clear_missing)
     if verbose:
         print(f"Cell Type: wrote {n} rows")
     n = spsh_utils.sync_column_from_lookup(
-        df_master, row_to_cell_str, df_type['label1_prob'], 'NEW Confidence Cell Type (machine)',
+        df_main, row_to_cell_str, df_type['label1_prob'], 'NEW Confidence Cell Type (machine)',
         formatter=lambda v: f"{v:.2f}", clear_missing=clear_missing)
     if verbose:
         print(f"Cell Type confidence: wrote {n} rows")
@@ -196,39 +180,39 @@ def update_classifier_predictions(df_master, row_cell, CellType, CellClass,
     df_class = df_class[~df_class.index.duplicated(keep='first')]
 
     n = spsh_utils.sync_column_from_lookup(
-        df_master, row_to_cell_str, df_class['label1'], 'NEW Cell Class (machine)', clear_missing=clear_missing)
+        df_main, row_to_cell_str, df_class['label1'], 'NEW Cell Class (machine)', clear_missing=clear_missing)
     if verbose:
         print(f"Cell Class: wrote {n} rows")
     n = spsh_utils.sync_column_from_lookup(
-        df_master, row_to_cell_str, df_class['label1_prob'], 'NEW Confidence Cell Class (machine)',
+        df_main, row_to_cell_str, df_class['label1_prob'], 'NEW Confidence Cell Class (machine)',
         formatter=lambda v: f"{v:.2f}", clear_missing=clear_missing)
     if verbose:
         print(f"Cell Class confidence: wrote {n} rows")
 
-    return df_master
+    return df_main
 
 
-def main(ew2_master_dir=EW2_MASTER_DIR, spsh_id=1, ds=2, clear_missing_predictions=False, verbose=True):
+def main(ew2_main_dir=spsh_utils.EW2_MAIN_DIR, spsh_id=1, ds=2, clear_missing_predictions=False, verbose=True):
     setup(create_tables=False)
     from eyewire2_datajoint.datajoint.schemas.morph_schema.morph_schema import (
         SpreadsheetCell, CellCoord, SupervoxelFromCoord, CellType, CellClass,
         CellTypeClassifier, CellClassClassifier,
     )
 
-    file_path, df_master = load_master(ew2_master_dir, verbose=verbose)
+    file_path, df_main = spsh_utils.load_main(ew2_main_dir, verbose=verbose)
 
-    row_cell = build_row_cell_mapping(df_master, SpreadsheetCell, spsh_id=spsh_id, ds=ds, verbose=verbose)
-    df_master = fill_missing_coords(df_master, row_cell, CellCoord, verbose=verbose)
-    df_master = fill_missing_supervoxels(df_master, SupervoxelFromCoord, verbose=verbose)
+    row_cell = build_row_cell_mapping(df_main, SpreadsheetCell, spsh_id=spsh_id, ds=ds, verbose=verbose)
+    df_main = fill_missing_coords(df_main, row_cell, CellCoord, verbose=verbose)
+    df_main = fill_missing_supervoxels(df_main, SupervoxelFromCoord, verbose=verbose)
 
     type_classifier_id, class_classifier_id = get_latest_classifier_ids(
         CellTypeClassifier, CellClassClassifier, verbose=verbose)
-    df_master = update_classifier_predictions(
-        df_master, row_cell, CellType, CellClass, type_classifier_id, class_classifier_id,
+    df_main = update_classifier_predictions(
+        df_main, row_cell, CellType, CellClass, type_classifier_id, class_classifier_id,
         clear_missing=clear_missing_predictions, verbose=verbose)
 
     out_path = file_path.replace('.csv', ' with_updates.csv')
-    df_master.to_csv(out_path, index=False)
+    df_main.to_csv(out_path, index=False)
     if verbose:
         print(f"\nSaved: {out_path}")
     return out_path
@@ -236,8 +220,8 @@ def main(ew2_master_dir=EW2_MASTER_DIR, spsh_id=1, ds=2, clear_missing_predictio
 
 if __name__ == '__main__':
     import argparse
-    parser = argparse.ArgumentParser(description='Update the master spreadsheet from the current database state.')
-    parser.add_argument('--ew2-master-dir', default=EW2_MASTER_DIR, help='Directory containing the master spreadsheet CSVs.')
+    parser = argparse.ArgumentParser(description='Update the main spreadsheet from the current database state.')
+    parser.add_argument('--ew2-main-dir', default=spsh_utils.EW2_MAIN_DIR, help='Directory containing the main spreadsheet CSVs.')
     parser.add_argument('--spsh-id', type=int, default=1, help='Spreadsheet id to match against.')
     parser.add_argument('--ds', type=int, default=2, help='Dataset id to match against.')
     parser.add_argument('--clear-missing-predictions', action='store_true',
@@ -245,5 +229,5 @@ if __name__ == '__main__':
                              'prediction (default: leave existing values in place).')
     parser.add_argument('--quiet', action='store_true', help='Suppress progress output.')
     args = parser.parse_args()
-    main(ew2_master_dir=args.ew2_master_dir, spsh_id=args.spsh_id, ds=args.ds,
+    main(ew2_main_dir=args.ew2_main_dir, spsh_id=args.spsh_id, ds=args.ds,
          clear_missing_predictions=args.clear_missing_predictions, verbose=not args.quiet)

@@ -11,7 +11,7 @@ z_properties, sholl.
 
 CLI usage — run only a subset of steps, or run everything except a subset:
 
-    uv run populate_morph_schema.py --only mesh
+        
     uv run populate_morph_schema.py --only mesh skel
     uv run populate_morph_schema.py --skip morphopy_stats polar_density sholl
 

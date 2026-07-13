@@ -24,25 +24,7 @@ import pandas as pd
 # %%
 from eyewire2_datajoint.utils import spreadsheet as spsh_utils
 
-EW2_MAIN_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_cells/"
-MAIN_PREFIX = 'Eyewire II Proofread Cells Main List - All Cells'
-
-SEG_COLS_MAIN = ('Latest SegID', 'Proofread SegID')
-NUC_COLS_MAIN = ('Latest NucID', 'Proofread NucID')
-
-
-def load_main(ew2_main_dir=EW2_MAIN_DIR, verbose=True):
-    file_path = spsh_utils.get_latest_csv(ew2_main_dir, MAIN_PREFIX)
-    if verbose:
-        print(f"Loading main spreadsheet: {file_path}")
-    df = pd.read_csv(file_path, dtype=str)
-    if verbose:
-        print(f"  -> {df.shape[0]} rows, {df.shape[1]} columns")
-    return file_path, df
-
-
-# %%
-file_path, df = load_main(ew2_main_dir=EW2_MAIN_DIR, verbose=True)
+file_path, df = spsh_utils.load_main(verbose=True)
 
 # %%
 df['Confidence Cell Type (machine)'] = df['Confidence Cell Type (machine)'].astype(float)

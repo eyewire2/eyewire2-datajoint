@@ -88,7 +88,7 @@ def detect_soma_and_connect_skeleton(
             verbose=verbose,
         )
 
-    return skel, post_inf
+    return skel, post_info
 
 
 def warp_skeleton(
