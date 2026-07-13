@@ -7,9 +7,9 @@
 #       format_version: '1.3'
 #       jupytext_version: 1.19.4
 #   kernelspec:
-#     display_name: ew2-morph
+#     display_name: ew2-dj2
 #     language: python
-#     name: ew2-morph
+#     name: ew2-dj2
 # ---
 
 # %% [markdown]
