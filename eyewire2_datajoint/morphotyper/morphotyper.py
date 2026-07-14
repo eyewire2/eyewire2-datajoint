@@ -14,7 +14,7 @@ from eyewire2_datajoint.datajoint.tables.gauss_xy import compute_features_xy_gau
 from eyewire2_datajoint.datajoint.tables.gauss_xy_stats import compute_gauss_xy_stats
 from eyewire2_datajoint.datajoint.tables.percentiles_z import compute_percentiles_from_histogram
 from eyewire2_datajoint.utils import skel_to_morphopy
-from eyewire2_datajoint.utils.finalize_skeleton import finalize_skel
+from eyewire2_datajoint.utils.postprocess import finalize_skel
 from eyewire2_datajoint.utils.postprocess import detect_axon
 
 SKEL_KWS_RAW = MappingProxyType(dict(

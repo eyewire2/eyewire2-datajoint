@@ -8,14 +8,16 @@ import trimesh
 from matplotlib import pyplot as plt
 from pywarper.warpers import warp_nodes, normalize_nodes
 from skeliner import Skeleton
+from skeliner.dataclass import Soma
 
 
 def detect_soma_and_connect_skeleton(
         skel: Skeleton,
         mesh: trimesh.Trimesh,
         *,
-        soma_seed_point: np.ndarray | None = None, 
-        soma_shift_warn_factor: float = 5.0,       
+        soma_seed_point: np.ndarray | None = None,
+        soma_shift_warn_factor: float = 5.0,
+        soma_seed_reroot_factor: float = 5.0,
         soma_radius_percentile_threshold=99.9,
         soma_radius_distance_factor=4.0,
         soma_min_nodes=3,
@@ -32,41 +34,54 @@ def detect_soma_and_connect_skeleton(
     mesh_vertices = np.asarray(mesh.vertices, dtype=np.float64)
     skel.ntype[:] = 3
 
+    # Always run detect_soma() first: it fits the soma from the fattest node(s)
+    # and the surrounding mesh vertices, giving a realistic soma radius. Rerooting
+    # directly to a seed point instead (the old behaviour) bootstrapped the soma
+    # from a single node's cross-section radius, which is far smaller than the true
+    # soma. merge_near_soma_nodes() below is gated by that radius (near/fat tests),
+    # so a too-small seed radius stalls the merge and leaves the soma too small.
+    skel = skel.detect_soma(
+        soma_radius_percentile_threshold=soma_radius_percentile_threshold,
+        soma_radius_distance_factor=soma_radius_distance_factor,
+        soma_min_nodes=soma_min_nodes,
+        mesh_vertices=mesh_vertices,
+        verbose=verbose,
+    )
+
     if soma_seed_point is not None:
-        # Known-good soma location: reroot there directly instead of the
-        # radius-percentile heuristic in detect_soma(), which is blind to
-        # location and could pick a different node/cluster.
+        # The seed point is a known-good soma location (manual annotation). Use it
+        # to validate detect_soma(): measure how far the detected soma landed from
+        # the annotation, relative to the detected soma radius.
         seed_point = np.asarray(soma_seed_point, dtype=np.float64)
-        seed_node = int(np.argmin(np.linalg.norm(skel.nodes - seed_point, axis=1)))
-
-        old_center = skel.soma.center
-        old_radius = float(skel.soma.spherical_radius)
-        shift = float(np.linalg.norm(skel.nodes[seed_node] - old_center))
+        det_center = skel.soma.center
+        det_radius = float(skel.soma.spherical_radius)
+        shift = float(np.linalg.norm(det_center - seed_point))
         post_info["soma_seed_shift"] = shift
-        post_info["soma_seed_shift_factor"] = shift / old_radius if old_radius > 0 else float("inf")
+        post_info["soma_seed_shift_factor"] = shift / det_radius if det_radius > 0 else float("inf")
 
-        if old_radius > 0 and shift > soma_shift_warn_factor * old_radius:
+        if det_radius > 0 and shift > soma_shift_warn_factor * det_radius:
             warn(
-                f"soma_seed_point is {shift:.1f} away from the current root "
-                f"({shift / old_radius:.1f}x the current soma radius of {old_radius:.1f}) "
+                f"detected soma is {shift:.1f} away from soma_seed_point "
+                f"({shift / det_radius:.1f}x the detected soma radius of {det_radius:.1f}) "
                 "-- verify soma_seed_point matches this mesh/skeleton before trusting the result.",
                 stacklevel=2,
             )
 
-        skel = skel.reroot(node_id=seed_node, set_soma_ntype=True, verbose=verbose)
-        # skel.reroot() no-ops (incl. skipping the ntype update) when seed_node
-        # is already node 0 -- common here, since the skeleton is typically
-        # already rooted near the soma. Mark it explicitly so it isn't left as
-        # whatever `skel.ntype[:] = 3` set above.
-        skel.ntype[0] = 1
-    else:
-        skel = skel.detect_soma(
-            soma_radius_percentile_threshold=soma_radius_percentile_threshold,
-            soma_radius_distance_factor=soma_radius_distance_factor,
-            soma_min_nodes=soma_min_nodes,
-            mesh_vertices=mesh_vertices,
-            verbose=verbose,
-        )
+        # Only override detect_soma() when it clearly disagrees with the
+        # annotation (wrong node/cluster picked). Reroot to the seed node, but keep
+        # detect_soma()'s radius estimate as the soma bootstrap so the merge loop
+        # still collapses the right nodes instead of stalling on a single node.
+        if det_radius > 0 and shift > soma_seed_reroot_factor * det_radius:
+            seed_node = int(np.argmin(np.linalg.norm(skel.nodes - seed_point, axis=1)))
+            skel = skel.reroot(node_id=seed_node, set_soma_ntype=True, verbose=verbose)
+            # skel.reroot() no-ops (incl. skipping the ntype update) when seed_node
+            # is already node 0. Mark it explicitly so it isn't left as whatever
+            # `skel.ntype[:] = 3` set above.
+            skel.ntype[0] = 1
+            skel.soma = Soma.from_sphere(skel.nodes[0], det_radius, verts=None)
+            post_info["soma_seed_rerooted"] = True
+        else:
+            post_info["soma_seed_rerooted"] = False
 
     # merge_near_soma_nodes tests neighbors against the *current* soma radius,
     # which starts out too small for broad/irregular somas (bootstrapped from a
@@ -823,3 +838,75 @@ def reanchor_soma(
     seed_node = int(np.argmin(np.linalg.norm(skel.nodes - seed_point, axis=1)))
     skel = skel.reroot(node_id=seed_node, set_soma_ntype=True, verbose=verbose)
     return skel
+
+
+def finalize_skel(
+        skel: Skeleton,
+        mesh: trimesh.Trimesh,
+        *,
+        global_map: dict,
+        soma_seed_point_nm: np.ndarray | None = None,
+        soma_ipl_exclusion_zbounds: tuple[float, float] | None = None,
+        vanishing_point_xy: np.ndarray | None = None,
+        drop_proximal_um: float = 150.0,
+        max_angle_deg: float = 45.0,
+        max_meanz_axon: float = -15,
+        max_ais_dist_um: float | None = None,
+        max_subtree_eval_um: float = 250.0,
+        run_stage_soma: bool = True,
+        run_stage_warp: bool = True,
+        run_stage_axon: bool = True,
+        verbose: bool = False,
+) -> tuple[Skeleton, dict]:
+    post_info = {}
+
+    if run_stage_soma:
+        if verbose:
+            print("[finalize_skel] Finalizing skeleton - detect_soma_and_connect_skeleton...")
+
+        skel.convert_unit(target_unit='nm')
+        skel, post_info_soma = detect_soma_and_connect_skeleton(
+            skel=skel,
+            mesh=mesh,
+            soma_seed_point=soma_seed_point_nm,
+            verbose=verbose,
+        )
+        post_info['soma'] = post_info_soma
+
+    if run_stage_warp:
+        if verbose:
+            print("[finalize_skel] Finalizing skeleton - warp_skeleton...")
+
+        skel.convert_unit(target_unit='um')
+        skel, post_info_warp = warp_skeleton(
+            skel=skel,
+            surface_mapping=global_map,
+            verbose=verbose,
+        )
+        post_info['warp'] = post_info_warp
+
+    if soma_ipl_exclusion_zbounds is not None:
+        if verbose:
+            print("[finalize_skel] Finalizing skeleton - rejecting implausible in-IPL soma...")
+        skel.convert_unit(target_unit='um')
+        skel = reroot_if_soma_in_ipl(skel, *soma_ipl_exclusion_zbounds)
+
+    if run_stage_axon:
+        if verbose:
+            print("[finalize_skel] Finalizing skeleton - postprocess_axon...")
+        skel.convert_unit(target_unit='um')
+        skel, post_info_axon = postprocess_axon(
+            skel=skel,
+            ais_xyz_um=None,
+            vanishing_point_xy=vanishing_point_xy,
+            drop_proximal_um=drop_proximal_um,
+            max_angle_deg=max_angle_deg,
+            max_meanz_axon=max_meanz_axon,
+            max_ais_dist_um=max_ais_dist_um,
+            max_subtree_eval_um=max_subtree_eval_um,
+            verbose=verbose,
+        )
+        post_info['class'] = post_info_axon
+
+    skel.convert_unit(target_unit='um')
+    return skel, post_info
