@@ -7,8 +7,11 @@ import skeliner as sk
 import trimesh
 from matplotlib import pyplot as plt
 from pywarper.warpers import warp_nodes, normalize_nodes
+from scipy.spatial import QhullError
 from skeliner import Skeleton
 from skeliner.dataclass import Soma
+
+from eyewire2_datajoint.utils.skel import compute_convex_hull_features
 
 
 def detect_soma_and_connect_skeleton(
@@ -211,6 +214,9 @@ def postprocess_axon(
         max_angle_deg: float = 45.0,
         max_meanz_axon: float = -15,
         max_ais_dist_um: float | None = None,
+        max_ais_dz_um: float | None = None,
+        min_field_diameter_um: float | None = None,
+        max_field_diameter_um: float | None = None,
         max_subtree_eval_um: float = 250.0,
         reset_axon_ntypes: bool = True,
         verbose: bool = False,
@@ -220,7 +226,7 @@ def postprocess_axon(
     if ais_xyz_um is not None:
         post_info['input_ais'] = ais_xyz_um
 
-    detected_axon, ais, status = detect_axon(
+    detected_axon, ais, status, metrics = detect_axon(
         skel=skel,
         ais_xyz_um=ais_xyz_um,
         vanishing_point_xy=vanishing_point_xy,
@@ -228,6 +234,9 @@ def postprocess_axon(
         max_angle_deg=max_angle_deg,
         max_meanz_axon=max_meanz_axon,
         max_ais_dist_um=max_ais_dist_um,
+        max_ais_dz_um=max_ais_dz_um,
+        min_field_diameter_um=min_field_diameter_um,
+        max_field_diameter_um=max_field_diameter_um,
         max_subtree_eval_um=max_subtree_eval_um,
         reset_axon_ntypes=reset_axon_ntypes,
         plot_edgecases=plot,
@@ -237,6 +246,7 @@ def postprocess_axon(
     post_info['detected_axon'] = detected_axon
     post_info['detected_axon_status'] = status
     post_info['detected_axon_ais'] = ais
+    post_info.update(metrics)
 
     return skel, post_info
 
@@ -715,6 +725,33 @@ def find_deepest_subtree(
                 plot_edgecases=plot_edgecases)
 
 
+def _dendritic_field_diameter_um(
+        skel: Skeleton,
+        exclude_node_idx: np.ndarray | list[int],
+) -> tuple[float, int, bool]:
+    """XY convex-hull equivalent-circle diameter (µm) of the dendritic field.
+
+    The soma node(s) (ntype==1) and the given node indices (the candidate
+    axon subtree(s)) are excluded, so the diameter reflects the dendritic
+    arbor only. Returns (diameter_um, n_points, degenerate); diameter is 0.0
+    when fewer than 3 points remain or the hull is degenerate (collinear)."""
+    keep = np.ones(len(skel.nodes), dtype=bool)
+    keep[skel.ntype == 1] = False
+    exclude_node_idx = np.asarray(exclude_node_idx, dtype=int)
+    if exclude_node_idx.size:
+        keep[exclude_node_idx] = False
+
+    pts = skel.nodes[keep, :2]
+    n_points = int(pts.shape[0])
+    if n_points < 3:
+        return 0.0, n_points, False
+    try:
+        hull = compute_convex_hull_features(pts)
+    except QhullError:
+        return 0.0, n_points, True
+    return float(hull['hull_diameter']), n_points, False
+
+
 def detect_axon(
         skel: Skeleton,
         *,
@@ -725,13 +762,20 @@ def detect_axon(
         drop_proximal_um: float = 200.0,
         max_angle_deg: float = 45.0,
         max_ais_dist_um: float | None = None,
+        max_ais_dz_um: float | None = None,
+        min_field_diameter_um: float | None = None,
+        max_field_diameter_um: float | None = None,
         max_subtree_eval_um: float = 250.0,
         reset_axon_ntypes: bool = True,
         verbose: bool = False,
         plot_normal_outcomes: bool = False,
         plot_edgecases: bool = False,
-) -> tuple[bool, list, str]:
+) -> tuple[bool, list, str, dict]:
     """Detect axon in the skeleton and set the types of the axon nodes accordingly.
+
+    Returns ``(detected_axon, ais, status, metrics)``. ``metrics`` is a flat dict
+    of measured quantities (field diameter, AIS distances, ...) recorded on every
+    path so thresholds can be calibrated from population distributions.
 
     `vanishing_point_xy`, `drop_proximal_um`, and `max_angle_deg` together
     define an optional direction filter: candidate axon subtrees whose distal
@@ -739,10 +783,28 @@ def detect_axon(
     vanishing point by more than `max_angle_deg` are rejected as false
     positives.  Pass `vanishing_point_xy=None` to disable the filter.
 
-    `max_ais_dist_um`: if set, any detected AIS node further than this distance
-    (µm, Euclidean) from the soma center is rejected.  For multiple axons, each
-    AIS is checked individually and out-of-range ones are dropped; if all are
-    dropped the detection is treated as failed."""
+    RGC-specific gates (each disabled when its threshold is None):
+    - `max_ais_dist_um`: reject a candidate whose AIS is further than this
+      (µm, Euclidean) from the soma center.
+    - `max_ais_dz_um`: reject a candidate whose AIS z differs from the soma z by
+      more than this (µm). Axons originate near the soma, especially in z.
+    - `min_field_diameter_um` / `max_field_diameter_um`: only keep axons when the
+      XY dendritic-field diameter (convex-hull equivalent circle, EXCLUDING the
+      candidate axon nodes and soma) lies within this band. Below the band the
+      cell is too small to be an RGC (AC/BC/glia); above it, it is a wide-field
+      AC. The band is measured after AIS filtering so AIS-rejected subtrees count
+      as dendrites."""
+
+    metrics = {
+        'field_diameter_um': None,
+        'field_n_points': None,
+        'field_degenerate': False,
+        'ais_dist_um': None,
+        'ais_dz_um': None,
+        'n_candidates_pre_ais_gate': 0,
+        'n_candidates_post_ais_gate': 0,
+        'axon_reject_reason': None,
+    }
 
     if ais_xyz_um is not None:
         raise NotImplementedError("Manual annotation of AIS not implemented yet.")
@@ -750,21 +812,22 @@ def detect_axon(
     if len(skel.nodes) < 20:
         if verbose:
             warn('Aborting axon detection: Skeleton has too few nodes.')
-        detected_axon = False
-        return detected_axon, [], "ERR1"
-    
+        metrics['axon_reject_reason'] = 'too few nodes'
+        return False, [], "ERR1", metrics
+
     if 1 not in skel.ntype:
         if verbose:
             warn('Aborting axon detection: Skeleton has no soma node.')
-        detected_axon = False
-        return detected_axon, [], "ERR2"
+        metrics['axon_reject_reason'] = 'no soma'
+        return False, [], "ERR2", metrics
 
     if reset_axon_ntypes:
         dendrite_type = 3 if np.any(skel.ntype == 3) else 0
         sk.post.set_ntype(skel, node_ids=np.where(skel.ntype == 2)[0], code=dendrite_type)
 
     soma_xyz = np.array(skel.soma.center)
-    
+    soma_z = float(soma_xyz[2])
+
     branchpoints, dists_soma_to_branchpoints = order_branchpoints(skel)
     axon, ais, status = find_deepest_subtree(
         skel=skel,
@@ -780,36 +843,62 @@ def detect_axon(
         plot_normal_outcomes=plot_normal_outcomes,
         plot_edgecases=plot_edgecases)
 
-    if status == 'No axon found':
-        detected_axon = False
-    elif status == 'Axon found':
-        if max_ais_dist_um is not None:
-            ais_dist = float(np.linalg.norm(skel.nodes[ais] - soma_xyz))
-            if ais_dist > max_ais_dist_um:
-                if verbose:
-                    warn(f'Rejecting axon: AIS distance {ais_dist:.1f} µm exceeds max_ais_dist_um={max_ais_dist_um}.')
-                return False, [], 'AIS too far from soma'
-        sk.post.set_ntype(skel, root=ais, code=2)
-        detected_axon = True
+    # Normalize single/multiple results into one list of (axon_nodes, ais) candidates.
+    if status == 'Axon found':
+        candidates = [(list(axon), int(ais))]
     elif status == 'Multiple axons found':
-        if max_ais_dist_um is not None:
-            valid = [(a, r) for a, r in zip(axon, ais)
-                     if np.linalg.norm(skel.nodes[r] - soma_xyz) <= max_ais_dist_um]
-            if not valid:
-                if verbose:
-                    warn('Rejecting all axons: all AIS nodes exceed max_ais_dist_um.')
-                return False, [], 'AIS too far from soma'
-            axon, ais = map(list, zip(*valid))
-            status = 'Axon found' if len(ais) == 1 else status
-        for single_ais in ais:
-            sk.post.set_ntype(skel, root=single_ais, code=2)
-        detected_axon = True
-    elif status == 'INL cell?':
-        detected_axon = False
-    else:
-        detected_axon = False
+        candidates = [(list(a), int(r)) for a, r in zip(axon, ais)]
+    else:  # 'No Axon found', 'INL cell?', or anything unexpected
+        metrics['axon_reject_reason'] = 'no candidate'
+        return False, [], status, metrics
 
-    return detected_axon, ais, status
+    metrics['n_candidates_pre_ais_gate'] = len(candidates)
+
+    # --- AIS gates (per candidate): Euclidean distance and z-difference to soma.
+    ais_dists = [float(np.linalg.norm(skel.nodes[r] - soma_xyz)) for _, r in candidates]
+    ais_dzs = [abs(float(skel.nodes[r][2]) - soma_z) for _, r in candidates]
+    metrics['ais_dist_um'] = ais_dists[0] if len(ais_dists) == 1 else ais_dists
+    metrics['ais_dz_um'] = ais_dzs[0] if len(ais_dzs) == 1 else ais_dzs
+
+    survivors = [
+        (a, r) for (a, r), d, dz in zip(candidates, ais_dists, ais_dzs)
+        if (max_ais_dist_um is None or d <= max_ais_dist_um)
+        and (max_ais_dz_um is None or dz <= max_ais_dz_um)
+    ]
+    metrics['n_candidates_post_ais_gate'] = len(survivors)
+
+    if not survivors:
+        if verbose:
+            warn('Rejecting axon(s): AIS gate (distance/z) failed for all candidates.')
+        metrics['axon_reject_reason'] = 'AIS gate'
+        return False, [], 'AIS too far from soma', metrics
+
+    # --- Field-size gate: measure the XY dendritic field EXCLUDING surviving
+    # axon(s) + soma, so wide-field ACs (too large) and small ACs/BCs/glia (too
+    # small) are vetoed even after passing the z / vanishing-point tests.
+    exclude = np.unique(np.concatenate([np.asarray(a, dtype=int) for a, _ in survivors]))
+    field_diameter, field_n, field_degenerate = _dendritic_field_diameter_um(skel, exclude)
+    metrics['field_diameter_um'] = field_diameter
+    metrics['field_n_points'] = field_n
+    metrics['field_degenerate'] = field_degenerate
+
+    in_band = (
+        (min_field_diameter_um is None or field_diameter >= min_field_diameter_um)
+        and (max_field_diameter_um is None or field_diameter <= max_field_diameter_um)
+    )
+    if not in_band:
+        if verbose:
+            warn(f'Rejecting axon(s): dendritic field diameter {field_diameter:.1f} µm '
+                 f'outside RGC band [{min_field_diameter_um}, {max_field_diameter_um}].')
+        metrics['axon_reject_reason'] = 'field size'
+        return False, [], 'Field size out of RGC band', metrics
+
+    # --- Label surviving axon(s).
+    for _, r in survivors:
+        sk.post.set_ntype(skel, root=r, code=2)
+    final_ais = [r for _, r in survivors]
+    status = 'Axon found' if len(final_ais) == 1 else 'Multiple axons found'
+    return True, final_ais, status, metrics
 
 
 def calibrate_radii(skel, mesh, verbose: bool = False):
@@ -852,6 +941,9 @@ def finalize_skel(
         max_angle_deg: float = 45.0,
         max_meanz_axon: float = -15,
         max_ais_dist_um: float | None = None,
+        max_ais_dz_um: float | None = None,
+        min_field_diameter_um: float | None = None,
+        max_field_diameter_um: float | None = None,
         max_subtree_eval_um: float = 250.0,
         run_stage_soma: bool = True,
         run_stage_warp: bool = True,
@@ -903,6 +995,9 @@ def finalize_skel(
             max_angle_deg=max_angle_deg,
             max_meanz_axon=max_meanz_axon,
             max_ais_dist_um=max_ais_dist_um,
+            max_ais_dz_um=max_ais_dz_um,
+            min_field_diameter_um=min_field_diameter_um,
+            max_field_diameter_um=max_field_diameter_um,
             max_subtree_eval_um=max_subtree_eval_um,
             verbose=verbose,
         )

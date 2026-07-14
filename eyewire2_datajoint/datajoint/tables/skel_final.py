@@ -23,12 +23,19 @@ class SkelFinalTemplate(dj.Computed):
     # max_angle_deg: subtrees whose distal direction deviates more than this are rejected.
     # max_meanz_axon: subtrees whose mean Z (within max_subtree_eval_um) above this are not axons.
     # max_ais_dist_um: AIS nodes further than this from the soma are rejected. None disables.
+    # max_ais_dz_um: AIS nodes whose Z differs from the soma Z by more than this are rejected. None disables.
+    # min/max_field_diameter_um: only detect axons when the XY dendritic-field diameter (convex-hull
+    #   equivalent circle, excluding the axon + soma) is within this RGC band. Below = AC/BC/glia,
+    #   above = wide-field AC. None disables the respective bound.
     # max_subtree_eval_um: only the first N µm of each subtree are used for Z and angle checks.
     vanishing_point_xy: np.ndarray | None = np.array([624.49147529, -150.40251013])
     drop_proximal_um: float = 180.0
     max_angle_deg: float = 45.0
     max_meanz_axon: float = -13.0
     max_ais_dist_um: float | None = 75.0
+    max_ais_dz_um: float | None = None
+    min_field_diameter_um: float | None = 70.0
+    max_field_diameter_um: float | None = 600.0
     max_subtree_eval_um: float = 250.0
 
     @property
@@ -124,6 +131,9 @@ class SkelFinalTemplate(dj.Computed):
             max_angle_deg=self.max_angle_deg,
             max_meanz_axon=self.max_meanz_axon,
             max_ais_dist_um=self.max_ais_dist_um,
+            max_ais_dz_um=self.max_ais_dz_um,
+            min_field_diameter_um=self.min_field_diameter_um,
+            max_field_diameter_um=self.max_field_diameter_um,
             max_subtree_eval_um=self.max_subtree_eval_um,
             verbose=verbose,
             run_stage_soma=True,

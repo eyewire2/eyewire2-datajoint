@@ -3,10 +3,11 @@ from abc import abstractmethod
 import datajoint as dj
 import numpy as np
 from matplotlib import pyplot as plt
-from scipy.spatial import ConvexHull
 from skeliner.plot import projection
 
 from eyewire2_datajoint.utils import load_skel
+# Re-exported for backward compatibility; canonical definition lives in utils.skel.
+from eyewire2_datajoint.utils.skel import compute_convex_hull_features
 
 
 class ConvexHullTemplate(dj.Computed):
@@ -98,28 +99,3 @@ class ConvexHullTemplate(dj.Computed):
         plt.show()
 
 
-def compute_convex_hull_features(points):
-    """
-    Compute convex hull features for a set of 2D points.
-
-    Parameters:
-        points (np.ndarray): Array of shape (n_points, 2)
-
-    Returns:
-        dict: Dictionary with hull vertices, area, perimeter, and equivalent diameter
-    """
-    assert points.ndim == 2, f"Expected 2D points, got {points.ndim}D"
-    assert points.shape[1] == 2, f"Expected points with 2 coordinates, got {points.shape[1]}"
-
-    hull = ConvexHull(points)
-
-    perimeter = hull.area  # In 2D, 'area' attribute gives the perimeter
-    area = hull.volume  # In 2D, 'volume' attribute gives the area
-    hull_points = points[hull.vertices, :2]
-
-    return {
-        'hull_points': hull_points,
-        'hull_area': area,
-        'hull_perimeter': perimeter,
-        'hull_diameter': np.sqrt(4 * area / np.pi) if area > 1e-20 else 0.0,
-    }
