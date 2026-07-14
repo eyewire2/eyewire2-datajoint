@@ -217,6 +217,11 @@ def postprocess_axon(
         max_ais_dz_um: float | None = None,
         min_field_diameter_um: float | None = None,
         max_field_diameter_um: float | None = None,
+        cone_halfangle_deg: float = 40.0,
+        max_axon_cone_crowding: float | None = None,
+        rescue_isolated_axon: bool = False,
+        min_axon_z_drop_um: float = 5.0,
+        min_rescue_distal_nodes: int = 5,
         max_subtree_eval_um: float = 250.0,
         reset_axon_ntypes: bool = True,
         verbose: bool = False,
@@ -237,6 +242,11 @@ def postprocess_axon(
         max_ais_dz_um=max_ais_dz_um,
         min_field_diameter_um=min_field_diameter_um,
         max_field_diameter_um=max_field_diameter_um,
+        cone_halfangle_deg=cone_halfangle_deg,
+        max_axon_cone_crowding=max_axon_cone_crowding,
+        rescue_isolated_axon=rescue_isolated_axon,
+        min_axon_z_drop_um=min_axon_z_drop_um,
+        min_rescue_distal_nodes=min_rescue_distal_nodes,
         max_subtree_eval_um=max_subtree_eval_um,
         reset_axon_ntypes=reset_axon_ntypes,
         plot_edgecases=plot,
@@ -752,6 +762,105 @@ def _dendritic_field_diameter_um(
     return float(hull['hull_diameter']), n_points, False
 
 
+def _cone_crowding_fraction(
+        skel: Skeleton,
+        soma_xyz: np.ndarray,
+        axon_node_idx: np.ndarray | list[int],
+        *,
+        drop_proximal_um: float,
+        cone_halfangle_deg: float,
+        min_axon_z_drop_um: float,
+        crowd_min_dist_um: float = 20.0,
+) -> tuple[float, np.ndarray, int, int]:
+    """Fraction of the dendritic arbor that shares the candidate axon's path: same
+    XY heading from the soma AND descending like the axon. A low value means the
+    axon heads off on its own (isolated, like an RGC axon diving toward the optic
+    nerve while dendrites spread outward in-plane); a high value means many
+    neurites go the same way and depth (bushy AC clutter).
+
+    The direction test is in XY only, with a separate depth test, because the
+    warped space is anisotropic (z is in IPL units, xy in µm): a full 3D cone
+    around a shallow-pitched axon would wrongly count in-plane dendrites that merely
+    share its XY heading. `min_axon_z_drop_um` defines "descending" (z at least this
+    far below the soma). The axon's XY heading is taken from its nodes beyond
+    `drop_proximal_um`; dendrite nodes within `crowd_min_dist_um` of the soma are
+    ignored (noisy direction / soma blob). Returns
+    (crowding, axon_xy_dir, n_dend_crowding, n_dend_total); crowding is 0.0 when
+    there are no dendrite nodes to compare against."""
+    axon_node_idx = np.asarray(axon_node_idx, dtype=int)
+    soma_z = float(soma_xyz[2])
+
+    # axon XY heading: soma -> mean of the candidate's distal nodes (XY only)
+    axon_pts = skel.nodes[axon_node_idx]
+    axon_far = np.linalg.norm(axon_pts - soma_xyz, axis=1) > drop_proximal_um
+    ref_pts = axon_pts[axon_far] if np.any(axon_far) else axon_pts
+    axon_dir = ref_pts[:, :2].mean(axis=0) - soma_xyz[:2]
+    norm = float(np.linalg.norm(axon_dir))
+    if norm < 1e-9:
+        return 0.0, np.zeros(2), 0, 0
+    axon_dir = axon_dir / norm
+
+    # dendrite nodes: everything except soma and the candidate, beyond a small radius
+    keep = np.ones(len(skel.nodes), dtype=bool)
+    keep[skel.ntype == 1] = False
+    if axon_node_idx.size:
+        keep[axon_node_idx] = False
+    dend = skel.nodes[keep]
+    dend = dend[np.linalg.norm(dend - soma_xyz, axis=1) > crowd_min_dist_um]
+    n_total = int(dend.shape[0])
+    if n_total == 0:
+        return 0.0, axon_dir, 0, 0
+
+    dend_xy = dend[:, :2] - soma_xyz[:2]
+    dend_xy_dir = dend_xy / np.linalg.norm(dend_xy, axis=1, keepdims=True)
+    in_cone = (dend_xy_dir @ axon_dir) >= np.cos(np.radians(cone_halfangle_deg))
+    descending = dend[:, 2] <= soma_z - min_axon_z_drop_um
+    n_crowd = int((in_cone & descending).sum())
+    return n_crowd / n_total, axon_dir, n_crowd, n_total
+
+
+def _isolated_primary_neurite_candidates(
+        skel: Skeleton,
+        soma_xyz: np.ndarray,
+        *,
+        drop_proximal_um: float,
+        vanishing_point_xy: np.ndarray | None,
+        max_angle_deg: float,
+        min_axon_z_drop_um: float,
+        min_distal_nodes: int,
+) -> list[tuple[list[int], int]]:
+    """Rescue generator for short/shallow axons that the deep-z branchpoint walk
+    misses. Enumerates the primary neurites hanging directly off the soma (node 0)
+    and keeps those that (a) descend below the soma by at least `min_axon_z_drop_um`
+    and (b) point toward the vanishing point (when provided). Isolation is not
+    tested here -- that is the caller's cone-crowding gate.
+
+    Returns (axon_nodes, ais_node) candidates, where ais_node is the soma neighbour."""
+    soma_z = float(soma_xyz[2])
+    candidates: list[tuple[list[int], int]] = []
+    for nb in skel.neighbors(0):
+        nodes_arr = np.asarray(skel.extract_neurites(root=int(nb)), dtype=int)
+        dist = np.linalg.norm(skel.nodes[nodes_arr] - soma_xyz, axis=1)
+        distal = nodes_arr[dist > drop_proximal_um]
+        if distal.size < min_distal_nodes:
+            continue
+        # must descend below the soma (axons head vitread toward the fibre layer)
+        if float(skel.nodes[distal, 2].mean()) > soma_z - min_axon_z_drop_um:
+            continue
+        # must point toward the vanishing point, if one is provided
+        if vanishing_point_xy is not None:
+            angle = _angle_to_vanishing_point_deg(
+                subtree_xy=skel.nodes[distal, :2],
+                ais_xy=soma_xyz[:2],
+                vanishing_point_xy=np.asarray(vanishing_point_xy, dtype=float),
+                drop_proximal_um=drop_proximal_um,
+            )
+            if angle is not None and angle > max_angle_deg:
+                continue
+        candidates.append((list(nodes_arr), int(nb)))
+    return candidates
+
+
 def detect_axon(
         skel: Skeleton,
         *,
@@ -765,6 +874,11 @@ def detect_axon(
         max_ais_dz_um: float | None = None,
         min_field_diameter_um: float | None = None,
         max_field_diameter_um: float | None = None,
+        cone_halfangle_deg: float = 40.0,
+        max_axon_cone_crowding: float | None = None,
+        rescue_isolated_axon: bool = False,
+        min_axon_z_drop_um: float = 5.0,
+        min_rescue_distal_nodes: int = 5,
         max_subtree_eval_um: float = 250.0,
         reset_axon_ntypes: bool = True,
         verbose: bool = False,
@@ -793,7 +907,21 @@ def detect_axon(
       candidate axon nodes and soma) lies within this band. Below the band the
       cell is too small to be an RGC (AC/BC/glia); above it, it is a wide-field
       AC. The band is measured after AIS filtering so AIS-rejected subtrees count
-      as dendrites."""
+      as dendrites.
+    - `max_axon_cone_crowding` (+ `cone_halfangle_deg`): isolation gate. Reject a
+      candidate when too much of the dendritic arbor shares its direction from the
+      soma (see `_cone_crowding_fraction`). An RGC axon heads off on its own
+      (crowding ~0); a bushy AC's low-z neurite sits in a crowd (high crowding).
+
+    Short/shallow axon rescue (`rescue_isolated_axon`): when the deep-z branchpoint
+    walk finds nothing, primary neurites off the soma that descend by at least
+    `min_axon_z_drop_um` (and point toward the vanishing point) are proposed as
+    candidates and then subjected to the same AIS / isolation / field gates. This
+    catches clearly-isolated short axons that never reach `max_meanz_axon`.
+
+    When several candidates survive every gate, the single most isolated (lowest
+    crowding) is chosen -- RGCs have one axon; polyaxonal-AC multi-axon output is
+    intentionally not produced."""
 
     metrics = {
         'field_diameter_um': None,
@@ -801,6 +929,11 @@ def detect_axon(
         'field_degenerate': False,
         'ais_dist_um': None,
         'ais_dz_um': None,
+        'axon_cone_crowding': None,
+        'axon_cone_crowding_all': None,
+        'n_dend_in_cone': None,
+        'n_dend_total': None,
+        'axon_rescued': False,
         'n_candidates_pre_ais_gate': 0,
         'n_candidates_post_ais_gate': 0,
         'axon_reject_reason': None,
@@ -849,6 +982,24 @@ def detect_axon(
     elif status == 'Multiple axons found':
         candidates = [(list(a), int(r)) for a, r in zip(axon, ais)]
     else:  # 'No Axon found', 'INL cell?', or anything unexpected
+        candidates = []
+
+    # --- Rescue: if the deep-z walk found nothing, look for a short/shallow but
+    # clearly isolated axon among the primary neurites off the soma.
+    rescued = False
+    if not candidates and rescue_isolated_axon:
+        candidates = _isolated_primary_neurite_candidates(
+            skel,
+            soma_xyz,
+            drop_proximal_um=drop_proximal_um,
+            vanishing_point_xy=vanishing_point_xy,
+            max_angle_deg=max_angle_deg,
+            min_axon_z_drop_um=min_axon_z_drop_um,
+            min_distal_nodes=min_rescue_distal_nodes,
+        )
+        rescued = len(candidates) > 0
+
+    if not candidates:
         metrics['axon_reject_reason'] = 'no candidate'
         return False, [], status, metrics
 
@@ -873,10 +1024,48 @@ def detect_axon(
         metrics['axon_reject_reason'] = 'AIS gate'
         return False, [], 'AIS too far from soma', metrics
 
-    # --- Field-size gate: measure the XY dendritic field EXCLUDING surviving
-    # axon(s) + soma, so wide-field ACs (too large) and small ACs/BCs/glia (too
-    # small) are vetoed even after passing the z / vanishing-point tests.
-    exclude = np.unique(np.concatenate([np.asarray(a, dtype=int) for a, _ in survivors]))
+    # --- Isolation gate: how much of the dendritic arbor shares each candidate's
+    # direction from the soma. A lone RGC axon has near-zero crowding; a bushy AC's
+    # low-z neurite sits in a crowd. This is what rejects the MF-AC false positives.
+    crowdings = [
+        _cone_crowding_fraction(
+            skel, soma_xyz, np.asarray(a, dtype=int),
+            drop_proximal_um=drop_proximal_um,
+            cone_halfangle_deg=cone_halfangle_deg,
+            min_axon_z_drop_um=min_axon_z_drop_um,
+        )
+        for a, _ in survivors
+    ]
+    metrics['axon_cone_crowding_all'] = [c for c, _, _, _ in crowdings]
+
+    if max_axon_cone_crowding is not None:
+        kept = [
+            (sr, cr) for sr, cr in zip(survivors, crowdings)
+            if cr[0] <= max_axon_cone_crowding
+        ]
+        if not kept:
+            metrics['axon_cone_crowding'] = min(c for c, _, _, _ in crowdings)
+            if verbose:
+                warn(f'Rejecting axon(s): not isolated (min crowding '
+                     f'{metrics["axon_cone_crowding"]:.2f} > {max_axon_cone_crowding}).')
+            metrics['axon_reject_reason'] = 'not isolated'
+            return False, [], 'Axon not isolated', metrics
+        survivors = [sr for sr, _ in kept]
+        crowdings = [cr for _, cr in kept]
+
+    # --- Select the single most isolated candidate (RGCs have one axon).
+    best = int(np.argmin([c for c, _, _, _ in crowdings]))
+    survivors = [survivors[best]]
+    sel_crowding, _, sel_in, sel_total = crowdings[best]
+    metrics['axon_cone_crowding'] = sel_crowding
+    metrics['n_dend_in_cone'] = sel_in
+    metrics['n_dend_total'] = sel_total
+    metrics['axon_rescued'] = rescued
+
+    # --- Field-size gate: measure the XY dendritic field EXCLUDING the selected
+    # axon + soma, so wide-field ACs (too large) and small ACs/BCs/glia (too small)
+    # are vetoed even after passing the z / direction / isolation tests.
+    exclude = np.asarray(survivors[0][0], dtype=int)
     field_diameter, field_n, field_degenerate = _dendritic_field_diameter_um(skel, exclude)
     metrics['field_diameter_um'] = field_diameter
     metrics['field_n_points'] = field_n
@@ -893,12 +1082,10 @@ def detect_axon(
         metrics['axon_reject_reason'] = 'field size'
         return False, [], 'Field size out of RGC band', metrics
 
-    # --- Label surviving axon(s).
-    for _, r in survivors:
-        sk.post.set_ntype(skel, root=r, code=2)
-    final_ais = [r for _, r in survivors]
-    status = 'Axon found' if len(final_ais) == 1 else 'Multiple axons found'
-    return True, final_ais, status, metrics
+    # --- Label the selected axon.
+    ais_node = survivors[0][1]
+    sk.post.set_ntype(skel, root=ais_node, code=2)
+    return True, [ais_node], 'Axon found', metrics
 
 
 def calibrate_radii(skel, mesh, verbose: bool = False):
@@ -944,6 +1131,11 @@ def finalize_skel(
         max_ais_dz_um: float | None = None,
         min_field_diameter_um: float | None = None,
         max_field_diameter_um: float | None = None,
+        cone_halfangle_deg: float = 40.0,
+        max_axon_cone_crowding: float | None = None,
+        rescue_isolated_axon: bool = False,
+        min_axon_z_drop_um: float = 5.0,
+        min_rescue_distal_nodes: int = 5,
         max_subtree_eval_um: float = 250.0,
         run_stage_soma: bool = True,
         run_stage_warp: bool = True,
@@ -998,6 +1190,11 @@ def finalize_skel(
             max_ais_dz_um=max_ais_dz_um,
             min_field_diameter_um=min_field_diameter_um,
             max_field_diameter_um=max_field_diameter_um,
+            cone_halfangle_deg=cone_halfangle_deg,
+            max_axon_cone_crowding=max_axon_cone_crowding,
+            rescue_isolated_axon=rescue_isolated_axon,
+            min_axon_z_drop_um=min_axon_z_drop_um,
+            min_rescue_distal_nodes=min_rescue_distal_nodes,
             max_subtree_eval_um=max_subtree_eval_um,
             verbose=verbose,
         )

@@ -27,6 +27,11 @@ class SkelFinalTemplate(dj.Computed):
     # min/max_field_diameter_um: only detect axons when the XY dendritic-field diameter (convex-hull
     #   equivalent circle, excluding the axon + soma) is within this RGC band. Below = AC/BC/glia,
     #   above = wide-field AC. None disables the respective bound.
+    # max_axon_cone_crowding (+ cone_halfangle_deg): isolation gate. Reject a candidate when more than
+    #   this fraction of the dendritic arbor shares its direction from the soma. None disables.
+    # rescue_isolated_axon: also propose short/shallow primary neurites off the soma as candidates
+    #   (subject to all gates), to catch clearly-isolated axons the deep-z walk misses.
+    # min_axon_z_drop_um: rescue candidates must descend at least this far below the soma in Z.
     # max_subtree_eval_um: only the first N µm of each subtree are used for Z and angle checks.
     vanishing_point_xy: np.ndarray | None = np.array([624.49147529, -150.40251013])
     drop_proximal_um: float = 180.0
@@ -36,6 +41,11 @@ class SkelFinalTemplate(dj.Computed):
     max_ais_dz_um: float | None = None
     min_field_diameter_um: float | None = 70.0
     max_field_diameter_um: float | None = 600.0
+    cone_halfangle_deg: float = 40.0
+    max_axon_cone_crowding: float | None = 0.10
+    rescue_isolated_axon: bool = True
+    min_axon_z_drop_um: float = 5.0
+    min_rescue_distal_nodes: int = 5
     max_subtree_eval_um: float = 250.0
 
     @property
@@ -134,6 +144,11 @@ class SkelFinalTemplate(dj.Computed):
             max_ais_dz_um=self.max_ais_dz_um,
             min_field_diameter_um=self.min_field_diameter_um,
             max_field_diameter_um=self.max_field_diameter_um,
+            cone_halfangle_deg=self.cone_halfangle_deg,
+            max_axon_cone_crowding=self.max_axon_cone_crowding,
+            rescue_isolated_axon=self.rescue_isolated_axon,
+            min_axon_z_drop_um=self.min_axon_z_drop_um,
+            min_rescue_distal_nodes=self.min_rescue_distal_nodes,
             max_subtree_eval_um=self.max_subtree_eval_um,
             verbose=verbose,
             run_stage_soma=True,

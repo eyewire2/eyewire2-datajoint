@@ -173,14 +173,14 @@ def populate_sac_surface_warper():
             Warper().add1(**key, warper_kws=w['warper_kws'])
 
 
-def populate_skel_final():
+def populate_skel_final(exists='overwrite'):
     ds_list = Spreadsheet().fetch('ds')
     for ds in ds_list:
         print('#'*60, f'\n{ds=}', '\n' + '#'*60)
         SkelFinal().populate(
             f"ds={ds}",
             display_progress=True, suppress_errors=True,
-            make_kwargs=dict(exists='accept', verbose=False),
+            make_kwargs=dict(exists=exists, verbose=False),
             processes=5)
 
 
