@@ -1006,13 +1006,13 @@ def detect_axon(
     metrics['n_candidates_pre_ais_gate'] = len(candidates)
 
     # --- AIS gates (per candidate): Euclidean distance and z-difference to soma.
-    ais_dists = [float(np.linalg.norm(skel.nodes[r] - soma_xyz)) for _, r in candidates]
+    ais_dxys = [float(np.linalg.norm(skel.nodes[r, :2] - soma_xyz[:2])) for _, r in candidates]
     ais_dzs = [abs(float(skel.nodes[r][2]) - soma_z) for _, r in candidates]
-    metrics['ais_dist_um'] = ais_dists[0] if len(ais_dists) == 1 else ais_dists
+    metrics['ais_dist_um'] = ais_dxys[0] if len(ais_dxys) == 1 else ais_dxys
     metrics['ais_dz_um'] = ais_dzs[0] if len(ais_dzs) == 1 else ais_dzs
 
     survivors = [
-        (a, r) for (a, r), d, dz in zip(candidates, ais_dists, ais_dzs)
+        (a, r) for (a, r), d, dz in zip(candidates, ais_dxys, ais_dzs)
         if (max_ais_dist_um is None or d <= max_ais_dist_um)
         and (max_ais_dz_um is None or dz <= max_ais_dz_um)
     ]

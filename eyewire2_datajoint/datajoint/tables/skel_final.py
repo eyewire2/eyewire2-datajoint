@@ -36,9 +36,9 @@ class SkelFinalTemplate(dj.Computed):
     vanishing_point_xy: np.ndarray | None = np.array([624.49147529, -150.40251013])
     drop_proximal_um: float = 180.0
     max_angle_deg: float = 45.0
-    max_meanz_axon: float = -13.0
-    max_ais_dist_um: float | None = 75.0
-    max_ais_dz_um: float | None = None
+    max_meanz_axon: float = -8.0
+    max_ais_dist_um: float | None = 50.0  # in xy (some axons start at a primary dendrite)
+    max_ais_dz_um: float | None = 10.0  # in z
     min_field_diameter_um: float | None = 70.0
     max_field_diameter_um: float | None = 600.0
     cone_halfangle_deg: float = 40.0
