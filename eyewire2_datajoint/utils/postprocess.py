@@ -2,6 +2,7 @@ import time
 from copy import deepcopy
 from warnings import warn
 
+import igraph as ig
 import numpy as np
 import skeliner as sk
 import trimesh
@@ -219,6 +220,9 @@ def postprocess_axon(
         max_field_diameter_um: float | None = None,
         cone_halfangle_deg: float = 40.0,
         max_axon_cone_crowding: float | None = None,
+        axon_deep_z: float | None = None,
+        min_axon_deep_nodes: int = 10,
+        min_axon_main_path_frac: float | None = None,
         rescue_isolated_axon: bool = False,
         min_axon_z_drop_um: float = 5.0,
         min_rescue_distal_nodes: int = 5,
@@ -244,6 +248,9 @@ def postprocess_axon(
         max_field_diameter_um=max_field_diameter_um,
         cone_halfangle_deg=cone_halfangle_deg,
         max_axon_cone_crowding=max_axon_cone_crowding,
+        axon_deep_z=axon_deep_z,
+        min_axon_deep_nodes=min_axon_deep_nodes,
+        min_axon_main_path_frac=min_axon_main_path_frac,
         rescue_isolated_axon=rescue_isolated_axon,
         min_axon_z_drop_um=min_axon_z_drop_um,
         min_rescue_distal_nodes=min_rescue_distal_nodes,
@@ -861,6 +868,48 @@ def _isolated_primary_neurite_candidates(
     return candidates
 
 
+def _axon_shape_stats(
+        skel: Skeleton,
+        axon_node_idx: np.ndarray | list[int],
+        ais_node: int,
+        *,
+        axon_deep_z: float,
+) -> tuple[int, float]:
+    """Shape descriptors for a candidate axon subtree.
+
+    - ``n_deep``: number of candidate nodes below ``axon_deep_z``. Real axons
+      eventually reach genuine axon depth even if they start shallow / point the
+      wrong way near the soma; dendritic false positives never get that deep.
+    - ``main_path_frac``: length of the longest AIS->tip path over the candidate's
+      total path length. A real axon is dominated by a single neurite (~1.0, with
+      only small collaterals); a heavily-branching dendritic tree is well below 1.
+
+    Returns ``(n_deep, main_path_frac)``; ``main_path_frac`` is 1.0 for a
+    single-node or zero-length candidate."""
+    axon_node_idx = np.asarray(axon_node_idx, dtype=int)
+    n_deep = int((skel.nodes[axon_node_idx, 2] < axon_deep_z).sum())
+
+    node_set = {int(i) for i in axon_node_idx}
+    ids = sorted(node_set)
+    remap = {n: i for i, n in enumerate(ids)}
+    edges, weights = [], []
+    for a, b in skel.edges:
+        a, b = int(a), int(b)
+        if a in node_set and b in node_set:
+            edges.append((remap[a], remap[b]))
+            weights.append(float(np.linalg.norm(skel.nodes[a] - skel.nodes[b])))
+
+    total_len = float(sum(weights))
+    if total_len <= 0.0 or int(ais_node) not in remap:
+        return n_deep, 1.0
+
+    g = ig.Graph(n=len(ids), edges=edges)
+    g.es['weight'] = weights
+    dists = np.asarray(g.distances(source=remap[int(ais_node)], weights='weight')[0], dtype=float)
+    dists[~np.isfinite(dists)] = 0.0
+    return n_deep, float(dists.max()) / total_len
+
+
 def detect_axon(
         skel: Skeleton,
         *,
@@ -876,6 +925,9 @@ def detect_axon(
         max_field_diameter_um: float | None = None,
         cone_halfangle_deg: float = 40.0,
         max_axon_cone_crowding: float | None = None,
+        axon_deep_z: float | None = None,
+        min_axon_deep_nodes: int = 10,
+        min_axon_main_path_frac: float | None = None,
         rescue_isolated_axon: bool = False,
         min_axon_z_drop_um: float = 5.0,
         min_rescue_distal_nodes: int = 5,
@@ -912,6 +964,13 @@ def detect_axon(
       candidate when too much of the dendritic arbor shares its direction from the
       soma (see `_cone_crowding_fraction`). An RGC axon heads off on its own
       (crowding ~0); a bushy AC's low-z neurite sits in a crowd (high crowding).
+    - `axon_deep_z` (+ `min_axon_deep_nodes`): depth gate. `max_meanz_axon` lets an
+      axon start shallow, but a real axon must *eventually* reach genuine depth, so
+      require at least `min_axon_deep_nodes` candidate nodes below `axon_deep_z`.
+    - `min_axon_main_path_frac`: branchiness gate. A real axon is dominated by a
+      single neurite (longest-path length is ~all of its length, with only small
+      collaterals); reject candidates whose main-path fraction is below this, i.e.
+      heavily-branching dendritic trees.
 
     Short/shallow axon rescue (`rescue_isolated_axon`): when the deep-z branchpoint
     walk finds nothing, primary neurites off the soma that descend by at least
@@ -933,6 +992,10 @@ def detect_axon(
         'axon_cone_crowding_all': None,
         'n_dend_in_cone': None,
         'n_dend_total': None,
+        'axon_n_deep_nodes': None,
+        'axon_n_deep_nodes_all': None,
+        'axon_main_path_frac': None,
+        'axon_main_path_frac_all': None,
         'axon_rescued': False,
         'n_candidates_pre_ais_gate': 0,
         'n_candidates_post_ais_gate': 0,
@@ -1024,6 +1087,41 @@ def detect_axon(
         metrics['axon_reject_reason'] = 'AIS gate'
         return False, [], 'AIS too far from soma', metrics
 
+    # --- Axon-shape gates: a real axon must eventually reach genuine depth (even if
+    # it starts shallow) AND be dominated by a single neurite -- not a
+    # heavily-branching dendritic tree that merely dips low and points the right way.
+    shapes = [
+        _axon_shape_stats(
+            skel, np.asarray(a, dtype=int), r,
+            axon_deep_z=(axon_deep_z if axon_deep_z is not None else -np.inf),
+        )
+        for a, r in survivors
+    ]
+    metrics['axon_n_deep_nodes_all'] = [nd for nd, _ in shapes]
+    metrics['axon_main_path_frac_all'] = [mf for _, mf in shapes]
+
+    kept = [
+        (sr, sh) for sr, sh in zip(survivors, shapes)
+        if (axon_deep_z is None or sh[0] >= min_axon_deep_nodes)
+        and (min_axon_main_path_frac is None or sh[1] >= min_axon_main_path_frac)
+    ]
+    if not kept:
+        best_deep = max(nd for nd, _ in shapes)
+        best_frac = max(mf for _, mf in shapes)
+        metrics['axon_n_deep_nodes'] = best_deep
+        metrics['axon_main_path_frac'] = best_frac
+        if axon_deep_z is not None and best_deep < min_axon_deep_nodes:
+            reason, status_txt = 'too shallow', 'Axon too shallow'
+        else:
+            reason, status_txt = 'too branchy', 'Axon too branchy'
+        if verbose:
+            warn(f'Rejecting axon(s): {reason} '
+                 f'(deep_nodes={best_deep}, main_path_frac={best_frac:.2f}).')
+        metrics['axon_reject_reason'] = reason
+        return False, [], status_txt, metrics
+    survivors = [sr for sr, _ in kept]
+    shapes = [sh for _, sh in kept]
+
     # --- Isolation gate: how much of the dendritic arbor shares each candidate's
     # direction from the soma. A lone RGC axon has near-zero crowding; a bushy AC's
     # low-z neurite sits in a crowd. This is what rejects the MF-AC false positives.
@@ -1040,7 +1138,7 @@ def detect_axon(
 
     if max_axon_cone_crowding is not None:
         kept = [
-            (sr, cr) for sr, cr in zip(survivors, crowdings)
+            (sr, cr, sh) for sr, cr, sh in zip(survivors, crowdings, shapes)
             if cr[0] <= max_axon_cone_crowding
         ]
         if not kept:
@@ -1050,8 +1148,9 @@ def detect_axon(
                      f'{metrics["axon_cone_crowding"]:.2f} > {max_axon_cone_crowding}).')
             metrics['axon_reject_reason'] = 'not isolated'
             return False, [], 'Axon not isolated', metrics
-        survivors = [sr for sr, _ in kept]
-        crowdings = [cr for _, cr in kept]
+        survivors = [sr for sr, _, _ in kept]
+        crowdings = [cr for _, cr, _ in kept]
+        shapes = [sh for _, _, sh in kept]
 
     # --- Select the single most isolated candidate (RGCs have one axon).
     best = int(np.argmin([c for c, _, _, _ in crowdings]))
@@ -1060,6 +1159,8 @@ def detect_axon(
     metrics['axon_cone_crowding'] = sel_crowding
     metrics['n_dend_in_cone'] = sel_in
     metrics['n_dend_total'] = sel_total
+    metrics['axon_n_deep_nodes'] = shapes[best][0]
+    metrics['axon_main_path_frac'] = shapes[best][1]
     metrics['axon_rescued'] = rescued
 
     # --- Field-size gate: measure the XY dendritic field EXCLUDING the selected
@@ -1133,6 +1234,9 @@ def finalize_skel(
         max_field_diameter_um: float | None = None,
         cone_halfangle_deg: float = 40.0,
         max_axon_cone_crowding: float | None = None,
+        axon_deep_z: float | None = None,
+        min_axon_deep_nodes: int = 10,
+        min_axon_main_path_frac: float | None = None,
         rescue_isolated_axon: bool = False,
         min_axon_z_drop_um: float = 5.0,
         min_rescue_distal_nodes: int = 5,
@@ -1192,6 +1296,9 @@ def finalize_skel(
             max_field_diameter_um=max_field_diameter_um,
             cone_halfangle_deg=cone_halfangle_deg,
             max_axon_cone_crowding=max_axon_cone_crowding,
+            axon_deep_z=axon_deep_z,
+            min_axon_deep_nodes=min_axon_deep_nodes,
+            min_axon_main_path_frac=min_axon_main_path_frac,
             rescue_isolated_axon=rescue_isolated_axon,
             min_axon_z_drop_um=min_axon_z_drop_um,
             min_rescue_distal_nodes=min_rescue_distal_nodes,

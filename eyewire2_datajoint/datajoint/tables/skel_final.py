@@ -29,6 +29,11 @@ class SkelFinalTemplate(dj.Computed):
     #   above = wide-field AC. None disables the respective bound.
     # max_axon_cone_crowding (+ cone_halfangle_deg): isolation gate. Reject a candidate when more than
     #   this fraction of the dendritic arbor shares its direction from the soma. None disables.
+    # axon_deep_z (+ min_axon_deep_nodes): depth gate. max_meanz_axon lets an axon start shallow, but
+    #   a real axon must eventually reach genuine depth: require >= min_axon_deep_nodes nodes below
+    #   axon_deep_z. None disables.
+    # min_axon_main_path_frac: branchiness gate. A real axon is dominated by one neurite; reject
+    #   candidates whose longest-path / total-length is below this (heavily-branching trees). None disables.
     # rescue_isolated_axon: also propose short/shallow primary neurites off the soma as candidates
     #   (subject to all gates), to catch clearly-isolated axons the deep-z walk misses.
     # min_axon_z_drop_um: rescue candidates must descend at least this far below the soma in Z.
@@ -43,6 +48,9 @@ class SkelFinalTemplate(dj.Computed):
     max_field_diameter_um: float | None = 600.0
     cone_halfangle_deg: float = 40.0
     max_axon_cone_crowding: float | None = 0.10
+    axon_deep_z: float | None = -13.0
+    min_axon_deep_nodes: int = 5
+    min_axon_main_path_frac: float | None = 0.5
     rescue_isolated_axon: bool = True
     min_axon_z_drop_um: float = 5.0
     min_rescue_distal_nodes: int = 5
@@ -146,6 +154,9 @@ class SkelFinalTemplate(dj.Computed):
             max_field_diameter_um=self.max_field_diameter_um,
             cone_halfangle_deg=self.cone_halfangle_deg,
             max_axon_cone_crowding=self.max_axon_cone_crowding,
+            axon_deep_z=self.axon_deep_z,
+            min_axon_deep_nodes=self.min_axon_deep_nodes,
+            min_axon_main_path_frac=self.min_axon_main_path_frac,
             rescue_isolated_axon=self.rescue_isolated_axon,
             min_axon_z_drop_um=self.min_axon_z_drop_um,
             min_rescue_distal_nodes=self.min_rescue_distal_nodes,
