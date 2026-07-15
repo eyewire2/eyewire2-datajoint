@@ -25,19 +25,16 @@ COMMON = dict(
     vanishing_point_xy=VP,
     drop_proximal_um=60.0,
     max_angle_deg=45.0,
-    max_meanz_axon=-13.0,
-    max_subtree_eval_um=250.0,
     min_field_diameter_um=70.0,
     max_field_diameter_um=600.0,
 )
 
-# Isolation gate + rescue, matching the SkelFinalTemplate defaults.
+# Isolation gate, matching the SkelFinalTemplate defaults.
 GATES = dict(
     max_axon_cone_crowding=0.10,
-    rescue_isolated_axon=True,
     min_axon_z_drop_um=5.0,
     cone_halfangle_deg=40.0,
-    min_rescue_distal_nodes=5,
+    min_distal_nodes=5,
 )
 
 

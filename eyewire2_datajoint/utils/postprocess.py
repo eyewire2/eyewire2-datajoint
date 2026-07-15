@@ -213,7 +213,6 @@ def postprocess_axon(
         vanishing_point_xy: np.ndarray | None = None,
         drop_proximal_um: float = 150.0,
         max_angle_deg: float = 45.0,
-        max_meanz_axon: float = -15,
         max_ais_dist_um: float | None = None,
         max_ais_dz_um: float | None = None,
         min_field_diameter_um: float | None = None,
@@ -223,10 +222,8 @@ def postprocess_axon(
         axon_deep_z: float | None = None,
         min_axon_deep_nodes: int = 10,
         min_axon_main_path_frac: float | None = None,
-        rescue_isolated_axon: bool = False,
         min_axon_z_drop_um: float = 5.0,
-        min_rescue_distal_nodes: int = 5,
-        max_subtree_eval_um: float = 250.0,
+        min_distal_nodes: int = 5,
         reset_axon_ntypes: bool = True,
         verbose: bool = False,
         plot: bool = False,
@@ -241,7 +238,6 @@ def postprocess_axon(
         vanishing_point_xy=vanishing_point_xy,
         drop_proximal_um=drop_proximal_um,
         max_angle_deg=max_angle_deg,
-        max_meanz_axon=max_meanz_axon,
         max_ais_dist_um=max_ais_dist_um,
         max_ais_dz_um=max_ais_dz_um,
         min_field_diameter_um=min_field_diameter_um,
@@ -251,10 +247,8 @@ def postprocess_axon(
         axon_deep_z=axon_deep_z,
         min_axon_deep_nodes=min_axon_deep_nodes,
         min_axon_main_path_frac=min_axon_main_path_frac,
-        rescue_isolated_axon=rescue_isolated_axon,
         min_axon_z_drop_um=min_axon_z_drop_um,
-        min_rescue_distal_nodes=min_rescue_distal_nodes,
-        max_subtree_eval_um=max_subtree_eval_um,
+        min_distal_nodes=min_distal_nodes,
         reset_axon_ntypes=reset_axon_ntypes,
         plot_edgecases=plot,
         plot_normal_outcomes=plot,
@@ -631,8 +625,6 @@ def detect_axon(
         skel: Skeleton,
         *,
         ais_xyz_um: tuple[float, float, float] | None = None,
-        minnodes_axon: int = 10,
-        max_meanz_axon: float = -15,
         vanishing_point_xy: np.ndarray | None = None,
         drop_proximal_um: float = 200.0,
         max_angle_deg: float = 45.0,
@@ -645,10 +637,8 @@ def detect_axon(
         axon_deep_z: float | None = None,
         min_axon_deep_nodes: int = 10,
         min_axon_main_path_frac: float | None = None,
-        rescue_isolated_axon: bool = False,
         min_axon_z_drop_um: float = 5.0,
-        min_rescue_distal_nodes: int = 5,
-        max_subtree_eval_um: float = 250.0,
+        min_distal_nodes: int = 5,
         reset_axon_ntypes: bool = True,
         verbose: bool = False,
         plot_normal_outcomes: bool = False,
@@ -681,19 +671,18 @@ def detect_axon(
       candidate when too much of the dendritic arbor shares its direction from the
       soma (see `_cone_crowding_fraction`). An RGC axon heads off on its own
       (crowding ~0); a bushy AC's low-z neurite sits in a crowd (high crowding).
-    - `axon_deep_z` (+ `min_axon_deep_nodes`): depth gate. `max_meanz_axon` lets an
-      axon start shallow, but a real axon must *eventually* reach genuine depth, so
-      require at least `min_axon_deep_nodes` candidate nodes below `axon_deep_z`.
-    - `min_axon_main_path_frac`: branchiness gate. A real axon is dominated by a
-      single neurite (longest-path length is ~all of its length, with only small
-      collaterals); reject candidates whose main-path fraction is below this, i.e.
-      heavily-branching dendritic trees.
+    - `axon_deep_z` (+ `min_axon_deep_nodes`): depth gate. A candidate may start
+      shallow, but a real axon must *eventually* reach genuine depth, so require at
+      least `min_axon_deep_nodes` candidate nodes below `axon_deep_z`.
+    - `min_axon_main_path_frac`: branchiness gate (fallback for short candidates with
+      no distal main path). A real axon is dominated by a single neurite (longest-
+      path length is ~all of its length, with only small collaterals); reject
+      candidates whose main-path fraction is below this (heavily-branching trees).
 
-    Short/shallow axon rescue (`rescue_isolated_axon`): when the deep-z branchpoint
-    walk finds nothing, primary neurites off the soma that descend by at least
-    `min_axon_z_drop_um` (and point toward the vanishing point) are proposed as
-    candidates and then subjected to the same AIS / isolation / field gates. This
-    catches clearly-isolated short axons that never reach `max_meanz_axon`.
+    Candidates are the primary neurites off the soma (the axon originates there).
+    The direction of the primary-neurite main path toward the vanishing point is the
+    decisive gate (`min_axon_z_drop_um` defines "descending" for the crowding test;
+    `min_distal_nodes` is the minimum distal nodes needed to judge direction).
 
     When several candidates survive every gate, the single most isolated (lowest
     crowding) is chosen -- RGCs have one axon; polyaxonal-AC multi-axon output is
@@ -817,7 +806,7 @@ def detect_axon(
         _, _, prim_main = _axon_shape_stats(skel, prim_nodes, origin, axon_deep_z=-np.inf)
         vp_angles.append(_main_path_vp_angle(
             skel, prim_main, soma_xyz, vanishing_point_xy,
-            drop_proximal_um=drop_proximal_um, min_distal_nodes=min_rescue_distal_nodes,
+            drop_proximal_um=drop_proximal_um, min_distal_nodes=min_distal_nodes,
         ))
     metrics['axon_n_deep_nodes_all'] = [sh[0] for sh in shapes]
     metrics['axon_main_path_frac_all'] = [sh[1] for sh in shapes]
@@ -963,7 +952,6 @@ def finalize_skel(
         vanishing_point_xy: np.ndarray | None = None,
         drop_proximal_um: float = 150.0,
         max_angle_deg: float = 45.0,
-        max_meanz_axon: float = -15,
         max_ais_dist_um: float | None = None,
         max_ais_dz_um: float | None = None,
         min_field_diameter_um: float | None = None,
@@ -973,10 +961,8 @@ def finalize_skel(
         axon_deep_z: float | None = None,
         min_axon_deep_nodes: int = 10,
         min_axon_main_path_frac: float | None = None,
-        rescue_isolated_axon: bool = False,
         min_axon_z_drop_um: float = 5.0,
-        min_rescue_distal_nodes: int = 5,
-        max_subtree_eval_um: float = 250.0,
+        min_distal_nodes: int = 5,
         run_stage_soma: bool = True,
         run_stage_warp: bool = True,
         run_stage_axon: bool = True,
@@ -1025,7 +1011,6 @@ def finalize_skel(
             vanishing_point_xy=vanishing_point_xy,
             drop_proximal_um=drop_proximal_um,
             max_angle_deg=max_angle_deg,
-            max_meanz_axon=max_meanz_axon,
             max_ais_dist_um=max_ais_dist_um,
             max_ais_dz_um=max_ais_dz_um,
             min_field_diameter_um=min_field_diameter_um,
@@ -1035,10 +1020,8 @@ def finalize_skel(
             axon_deep_z=axon_deep_z,
             min_axon_deep_nodes=min_axon_deep_nodes,
             min_axon_main_path_frac=min_axon_main_path_frac,
-            rescue_isolated_axon=rescue_isolated_axon,
             min_axon_z_drop_um=min_axon_z_drop_um,
-            min_rescue_distal_nodes=min_rescue_distal_nodes,
-            max_subtree_eval_um=max_subtree_eval_um,
+            min_distal_nodes=min_distal_nodes,
             verbose=verbose,
         )
         post_info['class'] = post_info_axon

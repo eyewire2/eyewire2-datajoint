@@ -1,6 +1,9 @@
+import multiprocessing as mp
 import os
+import signal
 import warnings
 from abc import abstractmethod
+from contextlib import contextmanager
 
 import datajoint as dj
 import numpy as np
@@ -10,38 +13,99 @@ from tqdm import tqdm
 
 from eyewire2_datajoint.utils import plot_skel, load_mesh, load_skel
 from eyewire2_datajoint.utils.paths import get_data_dir
-from eyewire2_datajoint.utils.postprocess import finalize_skel
+from eyewire2_datajoint.utils.postprocess import finalize_skel, postprocess_axon
+
+
+@contextmanager
+def _defer_keyboard_interrupt():
+    """Within this block, a Ctrl-C (SIGINT) is caught and deferred until the block
+    finishes, then re-raised. Used to make a file-rewrite + DB-update pair atomic
+    w.r.t. interrupts, so the filesystem and database never diverge. No-op when not
+    called from the main thread (where signal handlers cannot be installed)."""
+    received = []
+
+    def _handler(sig, frame):
+        received.append((sig, frame))
+
+    try:
+        old = signal.signal(signal.SIGINT, _handler)
+    except ValueError:  # not in the main thread
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, old)
+        if received:
+            raise KeyboardInterrupt
+
+
+def _rerun_axon_compute(args):
+    """Worker: recompute axon detection for one already-final skeleton (no DB access).
+
+    Loads the stored final skeleton (warped µm space), re-runs axon detection with
+    the given params, and -- only if the axon labelling changed -- writes the new
+    npz/swc to sibling temp files for the main process to commit atomically.
+    Returns a result dict; never raises (errors are returned in ``error``)."""
+    key, real_npz, real_swc, axon_params, dry_run = args
+    try:
+        skel = load_skel(real_npz, target_unit='um')
+        old_is_axon = np.asarray(skel.ntype == 2)
+        _, post_info = postprocess_axon(skel=skel, ais_xyz_um=None, **axon_params)
+        new_is_axon = np.asarray(skel.ntype == 2)
+        changed = not np.array_equal(old_is_axon, new_is_axon)
+        result = dict(
+            key=key, real_npz=real_npz, real_swc=real_swc,
+            old_has_axon=bool(old_is_axon.any()), new_has_axon=bool(new_is_axon.any()),
+            changed=changed, tmp_npz=None, tmp_swc=None, error=None,
+        )
+        if changed and not dry_run:
+            skel.extra.setdefault('postprocessing', {})['class'] = post_info
+            # guard skeliner's to_npz against an empty node2verts list (np.concatenate([]))
+            if skel.node2verts is not None and len(skel.node2verts) == 0:
+                skel.node2verts = None
+            tmp_npz = os.path.splitext(real_npz)[0] + '.rerun_tmp.npz'
+            tmp_swc = os.path.splitext(real_swc)[0] + '.rerun_tmp.swc'
+            skel.convert_unit(target_unit='um')
+            skel.to_npz(path=tmp_npz)
+            skel.to_swc(tmp_swc)
+            result['tmp_npz'] = tmp_npz
+            result['tmp_swc'] = tmp_swc
+        return result
+    except Exception as e:  # noqa: BLE001 - report, never crash the pool
+        return dict(
+            key=key, real_npz=real_npz, real_swc=real_swc,
+            old_has_axon=None, new_has_axon=None, changed=False,
+            tmp_npz=None, tmp_swc=None, error=repr(e),
+        )
 
 
 class SkelFinalTemplate(dj.Computed):
     database = ""
     _voxel_size_nm = (16, 16, 40)  # nm per voxel — set in subclass if different
 
-    # Axon direction filter — override in subclass to tune or disable.
+    # Axon detection — override in subclass to tune or disable. Candidates are the
+    # primary neurites off the soma; the gates below decide which (if any) is the axon.
     # vanishing_point_xy: (x, y) in µm toward which all axons converge (e.g. optic disc).
-    # drop_proximal_um: µm of each axon subtree (from the AIS) to ignore before measuring direction.
-    # max_angle_deg: subtrees whose distal direction deviates more than this are rejected.
-    # max_meanz_axon: subtrees whose mean Z (within max_subtree_eval_um) above this are not axons.
-    # max_ais_dist_um: AIS nodes further than this from the soma are rejected. None disables.
-    # max_ais_dz_um: AIS nodes whose Z differs from the soma Z by more than this are rejected. None disables.
+    # drop_proximal_um: µm from the soma to ignore before measuring the distal direction.
+    # max_angle_deg: reject a candidate whose distal main-path direction deviates from
+    #   the vanishing point by more than this (the decisive RGC/AC direction gate).
+    # max_ais_dist_um: axon origin (soma neighbour) further than this in XY is rejected. None disables.
+    # max_ais_dz_um: axon origin whose Z differs from the soma Z by more than this is rejected. None disables.
     # min/max_field_diameter_um: only detect axons when the XY dendritic-field diameter (convex-hull
     #   equivalent circle, excluding the axon + soma) is within this RGC band. Below = AC/BC/glia,
     #   above = wide-field AC. None disables the respective bound.
     # max_axon_cone_crowding (+ cone_halfangle_deg): isolation gate. Reject a candidate when more than
     #   this fraction of the dendritic arbor shares its direction from the soma. None disables.
-    # axon_deep_z (+ min_axon_deep_nodes): depth gate. max_meanz_axon lets an axon start shallow, but
-    #   a real axon must eventually reach genuine depth: require >= min_axon_deep_nodes nodes below
-    #   axon_deep_z. None disables.
-    # min_axon_main_path_frac: branchiness gate. A real axon is dominated by one neurite; reject
-    #   candidates whose longest-path / total-length is below this (heavily-branching trees). None disables.
-    # rescue_isolated_axon: also propose short/shallow primary neurites off the soma as candidates
-    #   (subject to all gates), to catch clearly-isolated axons the deep-z walk misses.
-    # min_axon_z_drop_um: rescue candidates must descend at least this far below the soma in Z.
-    # max_subtree_eval_um: only the first N µm of each subtree are used for Z and angle checks.
+    # axon_deep_z (+ min_axon_deep_nodes): depth gate. A candidate may start shallow, but a real axon
+    #   must eventually reach genuine depth: require >= min_axon_deep_nodes nodes below axon_deep_z. None disables.
+    # min_axon_main_path_frac: branchiness gate (fallback for short candidates with no distal main path).
+    #   A real axon is dominated by one neurite; reject heavily-branching trees. None disables.
+    # min_axon_z_drop_um: "descending" threshold (below the soma) used by the crowding test.
+    # min_distal_nodes: minimum distal main-path nodes needed to judge the vanishing-point direction.
     vanishing_point_xy: np.ndarray | None = np.array([624.49147529, -150.40251013])
     drop_proximal_um: float = 180.0
     max_angle_deg: float = 45.0
-    max_meanz_axon: float = -8.0
     max_ais_dist_um: float | None = 50.0  # in xy (some axons start at a primary dendrite)
     max_ais_dz_um: float | None = 10.0  # in z
     min_field_diameter_um: float | None = 70.0
@@ -51,10 +115,8 @@ class SkelFinalTemplate(dj.Computed):
     axon_deep_z: float | None = -13.0
     min_axon_deep_nodes: int = 5
     min_axon_main_path_frac: float | None = 0.5
-    rescue_isolated_axon: bool = True
     min_axon_z_drop_um: float = 5.0
-    min_rescue_distal_nodes: int = 5
-    max_subtree_eval_um: float = 250.0
+    min_distal_nodes: int = 5
 
     @property
     def definition(self):
@@ -147,7 +209,6 @@ class SkelFinalTemplate(dj.Computed):
             vanishing_point_xy=self.vanishing_point_xy,
             drop_proximal_um=self.drop_proximal_um,
             max_angle_deg=self.max_angle_deg,
-            max_meanz_axon=self.max_meanz_axon,
             max_ais_dist_um=self.max_ais_dist_um,
             max_ais_dz_um=self.max_ais_dz_um,
             min_field_diameter_um=self.min_field_diameter_um,
@@ -157,10 +218,8 @@ class SkelFinalTemplate(dj.Computed):
             axon_deep_z=self.axon_deep_z,
             min_axon_deep_nodes=self.min_axon_deep_nodes,
             min_axon_main_path_frac=self.min_axon_main_path_frac,
-            rescue_isolated_axon=self.rescue_isolated_axon,
             min_axon_z_drop_um=self.min_axon_z_drop_um,
-            min_rescue_distal_nodes=self.min_rescue_distal_nodes,
-            max_subtree_eval_um=self.max_subtree_eval_um,
+            min_distal_nodes=self.min_distal_nodes,
             verbose=verbose,
             run_stage_soma=True,
             run_stage_warp=True,
@@ -241,6 +300,167 @@ class SkelFinalTemplate(dj.Computed):
 
         self.insert1(row=row)
         self.Soma().insert1(row=row_soma)
+
+    def _axon_params(self):
+        """The axon-detection parameters (class attributes) passed to postprocess_axon."""
+        return dict(
+            vanishing_point_xy=self.vanishing_point_xy,
+            drop_proximal_um=self.drop_proximal_um,
+            max_angle_deg=self.max_angle_deg,
+            max_ais_dist_um=self.max_ais_dist_um,
+            max_ais_dz_um=self.max_ais_dz_um,
+            min_field_diameter_um=self.min_field_diameter_um,
+            max_field_diameter_um=self.max_field_diameter_um,
+            cone_halfangle_deg=self.cone_halfangle_deg,
+            max_axon_cone_crowding=self.max_axon_cone_crowding,
+            axon_deep_z=self.axon_deep_z,
+            min_axon_deep_nodes=self.min_axon_deep_nodes,
+            min_axon_main_path_frac=self.min_axon_main_path_frac,
+            min_axon_z_drop_um=self.min_axon_z_drop_um,
+            min_distal_nodes=self.min_distal_nodes,
+        )
+
+    def _commit_rerun(self, res):
+        """Atomically apply one recomputed cell: swap in the new npz/swc files (with
+        backup/rollback) and update the row. Runs in the main process, shielded from
+        KeyboardInterrupt, so the filesystem and DB are never left inconsistent."""
+        real_npz, real_swc = res['real_npz'], res['real_swc']
+        tmp_npz, tmp_swc = res['tmp_npz'], res['tmp_swc']
+        bak_npz, bak_swc = real_npz + '.bak', real_swc + '.bak'
+        with _defer_keyboard_interrupt():
+            restore = []
+            try:
+                if os.path.exists(real_npz):
+                    os.replace(real_npz, bak_npz)
+                    restore.append((bak_npz, real_npz))
+                os.replace(tmp_npz, real_npz)
+                if os.path.exists(real_swc):
+                    os.replace(real_swc, bak_swc)
+                    restore.append((bak_swc, real_swc))
+                os.replace(tmp_swc, real_swc)
+                # Re-point skel_file/swc_file (same paths) so DataJoint re-registers the
+                # new file content in the external store, and flip post_has_axon.
+                self.update1({
+                    **res['key'],
+                    'skel_file': real_npz,
+                    'swc_file': real_swc,
+                    'post_has_axon': bool(res['new_has_axon']),
+                })
+                for bak, _real in restore:
+                    if os.path.exists(bak):
+                        os.remove(bak)
+            except BaseException:
+                # roll the files back so they still match the (un-updated) DB row
+                for bak, _real in restore:
+                    if os.path.exists(bak):
+                        os.replace(bak, _real)
+                for tmp in (tmp_npz, tmp_swc):
+                    if tmp and os.path.exists(tmp):
+                        try:
+                            os.remove(tmp)
+                        except OSError:
+                            pass
+                raise
+
+    def rerun_axon_detection(self, restriction=None, *, processes=1, dry_run=False, verbose=True):
+        """Re-run ONLY axon detection on already-computed final skeletons, in place.
+
+        For each row (optionally restricted, like ``populate``) this loads the stored
+        final skeleton (already warped, soma detected), resets the axon labels and
+        re-runs axon detection with the *current* class-attribute parameters. When the
+        axon labelling changed, the npz/swc files are rewritten and ``post_has_axon``
+        is updated. Soma, warping and node counts are not affected by axon detection,
+        so they are left untouched (the Soma part table is not modified).
+
+        Parameters
+        ----------
+        restriction
+            A DataJoint restriction selecting which rows to process (default: all).
+        processes
+            Number of worker processes for the CPU-bound detection (default 1). Only
+            the detection is parallelised; all file/DB writes happen in the main
+            process.
+        dry_run
+            If True, compute and report what would change without writing files or the
+            database.
+        verbose
+            Print a progress bar and a summary.
+
+        Returns
+        -------
+        list of dict
+            One entry per *changed* cell: ``{**key, 'old_has_axon', 'new_has_axon'}``.
+
+        Interrupt safety
+        ----------------
+        Each cell's file rewrite + DB update is performed atomically in the main
+        process (temp file -> ``os.replace`` with backup/rollback) and shielded from
+        ``KeyboardInterrupt``, so Ctrl-C only takes effect at cell boundaries and the
+        database never diverges from the filesystem.
+        """
+        if restriction is None:
+            restriction = {}
+        rel = self & restriction
+
+        axon_params = self._axon_params()
+        keys, npz_files, swc_files = rel.fetch('KEY', 'skel_file', 'swc_file')
+        tasks = []
+        skipped = 0
+        for key, npz, swc in zip(keys, npz_files, swc_files):
+            if npz is None or swc is None:  # error rows without files -- cannot rerun
+                skipped += 1
+                continue
+            tasks.append((key, npz.full_path, swc.full_path, axon_params, dry_run))
+
+        if verbose:
+            tags = []
+            if dry_run:
+                tags.append("DRY RUN")
+            if processes and processes > 1:
+                tags.append(f"{processes} processes")
+            suffix = f" [{', '.join(tags)}]" if tags else ""
+            extra = f" ({skipped} skipped: no files)" if skipped else ""
+            print(f"rerun_axon_detection: {len(tasks)} cells{suffix}{extra}")
+
+        changed = []
+        n_done = 0
+
+        def _handle(res):
+            nonlocal n_done
+            n_done += 1
+            if res['error'] is not None:
+                warnings.warn(f"rerun_axon_detection failed for {res['key']}: {res['error']}")
+                return
+            if not res['changed']:
+                return
+            if not dry_run:
+                self._commit_rerun(res)
+            changed.append({**res['key'],
+                            'old_has_axon': res['old_has_axon'],
+                            'new_has_axon': res['new_has_axon']})
+
+        try:
+            if processes and processes > 1:
+                with mp.Pool(processes) as pool:
+                    for res in tqdm(pool.imap_unordered(_rerun_axon_compute, tasks),
+                                    total=len(tasks), disable=not verbose):
+                        _handle(res)
+            else:
+                for task in tqdm(tasks, disable=not verbose):
+                    _handle(_rerun_axon_compute(task))
+        except KeyboardInterrupt:
+            print(f"\nInterrupted after {n_done}/{len(tasks)} cells; "
+                  f"{len(changed)} committed. Database and files are consistent.")
+            return changed
+
+        if verbose:
+            gained = sum(1 for r in changed if r['new_has_axon'] and not r['old_has_axon'])
+            lost = sum(1 for r in changed if r['old_has_axon'] and not r['new_has_axon'])
+            relabelled = len(changed) - gained - lost
+            print(f"rerun_axon_detection: {n_done} processed, {len(changed)} changed "
+                  f"(+{gained} gained axon, -{lost} lost axon, {relabelled} relabelled)"
+                  + (" [DRY RUN - nothing written]" if dry_run else ""))
+        return changed
 
     def plot1(self, key=None, save=False):
         if key is None:

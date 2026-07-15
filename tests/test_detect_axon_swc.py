@@ -29,7 +29,6 @@ AXON_PARAMS = dict(
     vanishing_point_xy=T.vanishing_point_xy,
     drop_proximal_um=T.drop_proximal_um,
     max_angle_deg=T.max_angle_deg,
-    max_meanz_axon=T.max_meanz_axon,
     max_ais_dist_um=T.max_ais_dist_um,
     max_ais_dz_um=T.max_ais_dz_um,
     min_field_diameter_um=T.min_field_diameter_um,
@@ -39,10 +38,8 @@ AXON_PARAMS = dict(
     axon_deep_z=T.axon_deep_z,
     min_axon_deep_nodes=T.min_axon_deep_nodes,
     min_axon_main_path_frac=T.min_axon_main_path_frac,
-    rescue_isolated_axon=T.rescue_isolated_axon,
     min_axon_z_drop_um=T.min_axon_z_drop_um,
-    min_rescue_distal_nodes=T.min_rescue_distal_nodes,
-    max_subtree_eval_um=T.max_subtree_eval_um,
+    min_distal_nodes=T.min_distal_nodes,
 )
 
 # RGCs whose axon the current geometric detector still misses. xfail'd (not failures)
