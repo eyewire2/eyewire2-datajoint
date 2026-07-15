@@ -84,28 +84,31 @@ class SkelFinalTemplate(dj.Computed):
     database = ""
     _voxel_size_nm = (16, 16, 40)  # nm per voxel — set in subclass if different
 
-    # Axon detection — override in subclass to tune or disable. Candidates are the
-    # primary neurites off the soma; the gates below decide which (if any) is the axon.
+    # Axon direction filter — override in subclass to tune or disable.
     # vanishing_point_xy: (x, y) in µm toward which all axons converge (e.g. optic disc).
-    # drop_proximal_um: µm from the soma to ignore before measuring the distal direction.
-    # max_angle_deg: reject a candidate whose distal main-path direction deviates from
-    #   the vanishing point by more than this (the decisive RGC/AC direction gate).
-    # max_ais_dist_um: axon origin (soma neighbour) further than this in XY is rejected. None disables.
-    # max_ais_dz_um: axon origin whose Z differs from the soma Z by more than this is rejected. None disables.
+    # drop_proximal_um: µm of each axon subtree (from the AIS) to ignore before measuring direction.
+    # max_angle_deg: subtrees whose distal direction deviates more than this are rejected.
+    # max_meanz_axon: subtrees whose mean Z (within max_subtree_eval_um) above this are not axons.
+    # max_ais_dist_um: AIS nodes further than this from the soma are rejected. None disables.
+    # max_ais_dz_um: AIS nodes whose Z differs from the soma Z by more than this are rejected. None disables.
     # min/max_field_diameter_um: only detect axons when the XY dendritic-field diameter (convex-hull
     #   equivalent circle, excluding the axon + soma) is within this RGC band. Below = AC/BC/glia,
     #   above = wide-field AC. None disables the respective bound.
     # max_axon_cone_crowding (+ cone_halfangle_deg): isolation gate. Reject a candidate when more than
     #   this fraction of the dendritic arbor shares its direction from the soma. None disables.
-    # axon_deep_z (+ min_axon_deep_nodes): depth gate. A candidate may start shallow, but a real axon
-    #   must eventually reach genuine depth: require >= min_axon_deep_nodes nodes below axon_deep_z. None disables.
-    # min_axon_main_path_frac: branchiness gate (fallback for short candidates with no distal main path).
-    #   A real axon is dominated by one neurite; reject heavily-branching trees. None disables.
-    # min_axon_z_drop_um: "descending" threshold (below the soma) used by the crowding test.
-    # min_distal_nodes: minimum distal main-path nodes needed to judge the vanishing-point direction.
+    # axon_deep_z (+ min_axon_deep_nodes): depth gate. max_meanz_axon lets an axon start shallow, but
+    #   a real axon must eventually reach genuine depth: require >= min_axon_deep_nodes nodes below
+    #   axon_deep_z. None disables.
+    # min_axon_main_path_frac: branchiness gate. A real axon is dominated by one neurite; reject
+    #   candidates whose longest-path / total-length is below this (heavily-branching trees). None disables.
+    # rescue_isolated_axon: also propose short/shallow primary neurites off the soma as candidates
+    #   (subject to all gates), to catch clearly-isolated axons the deep-z walk misses.
+    # min_axon_z_drop_um: rescue candidates must descend at least this far below the soma in Z.
+    # max_subtree_eval_um: only the first N µm of each subtree are used for Z and angle checks.
     vanishing_point_xy: np.ndarray | None = np.array([624.49147529, -150.40251013])
     drop_proximal_um: float = 180.0
     max_angle_deg: float = 45.0
+    max_meanz_axon: float = -8.0
     max_ais_dist_um: float | None = 50.0  # in xy (some axons start at a primary dendrite)
     max_ais_dz_um: float | None = 10.0  # in z
     min_field_diameter_um: float | None = 70.0
@@ -115,8 +118,10 @@ class SkelFinalTemplate(dj.Computed):
     axon_deep_z: float | None = -13.0
     min_axon_deep_nodes: int = 5
     min_axon_main_path_frac: float | None = 0.5
+    rescue_isolated_axon: bool = True
     min_axon_z_drop_um: float = 5.0
-    min_distal_nodes: int = 5
+    min_rescue_distal_nodes: int = 5
+    max_subtree_eval_um: float = 250.0
 
     @property
     def definition(self):
@@ -209,6 +214,7 @@ class SkelFinalTemplate(dj.Computed):
             vanishing_point_xy=self.vanishing_point_xy,
             drop_proximal_um=self.drop_proximal_um,
             max_angle_deg=self.max_angle_deg,
+            max_meanz_axon=self.max_meanz_axon,
             max_ais_dist_um=self.max_ais_dist_um,
             max_ais_dz_um=self.max_ais_dz_um,
             min_field_diameter_um=self.min_field_diameter_um,
@@ -218,8 +224,10 @@ class SkelFinalTemplate(dj.Computed):
             axon_deep_z=self.axon_deep_z,
             min_axon_deep_nodes=self.min_axon_deep_nodes,
             min_axon_main_path_frac=self.min_axon_main_path_frac,
+            rescue_isolated_axon=self.rescue_isolated_axon,
             min_axon_z_drop_um=self.min_axon_z_drop_um,
-            min_distal_nodes=self.min_distal_nodes,
+            min_rescue_distal_nodes=self.min_rescue_distal_nodes,
+            max_subtree_eval_um=self.max_subtree_eval_um,
             verbose=verbose,
             run_stage_soma=True,
             run_stage_warp=True,
@@ -307,6 +315,7 @@ class SkelFinalTemplate(dj.Computed):
             vanishing_point_xy=self.vanishing_point_xy,
             drop_proximal_um=self.drop_proximal_um,
             max_angle_deg=self.max_angle_deg,
+            max_meanz_axon=self.max_meanz_axon,
             max_ais_dist_um=self.max_ais_dist_um,
             max_ais_dz_um=self.max_ais_dz_um,
             min_field_diameter_um=self.min_field_diameter_um,
@@ -316,8 +325,10 @@ class SkelFinalTemplate(dj.Computed):
             axon_deep_z=self.axon_deep_z,
             min_axon_deep_nodes=self.min_axon_deep_nodes,
             min_axon_main_path_frac=self.min_axon_main_path_frac,
+            rescue_isolated_axon=self.rescue_isolated_axon,
             min_axon_z_drop_um=self.min_axon_z_drop_um,
-            min_distal_nodes=self.min_distal_nodes,
+            min_rescue_distal_nodes=self.min_rescue_distal_nodes,
+            max_subtree_eval_um=self.max_subtree_eval_um,
         )
 
     def _commit_rerun(self, res):

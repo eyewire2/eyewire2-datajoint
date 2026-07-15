@@ -213,6 +213,7 @@ def postprocess_axon(
         vanishing_point_xy: np.ndarray | None = None,
         drop_proximal_um: float = 150.0,
         max_angle_deg: float = 45.0,
+        max_meanz_axon: float = -15,
         max_ais_dist_um: float | None = None,
         max_ais_dz_um: float | None = None,
         min_field_diameter_um: float | None = None,
@@ -222,8 +223,10 @@ def postprocess_axon(
         axon_deep_z: float | None = None,
         min_axon_deep_nodes: int = 10,
         min_axon_main_path_frac: float | None = None,
+        rescue_isolated_axon: bool = False,
         min_axon_z_drop_um: float = 5.0,
-        min_distal_nodes: int = 5,
+        min_rescue_distal_nodes: int = 5,
+        max_subtree_eval_um: float = 250.0,
         reset_axon_ntypes: bool = True,
         verbose: bool = False,
         plot: bool = False,
@@ -238,6 +241,7 @@ def postprocess_axon(
         vanishing_point_xy=vanishing_point_xy,
         drop_proximal_um=drop_proximal_um,
         max_angle_deg=max_angle_deg,
+        max_meanz_axon=max_meanz_axon,
         max_ais_dist_um=max_ais_dist_um,
         max_ais_dz_um=max_ais_dz_um,
         min_field_diameter_um=min_field_diameter_um,
@@ -247,8 +251,10 @@ def postprocess_axon(
         axon_deep_z=axon_deep_z,
         min_axon_deep_nodes=min_axon_deep_nodes,
         min_axon_main_path_frac=min_axon_main_path_frac,
+        rescue_isolated_axon=rescue_isolated_axon,
         min_axon_z_drop_um=min_axon_z_drop_um,
-        min_distal_nodes=min_distal_nodes,
+        min_rescue_distal_nodes=min_rescue_distal_nodes,
+        max_subtree_eval_um=max_subtree_eval_um,
         reset_axon_ntypes=reset_axon_ntypes,
         plot_edgecases=plot,
         plot_normal_outcomes=plot,
@@ -260,6 +266,83 @@ def postprocess_axon(
     post_info.update(metrics)
 
     return skel, post_info
+
+
+def _pick_soma_node(skel: Skeleton) -> int:
+    """Return the index of the soma node (ntype==1).
+    When multiple soma nodes exist, return the one closest to the cell's
+    XY centroid (mean XY of all nodes)."""
+    soma_nodes = np.where(skel.ntype == 1)[0]
+    if len(soma_nodes) == 0:
+        raise ValueError('No soma node found!')
+    if len(soma_nodes) > 1:
+        cell_center_xy = skel.nodes[:, :2].mean(axis=0)
+        dists_xy = np.linalg.norm(skel.nodes[soma_nodes, :2] - cell_center_xy, axis=1)
+        return int(soma_nodes[np.argmin(dists_xy)])
+    return int(soma_nodes[0])
+
+
+def order_branchpoints(
+        skel: Skeleton,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Find all branchpoints (degree >= 3) and get their on-graph distance
+    to the soma. Returns branchpoints and (unitless) distances."""
+    all_nodes = np.arange(len(skel.nodes))
+
+    # exclude all degree=1 and =2 nodes from the subtree
+    deg1_nodes = skel.nodes_of_degree(k=1)
+    deg2_nodes = skel.nodes_of_degree(k=2)
+    nonbranching_nodes = np.concatenate((deg1_nodes, deg2_nodes))
+    branchpoints = all_nodes[~np.isin(all_nodes, nonbranching_nodes)]
+
+    # order branchpoints by graph distance to soma
+    skelgraph = skel._igraph()
+    soma_node = _pick_soma_node(skel)
+    dists_soma_to_branchpoints = np.array(skelgraph.distances(source=soma_node, target=branchpoints)[0])
+
+    return branchpoints, dists_soma_to_branchpoints
+
+
+def filter_backward_neighbors(
+        skel: Skeleton,
+        neighbors: np.ndarray,
+        branchpoint: np.ndarray,
+):
+    """For the neighbors of a branchpoint, remove those that are closer
+    to the soma than the branchpoint itself (to avoid walking backwards
+    on the skeleton)"""
+    skelgraph = skel._igraph()
+    soma_node = _pick_soma_node(skel)
+
+    dist_branchpoint_to_soma = skelgraph.distances(source=soma_node, target=branchpoint)[0][0]
+    dist_neighbors_to_soma = np.array(skelgraph.distances(source=soma_node, target=neighbors)[0])
+    neighbors = neighbors[dist_neighbors_to_soma > dist_branchpoint_to_soma]
+
+    return neighbors
+
+
+def plot_skel_highlight_nodes(
+        skel: Skeleton,
+        *,
+        highlight_nodes: list[int] | np.ndarray,
+        label: str | None = None,
+        max_meanz_axon: float | None = None,
+):
+    """Plots YZ view of the skeleton, with selected nodes highlighted
+    and the meanz threshold for axon detection as a hline"""
+    _, ax = plt.subplots(1, 1, figsize=(10, 5))
+
+    sk.plot2d(skel=skel, plane='yz', ax=ax)
+
+    highlight_nodes_yz = skel.nodes[highlight_nodes, 1:]
+    ax.scatter(*highlight_nodes_yz.T, s=10, lw=2, c='tab:blue', label=label)
+
+    allnodes_y = skel.nodes[:, 1]
+    if max_meanz_axon is not None:
+        ax.hlines(y=max_meanz_axon, xmin=min(allnodes_y), xmax=max(allnodes_y), colors='k')
+
+    ax.legend(loc=(1, 0.2))
+    plt.show()
 
 
 def _distal_centroids(
@@ -462,6 +545,203 @@ def test_axon_angle_filter(
     )
 
 
+def _angle_to_vanishing_point_deg(
+        subtree_xy: np.ndarray,
+        ais_xy: np.ndarray,
+        vanishing_point_xy: np.ndarray,
+        drop_proximal_um: float,
+) -> float | None:
+    """Return the angle (degrees) between the distal subtree direction and the
+    direction toward `vanishing_point_xy`, both measured from `ais_xy`.
+    Returns None when too few distal nodes survive the proximal drop."""
+    dists = np.linalg.norm(subtree_xy - ais_xy, axis=1)
+    distal_xy = subtree_xy[dists >= drop_proximal_um]
+    if len(distal_xy) < 5:
+        return None
+    distal_centroid = distal_xy.mean(axis=0)
+    dir_distal = distal_centroid - ais_xy
+    dir_target = vanishing_point_xy - ais_xy
+    norm_d = np.linalg.norm(dir_distal)
+    norm_t = np.linalg.norm(dir_target)
+    if norm_d < 1e-6 or norm_t < 1e-6:
+        return None
+    cos_a = np.clip(np.dot(dir_distal, dir_target) / (norm_d * norm_t), -1.0, 1.0)
+    return float(np.degrees(np.arccos(cos_a)))
+
+
+def find_deepest_subtree(
+        skel: Skeleton,
+        *,
+        branchpoints: list[int] | np.ndarray,
+        dists_soma_to_branchpoints: list[int] | np.ndarray,
+        processed_branchpoints: list[int] | None = None,
+        minnodes_axon: int = 10,
+        max_meanz_axon: float = -15,
+        vanishing_point_xy: np.ndarray | None = None,
+        drop_proximal_um: float = 150.0,
+        max_angle_deg: float = 45.0,
+        max_subtree_eval_um: float = 250.0,
+        verbose: bool = False,
+        plot_normal_outcomes: bool = False,
+        plot_edgecases: bool = False,
+) -> tuple[int | list[int] | None, list[int] | list[list[int]] | None, str]:
+    """Starting from the soma, iterates over the branchpoints of a skeleton and
+    looks for the first subtrees that lies below `max_meanz_axon` on average.
+    Short branches are ignored, multiple axon-like subtrees are returned
+    with a warning.
+
+    When `vanishing_point_xy` is provided the distal direction of each candidate
+    axon subtree (nodes further than `drop_proximal_um` µm from the AIS) is
+    checked against the direction toward that point.  Candidates whose distal
+    direction deviates by more than `max_angle_deg` are rejected as false
+    positives.
+
+    `max_subtree_eval_um` limits the portion of each subtree used for the Z and
+    angle checks to the first N µm from the AIS, ignoring unreliable distal
+    segments."""
+
+    if processed_branchpoints is None:
+        processed_branchpoints = []
+
+    # select branchpoint closest to soma on graph for processing in this call
+    sort_idx = np.argsort(dists_soma_to_branchpoints)
+    branchpoint = branchpoints[sort_idx][0]
+    neighbors = np.array(skel.neighbors(branchpoint))
+    neighbors = filter_backward_neighbors(
+        skel=skel,
+        neighbors=neighbors,
+        branchpoint=branchpoint)
+
+    # check all subtrees starting at the branchpoint's neighbors
+    if verbose:
+        print(f'Looking for axon around branchpoint {branchpoint} '
+              f'(remaining branchpoint list length: {len(branchpoints)})')
+    subtree_nodes_not_promising = []
+    subtrees_axon = []
+    rootnodes_axon = []
+    for neighbor in neighbors:
+        if verbose:
+            print(f'--- subtree for neighbor {neighbor}', end='')
+
+        subtree = skel.extract_neurites(root=neighbor)
+
+        # restrict evaluation to the first max_subtree_eval_um µm from the AIS
+        ais_pos = skel.nodes[neighbor]
+        dists_from_ais = np.linalg.norm(skel.nodes[subtree] - ais_pos, axis=1)
+        subtree_eval = np.array(subtree)[dists_from_ais <= max_subtree_eval_um]
+        if len(subtree_eval) == 0:
+            subtree_eval = np.array(subtree)
+
+        subtree_z = skel.nodes[subtree_eval, 2]
+        subtree_meanz = np.mean(subtree_z)
+
+        ## all promising subtrees (with at least some deep-lying nodes) will be processed
+        ispromising = sum(subtree_z < max_meanz_axon) >= 10
+        ## axon subtrees will be returned immediately
+        isaxon = (len(subtree_eval) >= 10) and (subtree_meanz < max_meanz_axon)
+
+        if verbose:
+            print(f' - z={subtree_meanz:.2f} n={len(subtree_eval)}/{len(subtree)}- ', end='')
+
+        if isaxon and vanishing_point_xy is not None:
+            ais_xy = ais_pos[:2]
+            subtree_xy = skel.nodes[subtree_eval, :2]
+            angle = _angle_to_vanishing_point_deg(
+                subtree_xy=subtree_xy,
+                ais_xy=ais_xy,
+                vanishing_point_xy=vanishing_point_xy,
+                drop_proximal_um=drop_proximal_um,
+            )
+            if angle is not None and angle > max_angle_deg:
+                isaxon = False
+                if verbose:
+                    print(f' - angle filter rejected (angle={angle:.1f}°) - ', end='')
+
+        if ispromising:
+            if verbose:
+                print('..is promising')
+        else:
+            subtree_nodes_not_promising += subtree
+            if verbose:
+                print('..is NOT promising')
+
+        if isaxon:
+            subtrees_axon.append(subtree)
+            rootnodes_axon.append(neighbor)
+
+    processed_branchpoints.append(branchpoint)
+
+    # if exactly one axon found, return
+    if len(subtrees_axon) == 1:
+        if verbose:
+            print('Axon found!')
+
+        axon = subtrees_axon[0]
+        ais = rootnodes_axon[0]
+
+        if plot_normal_outcomes:
+            plot_skel_highlight_nodes(
+                skel=skel,
+                highlight_nodes=axon,
+                label='axon',
+                max_meanz_axon=max_meanz_axon)
+
+        return axon, ais, 'Axon found'
+
+    # multiple axon-subtrees: warn
+    elif len(subtrees_axon) > 1:
+        if plot_edgecases:
+            for i, axon in enumerate(subtrees_axon):
+                plot_skel_highlight_nodes(
+                    skel=skel,
+                    highlight_nodes=axon,
+                    label=f'axon {i}',
+                    max_meanz_axon=max_meanz_axon)
+        if verbose:
+            warn('Multiple or branching axon found... --- returning both')
+        return subtrees_axon, rootnodes_axon, 'Multiple axons found'
+
+    # no axons yet: continue with the next-closest branchpoint that is on a promising subtree
+    else:
+        ## remove the processed branchpoint and all non-promising subtrees from branchpoint list
+        nodes_to_remove = subtree_nodes_not_promising + [branchpoint]
+        branchpoints_to_remove = np.isin(branchpoints, nodes_to_remove)
+        branchpoints = branchpoints[~branchpoints_to_remove]
+        dists_soma_to_branchpoints = dists_soma_to_branchpoints[~branchpoints_to_remove]
+
+        # if no promising branchpoints left, call it a day
+        if len(branchpoints) == 0:
+            if verbose:
+                print('No more promising branches left - probably no axon on this cell?')
+
+            if plot_normal_outcomes:
+                plot_skel_highlight_nodes(
+                    skel=skel,
+                    highlight_nodes=processed_branchpoints,
+                    label='processed branchpoints',
+                    max_meanz_axon=max_meanz_axon)
+
+            return None, None, 'No Axon found'
+
+
+        # otherwise, got to next branchpoint
+        else:
+            return find_deepest_subtree(
+                skel=skel,
+                branchpoints=branchpoints,
+                processed_branchpoints=processed_branchpoints,
+                dists_soma_to_branchpoints=dists_soma_to_branchpoints,
+                minnodes_axon=minnodes_axon,
+                max_meanz_axon=max_meanz_axon,
+                vanishing_point_xy=vanishing_point_xy,
+                drop_proximal_um=drop_proximal_um,
+                max_angle_deg=max_angle_deg,
+                max_subtree_eval_um=max_subtree_eval_um,
+                verbose=verbose,
+                plot_normal_outcomes=plot_normal_outcomes,
+                plot_edgecases=plot_edgecases)
+
+
 def _dendritic_field_diameter_um(
         skel: Skeleton,
         exclude_node_idx: np.ndarray | list[int],
@@ -546,13 +826,55 @@ def _cone_crowding_fraction(
     return n_crowd / n_total, axon_dir, n_crowd, n_total
 
 
+def _isolated_primary_neurite_candidates(
+        skel: Skeleton,
+        soma_xyz: np.ndarray,
+        *,
+        drop_proximal_um: float,
+        vanishing_point_xy: np.ndarray | None,
+        max_angle_deg: float,
+        min_axon_z_drop_um: float,
+        min_distal_nodes: int,
+) -> list[tuple[list[int], int]]:
+    """Rescue generator for short/shallow axons that the deep-z branchpoint walk
+    misses. Enumerates the primary neurites hanging directly off the soma (node 0)
+    and keeps those that (a) descend below the soma by at least `min_axon_z_drop_um`
+    and (b) point toward the vanishing point (when provided). Isolation is not
+    tested here -- that is the caller's cone-crowding gate.
+
+    Returns (axon_nodes, ais_node) candidates, where ais_node is the soma neighbour."""
+    soma_z = float(soma_xyz[2])
+    candidates: list[tuple[list[int], int]] = []
+    for nb in skel.neighbors(0):
+        nodes_arr = np.asarray(skel.extract_neurites(root=int(nb)), dtype=int)
+        dist = np.linalg.norm(skel.nodes[nodes_arr] - soma_xyz, axis=1)
+        distal = nodes_arr[dist > drop_proximal_um]
+        if distal.size < min_distal_nodes:
+            continue
+        # must descend below the soma (axons head vitread toward the fibre layer)
+        if float(skel.nodes[distal, 2].mean()) > soma_z - min_axon_z_drop_um:
+            continue
+        # must point toward the vanishing point, if one is provided
+        if vanishing_point_xy is not None:
+            angle = _angle_to_vanishing_point_deg(
+                subtree_xy=skel.nodes[distal, :2],
+                ais_xy=soma_xyz[:2],
+                vanishing_point_xy=np.asarray(vanishing_point_xy, dtype=float),
+                drop_proximal_um=drop_proximal_um,
+            )
+            if angle is not None and angle > max_angle_deg:
+                continue
+        candidates.append((list(nodes_arr), int(nb)))
+    return candidates
+
+
 def _axon_shape_stats(
         skel: Skeleton,
         axon_node_idx: np.ndarray | list[int],
         ais_node: int,
         *,
         axon_deep_z: float,
-) -> tuple[int, float, np.ndarray]:
+) -> tuple[int, float]:
     """Shape descriptors for a candidate axon subtree.
 
     - ``n_deep``: number of candidate nodes below ``axon_deep_z``. Real axons
@@ -561,11 +883,9 @@ def _axon_shape_stats(
     - ``main_path_frac``: length of the longest AIS->tip path over the candidate's
       total path length. A real axon is dominated by a single neurite (~1.0, with
       only small collaterals); a heavily-branching dendritic tree is well below 1.
-    - ``main_path``: ordered node indices of that longest AIS->tip path (the axon
-      shaft), used for the vanishing-point direction check.
 
-    Returns ``(n_deep, main_path_frac, main_path)``; ``main_path_frac`` is 1.0 and
-    ``main_path`` is just the AIS for a single-node / zero-length candidate."""
+    Returns ``(n_deep, main_path_frac)``; ``main_path_frac`` is 1.0 for a
+    single-node or zero-length candidate."""
     axon_node_idx = np.asarray(axon_node_idx, dtype=int)
     n_deep = int((skel.nodes[axon_node_idx, 2] < axon_deep_z).sum())
 
@@ -581,50 +901,21 @@ def _axon_shape_stats(
 
     total_len = float(sum(weights))
     if total_len <= 0.0 or int(ais_node) not in remap:
-        return n_deep, 1.0, np.asarray([int(ais_node)], dtype=int)
+        return n_deep, 1.0
 
     g = ig.Graph(n=len(ids), edges=edges)
     g.es['weight'] = weights
-    src = remap[int(ais_node)]
-    dists = np.asarray(g.distances(source=src, weights='weight')[0], dtype=float)
+    dists = np.asarray(g.distances(source=remap[int(ais_node)], weights='weight')[0], dtype=float)
     dists[~np.isfinite(dists)] = 0.0
-    far = int(np.argmax(dists))
-    main_path_frac = float(dists[far]) / total_len
-    path = g.get_shortest_paths(src, to=far, weights='weight')[0]
-    main_path = np.asarray([ids[i] for i in path], dtype=int)
-    return n_deep, main_path_frac, main_path
-
-
-def _main_path_vp_angle(
-        skel: Skeleton,
-        main_path: np.ndarray,
-        soma_xyz: np.ndarray,
-        vanishing_point_xy: np.ndarray,
-        *,
-        drop_proximal_um: float,
-        min_distal_nodes: int,
-) -> float | None:
-    """Angle (deg) between the distal direction of the axon's main path and the
-    direction from the soma to the vanishing point. Real RGC axons head toward the
-    optic disc (small angle); AC neurites that merely dip deep point elsewhere
-    (large angle). Uses main-path nodes beyond `drop_proximal_um` from the soma;
-    returns None when too few distal nodes exist to judge the direction."""
-    pts = skel.nodes[np.asarray(main_path, dtype=int)]
-    distal = pts[np.linalg.norm(pts[:, :2] - soma_xyz[:2], axis=1) > drop_proximal_um]
-    if distal.shape[0] < min_distal_nodes:
-        return None
-    d = distal[:, :2].mean(axis=0) - soma_xyz[:2]
-    t = np.asarray(vanishing_point_xy, dtype=float) - soma_xyz[:2]
-    nd, nt = np.linalg.norm(d), np.linalg.norm(t)
-    if nd < 1e-6 or nt < 1e-6:
-        return None
-    return float(np.degrees(np.arccos(np.clip(d @ t / (nd * nt), -1.0, 1.0))))
+    return n_deep, float(dists.max()) / total_len
 
 
 def detect_axon(
         skel: Skeleton,
         *,
         ais_xyz_um: tuple[float, float, float] | None = None,
+        minnodes_axon: int = 10,
+        max_meanz_axon: float = -15,
         vanishing_point_xy: np.ndarray | None = None,
         drop_proximal_um: float = 200.0,
         max_angle_deg: float = 45.0,
@@ -637,8 +928,10 @@ def detect_axon(
         axon_deep_z: float | None = None,
         min_axon_deep_nodes: int = 10,
         min_axon_main_path_frac: float | None = None,
+        rescue_isolated_axon: bool = False,
         min_axon_z_drop_um: float = 5.0,
-        min_distal_nodes: int = 5,
+        min_rescue_distal_nodes: int = 5,
+        max_subtree_eval_um: float = 250.0,
         reset_axon_ntypes: bool = True,
         verbose: bool = False,
         plot_normal_outcomes: bool = False,
@@ -671,18 +964,19 @@ def detect_axon(
       candidate when too much of the dendritic arbor shares its direction from the
       soma (see `_cone_crowding_fraction`). An RGC axon heads off on its own
       (crowding ~0); a bushy AC's low-z neurite sits in a crowd (high crowding).
-    - `axon_deep_z` (+ `min_axon_deep_nodes`): depth gate. A candidate may start
-      shallow, but a real axon must *eventually* reach genuine depth, so require at
-      least `min_axon_deep_nodes` candidate nodes below `axon_deep_z`.
-    - `min_axon_main_path_frac`: branchiness gate (fallback for short candidates with
-      no distal main path). A real axon is dominated by a single neurite (longest-
-      path length is ~all of its length, with only small collaterals); reject
-      candidates whose main-path fraction is below this (heavily-branching trees).
+    - `axon_deep_z` (+ `min_axon_deep_nodes`): depth gate. `max_meanz_axon` lets an
+      axon start shallow, but a real axon must *eventually* reach genuine depth, so
+      require at least `min_axon_deep_nodes` candidate nodes below `axon_deep_z`.
+    - `min_axon_main_path_frac`: branchiness gate. A real axon is dominated by a
+      single neurite (longest-path length is ~all of its length, with only small
+      collaterals); reject candidates whose main-path fraction is below this, i.e.
+      heavily-branching dendritic trees.
 
-    Candidates are the primary neurites off the soma (the axon originates there).
-    The direction of the primary-neurite main path toward the vanishing point is the
-    decisive gate (`min_axon_z_drop_um` defines "descending" for the crowding test;
-    `min_distal_nodes` is the minimum distal nodes needed to judge direction).
+    Short/shallow axon rescue (`rescue_isolated_axon`): when the deep-z branchpoint
+    walk finds nothing, primary neurites off the soma that descend by at least
+    `min_axon_z_drop_um` (and point toward the vanishing point) are proposed as
+    candidates and then subjected to the same AIS / isolation / field gates. This
+    catches clearly-isolated short axons that never reach `max_meanz_axon`.
 
     When several candidates survive every gate, the single most isolated (lowest
     crowding) is chosen -- RGCs have one axon; polyaxonal-AC multi-axon output is
@@ -702,8 +996,6 @@ def detect_axon(
         'axon_n_deep_nodes_all': None,
         'axon_main_path_frac': None,
         'axon_main_path_frac_all': None,
-        'axon_vp_angle': None,
-        'axon_vp_angle_all': None,
         'axon_rescued': False,
         'n_candidates_pre_ais_gate': 0,
         'n_candidates_post_ais_gate': 0,
@@ -732,17 +1024,43 @@ def detect_axon(
     soma_xyz = np.array(skel.soma.center)
     soma_z = float(soma_xyz[2])
 
-    # Candidates = the primary neurites hanging directly off the soma. The axon
-    # originates at the soma, so evaluating whole primary neurites (rather than the
-    # deep branchpoint sub-trees the old walk returned) keeps the vanishing-point
-    # direction measurable over the full shaft and avoids false positives from deep
-    # dendritic sub-branches. The gates below filter these down to the axon (if any).
-    candidates = [
-        (np.asarray(skel.extract_neurites(root=int(nb)), dtype=int), int(nb))
-        for nb in skel.neighbors(0)
-    ]
+    branchpoints, dists_soma_to_branchpoints = order_branchpoints(skel)
+    axon, ais, status = find_deepest_subtree(
+        skel=skel,
+        branchpoints=branchpoints,
+        dists_soma_to_branchpoints=dists_soma_to_branchpoints,
+        minnodes_axon=minnodes_axon,
+        max_meanz_axon=max_meanz_axon,
+        vanishing_point_xy=vanishing_point_xy,
+        drop_proximal_um=drop_proximal_um,
+        max_angle_deg=max_angle_deg,
+        max_subtree_eval_um=max_subtree_eval_um,
+        verbose=verbose,
+        plot_normal_outcomes=plot_normal_outcomes,
+        plot_edgecases=plot_edgecases)
+
+    # Normalize single/multiple results into one list of (axon_nodes, ais) candidates.
+    if status == 'Axon found':
+        candidates = [(list(axon), int(ais))]
+    elif status == 'Multiple axons found':
+        candidates = [(list(a), int(r)) for a, r in zip(axon, ais)]
+    else:  # 'No Axon found', 'INL cell?', or anything unexpected
+        candidates = []
+
+    # --- Rescue: if the deep-z walk found nothing, look for a short/shallow but
+    # clearly isolated axon among the primary neurites off the soma.
     rescued = False
-    status = 'No Axon found'
+    if not candidates and rescue_isolated_axon:
+        candidates = _isolated_primary_neurite_candidates(
+            skel,
+            soma_xyz,
+            drop_proximal_um=drop_proximal_um,
+            vanishing_point_xy=vanishing_point_xy,
+            max_angle_deg=max_angle_deg,
+            min_axon_z_drop_um=min_axon_z_drop_um,
+            min_distal_nodes=min_rescue_distal_nodes,
+        )
+        rescued = len(candidates) > 0
 
     if not candidates:
         metrics['axon_reject_reason'] = 'no candidate'
@@ -750,22 +1068,9 @@ def detect_axon(
 
     metrics['n_candidates_pre_ais_gate'] = len(candidates)
 
-    # Map every non-soma node to the primary neurite (soma neighbour) it hangs off.
-    # The branchpoint walk may root a candidate deep along the axon shaft, far from
-    # the soma; the AIS gate should measure distance to the axon's ORIGIN (the soma
-    # neighbour), not to that deep branchpoint. We only relocate the AIS for the
-    # distance check -- the candidate subtree itself is left intact (so buried axons
-    # off a single stem are still evaluated on their own sub-branch, not the whole
-    # neurite).
-    node_to_origin: dict[int, int] = {}
-    for nb in skel.neighbors(0):
-        for x in skel.extract_neurites(root=int(nb)):
-            node_to_origin[int(x)] = int(nb)
-    origins = [node_to_origin.get(int(r), int(r)) for _, r in candidates]
-
-    # --- AIS gate: XY distance and z-difference of the axon ORIGIN to the soma.
-    ais_dxys = [float(np.linalg.norm(skel.nodes[o, :2] - soma_xyz[:2])) for o in origins]
-    ais_dzs = [abs(float(skel.nodes[o][2]) - soma_z) for o in origins]
+    # --- AIS gates (per candidate): Euclidean distance and z-difference to soma.
+    ais_dxys = [float(np.linalg.norm(skel.nodes[r, :2] - soma_xyz[:2])) for _, r in candidates]
+    ais_dzs = [abs(float(skel.nodes[r][2]) - soma_z) for _, r in candidates]
     metrics['ais_dist_um'] = ais_dxys[0] if len(ais_dxys) == 1 else ais_dxys
     metrics['ais_dz_um'] = ais_dzs[0] if len(ais_dzs) == 1 else ais_dzs
 
@@ -782,8 +1087,9 @@ def detect_axon(
         metrics['axon_reject_reason'] = 'AIS gate'
         return False, [], 'AIS too far from soma', metrics
 
-    # --- Per-candidate shape: depth, branchiness, main path, and the distal
-    # main-path direction toward the vanishing point.
+    # --- Axon-shape gates: a real axon must eventually reach genuine depth (even if
+    # it starts shallow) AND be dominated by a single neurite -- not a
+    # heavily-branching dendritic tree that merely dips low and points the right way.
     shapes = [
         _axon_shape_stats(
             skel, np.asarray(a, dtype=int), r,
@@ -791,62 +1097,34 @@ def detect_axon(
         )
         for a, r in survivors
     ]
-    # The direction is judged on the full primary-neurite main path (soma origin ->
-    # farthest tip), not the (possibly deep, partial) branchpoint-walk subtree: RGC
-    # axons run toward the optic disc (small angle) while AC neurites that merely dip
-    # deep point elsewhere (large angle), and that separation is only clean over the
-    # full shaft from the soma.
-    vp_angles = []
-    for (a, r) in survivors:
-        if vanishing_point_xy is None:
-            vp_angles.append(None)
-            continue
-        origin = node_to_origin.get(int(r), int(r))
-        prim_nodes = np.asarray(skel.extract_neurites(root=origin), dtype=int)
-        _, _, prim_main = _axon_shape_stats(skel, prim_nodes, origin, axon_deep_z=-np.inf)
-        vp_angles.append(_main_path_vp_angle(
-            skel, prim_main, soma_xyz, vanishing_point_xy,
-            drop_proximal_um=drop_proximal_um, min_distal_nodes=min_distal_nodes,
-        ))
-    metrics['axon_n_deep_nodes_all'] = [sh[0] for sh in shapes]
-    metrics['axon_main_path_frac_all'] = [sh[1] for sh in shapes]
-    metrics['axon_vp_angle_all'] = vp_angles
+    metrics['axon_n_deep_nodes_all'] = [nd for nd, _ in shapes]
+    metrics['axon_main_path_frac_all'] = [mf for _, mf in shapes]
 
-    # --- Depth + direction gates. Depth: the axon must eventually reach genuine
-    # depth (>= min_axon_deep_nodes below axon_deep_z), even if it starts shallow.
-    # Direction: when the axon has a distal main path, it must head toward the
-    # vanishing point (angle <= max_angle_deg) -- the strongest RGC/AC separator, as
-    # AC neurites that merely dip deep point elsewhere. For short axons with no
-    # distal path, fall back to requiring a single dominant neurite (branchiness).
-    kept = []
-    for (a, r), sh, ang in zip(survivors, shapes, vp_angles):
-        n_deep, main_frac, _mp = sh
-        if axon_deep_z is not None and n_deep < min_axon_deep_nodes:
-            continue
-        if ang is not None:
-            if ang > max_angle_deg:
-                continue
-        elif min_axon_main_path_frac is not None and main_frac < min_axon_main_path_frac:
-            continue
-        kept.append(((a, r), sh, ang))
+    kept = [
+        (sr, sh) for sr, sh in zip(survivors, shapes)
+        if (axon_deep_z is None or sh[0] >= min_axon_deep_nodes)
+        and (min_axon_main_path_frac is None or sh[1] >= min_axon_main_path_frac)
+    ]
     if not kept:
-        best_deep = max(sh[0] for sh in shapes)
+        best_deep = max(nd for nd, _ in shapes)
+        best_frac = max(mf for _, mf in shapes)
         metrics['axon_n_deep_nodes'] = best_deep
+        metrics['axon_main_path_frac'] = best_frac
         if axon_deep_z is not None and best_deep < min_axon_deep_nodes:
             reason, status_txt = 'too shallow', 'Axon too shallow'
         else:
-            reason, status_txt = 'wrong direction', 'Axon wrong direction / too branchy'
+            reason, status_txt = 'too branchy', 'Axon too branchy'
         if verbose:
-            warn(f'Rejecting axon(s): {reason}.')
+            warn(f'Rejecting axon(s): {reason} '
+                 f'(deep_nodes={best_deep}, main_path_frac={best_frac:.2f}).')
         metrics['axon_reject_reason'] = reason
         return False, [], status_txt, metrics
-    survivors = [k[0] for k in kept]
-    shapes = [k[1] for k in kept]
-    vp_angles = [k[2] for k in kept]
+    survivors = [sr for sr, _ in kept]
+    shapes = [sh for _, sh in kept]
 
     # --- Isolation gate: how much of the dendritic arbor shares each candidate's
     # direction from the soma. A lone RGC axon has near-zero crowding; a bushy AC's
-    # low-z neurite sits in a crowd.
+    # low-z neurite sits in a crowd. This is what rejects the MF-AC false positives.
     crowdings = [
         _cone_crowding_fraction(
             skel, soma_xyz, np.asarray(a, dtype=int),
@@ -860,7 +1138,7 @@ def detect_axon(
 
     if max_axon_cone_crowding is not None:
         kept = [
-            (sr, cr, sh, ang) for sr, cr, sh, ang in zip(survivors, crowdings, shapes, vp_angles)
+            (sr, cr, sh) for sr, cr, sh in zip(survivors, crowdings, shapes)
             if cr[0] <= max_axon_cone_crowding
         ]
         if not kept:
@@ -870,10 +1148,9 @@ def detect_axon(
                      f'{metrics["axon_cone_crowding"]:.2f} > {max_axon_cone_crowding}).')
             metrics['axon_reject_reason'] = 'not isolated'
             return False, [], 'Axon not isolated', metrics
-        survivors = [k[0] for k in kept]
-        crowdings = [k[1] for k in kept]
-        shapes = [k[2] for k in kept]
-        vp_angles = [k[3] for k in kept]
+        survivors = [sr for sr, _, _ in kept]
+        crowdings = [cr for _, cr, _ in kept]
+        shapes = [sh for _, _, sh in kept]
 
     # --- Select the single most isolated candidate (RGCs have one axon).
     best = int(np.argmin([c for c, _, _, _ in crowdings]))
@@ -884,14 +1161,12 @@ def detect_axon(
     metrics['n_dend_total'] = sel_total
     metrics['axon_n_deep_nodes'] = shapes[best][0]
     metrics['axon_main_path_frac'] = shapes[best][1]
-    metrics['axon_vp_angle'] = vp_angles[best]
     metrics['axon_rescued'] = rescued
 
-    # --- Field-size gate: measure the XY dendritic field EXCLUDING the axon's main
-    # path (shaft) + soma, so a wide-field AC (too large) or a small AC/BC/glia (too
-    # small) is vetoed. Excluding only the shaft (not the whole subtree) keeps the
-    # dendritic branches of a mixed axon+dendrite stem in the field measurement.
-    exclude = np.asarray(shapes[best][2], dtype=int)
+    # --- Field-size gate: measure the XY dendritic field EXCLUDING the selected
+    # axon + soma, so wide-field ACs (too large) and small ACs/BCs/glia (too small)
+    # are vetoed even after passing the z / direction / isolation tests.
+    exclude = np.asarray(survivors[0][0], dtype=int)
     field_diameter, field_n, field_degenerate = _dendritic_field_diameter_um(skel, exclude)
     metrics['field_diameter_um'] = field_diameter
     metrics['field_n_points'] = field_n
@@ -952,6 +1227,7 @@ def finalize_skel(
         vanishing_point_xy: np.ndarray | None = None,
         drop_proximal_um: float = 150.0,
         max_angle_deg: float = 45.0,
+        max_meanz_axon: float = -15,
         max_ais_dist_um: float | None = None,
         max_ais_dz_um: float | None = None,
         min_field_diameter_um: float | None = None,
@@ -961,8 +1237,10 @@ def finalize_skel(
         axon_deep_z: float | None = None,
         min_axon_deep_nodes: int = 10,
         min_axon_main_path_frac: float | None = None,
+        rescue_isolated_axon: bool = False,
         min_axon_z_drop_um: float = 5.0,
-        min_distal_nodes: int = 5,
+        min_rescue_distal_nodes: int = 5,
+        max_subtree_eval_um: float = 250.0,
         run_stage_soma: bool = True,
         run_stage_warp: bool = True,
         run_stage_axon: bool = True,
@@ -1011,6 +1289,7 @@ def finalize_skel(
             vanishing_point_xy=vanishing_point_xy,
             drop_proximal_um=drop_proximal_um,
             max_angle_deg=max_angle_deg,
+            max_meanz_axon=max_meanz_axon,
             max_ais_dist_um=max_ais_dist_um,
             max_ais_dz_um=max_ais_dz_um,
             min_field_diameter_um=min_field_diameter_um,
@@ -1020,8 +1299,10 @@ def finalize_skel(
             axon_deep_z=axon_deep_z,
             min_axon_deep_nodes=min_axon_deep_nodes,
             min_axon_main_path_frac=min_axon_main_path_frac,
+            rescue_isolated_axon=rescue_isolated_axon,
             min_axon_z_drop_um=min_axon_z_drop_um,
-            min_distal_nodes=min_distal_nodes,
+            min_rescue_distal_nodes=min_rescue_distal_nodes,
+            max_subtree_eval_um=max_subtree_eval_um,
             verbose=verbose,
         )
         post_info['class'] = post_info_axon

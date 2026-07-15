@@ -25,16 +25,19 @@ COMMON = dict(
     vanishing_point_xy=VP,
     drop_proximal_um=60.0,
     max_angle_deg=45.0,
+    max_meanz_axon=-13.0,
+    max_subtree_eval_um=250.0,
     min_field_diameter_um=70.0,
     max_field_diameter_um=600.0,
 )
 
-# Isolation gate, matching the SkelFinalTemplate defaults.
+# Isolation gate + rescue, matching the SkelFinalTemplate defaults.
 GATES = dict(
     max_axon_cone_crowding=0.10,
+    rescue_isolated_axon=True,
     min_axon_z_drop_um=5.0,
     cone_halfangle_deg=40.0,
-    min_distal_nodes=5,
+    min_rescue_distal_nodes=5,
 )
 
 
@@ -132,13 +135,21 @@ def test_isolation_gate_keeps_clear_rgc_axon():
     assert m["axon_cone_crowding"] <= GATES["max_axon_cone_crowding"]
 
 
-def test_short_shallow_axon_detected():
-    """A short/shallow axon (one the old deep-z branchpoint walk missed) is detected
-    by the primary-neurite scan, as long as the depth gate is not requiring it to
-    reach axon_deep_z (here axon_deep_z is left at its permissive default)."""
-    det, _, status, _ = detect_axon(skel=rgc_with_axon(axon_z=-12.0), **COMMON, **GATES)
-    assert det is True
+def test_rescue_recovers_short_isolated_axon():
+    """A short/shallow axon is missed by the deep-z walk but recovered by the rescue."""
+    shallow = dict(axon_z=-12.0)
+
+    det_no_rescue, _, _, _ = detect_axon(
+        skel=rgc_with_axon(**shallow), **COMMON,
+        max_axon_cone_crowding=0.10, rescue_isolated_axon=False,
+        min_axon_z_drop_um=5.0, cone_halfangle_deg=40.0,
+    )
+    assert det_no_rescue is False  # deep-z walk alone misses it
+
+    det_rescue, _, status, m = detect_axon(skel=rgc_with_axon(**shallow), **COMMON, **GATES)
+    assert det_rescue is True
     assert status == "Axon found"
+    assert m["axon_rescued"] is True
 
 
 def test_field_size_gate_rejects_small_and_large():

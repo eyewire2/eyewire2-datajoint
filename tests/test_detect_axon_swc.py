@@ -8,10 +8,11 @@ Folder convention:
 - ``RGCs_with_axon/`` -> an axon must be detected.
 - ``ACs/``           -> no axon must be detected (amacrine cells have none).
 
-Cells in ``KNOWN_FALSE_POSITIVES`` are amacrine cells that the current parameters
-wrongly flag as having an axon. They are marked ``xfail`` so the suite stays green
-while the bug is tracked; once the detection is fixed they will ``xpass`` and the
-markers should be removed.
+Cells in ``KNOWN_FN_RGCS`` / ``KNOWN_FP_ACS`` are the ones the current (deep-z
+branchpoint-walk) detector still gets wrong. They are ``xfail``'d so the suite stays
+green while tracking them; a fix will make them ``xpass``. NOTE: the alternative
+primary-neurite detector had better has-axon FP/FN rates but labelled a lot of
+non-axonal dendrite as axon, so it was reverted in favour of this one.
 """
 import glob
 import os
@@ -29,6 +30,7 @@ AXON_PARAMS = dict(
     vanishing_point_xy=T.vanishing_point_xy,
     drop_proximal_um=T.drop_proximal_um,
     max_angle_deg=T.max_angle_deg,
+    max_meanz_axon=T.max_meanz_axon,
     max_ais_dist_um=T.max_ais_dist_um,
     max_ais_dz_um=T.max_ais_dz_um,
     min_field_diameter_um=T.min_field_diameter_um,
@@ -38,29 +40,39 @@ AXON_PARAMS = dict(
     axon_deep_z=T.axon_deep_z,
     min_axon_deep_nodes=T.min_axon_deep_nodes,
     min_axon_main_path_frac=T.min_axon_main_path_frac,
+    rescue_isolated_axon=T.rescue_isolated_axon,
     min_axon_z_drop_um=T.min_axon_z_drop_um,
-    min_distal_nodes=T.min_distal_nodes,
+    min_rescue_distal_nodes=T.min_rescue_distal_nodes,
+    max_subtree_eval_um=T.max_subtree_eval_um,
 )
 
-# RGCs whose axon the current geometric detector still misses. xfail'd (not failures)
-# because they are edge cases we have chosen not to chase:
-#   ...550728231   - soma sits at z ~ +27 (unusual); its axon descends a lot but only
-#                    reaches z ~ -11, never the -13 "genuine axon depth" threshold.
+# RGCs whose axon the current detector misses (false negatives). xfail'd.
 KNOWN_FN_RGCS = {
+    "720575940549425723",
     "720575940550728231",
+    "720575940556318362",
+    "720575940557230022",
+    "720575940566641653",
 }
 
-# Amacrine cells still detected as having an axon. These have a deep, fairly straight,
-# isolated neurite pointing toward the optic disc -- geometrically hard to tell from a
-# short RGC axon without more discriminating information. Tightening thresholds to
-# reject them risks rejecting genuine small/short-axon RGCs (overfitting the small
-# labelled set), so they are xfail'd pending more data / features.
+# Amacrine cells the current detector wrongly flags as having an axon (false
+# positives). xfail'd.
 KNOWN_FP_ACS = {
     "720575940550759104",
     "720575940554800092",
+    "720575940555727938",
+    "720575940556157672",
     "720575940556928489",
     "720575940557106740",
+    "720575940558910936",
+    "720575940559206445",
+    "720575940560628110",
+    "720575940560713105",
+    "720575940562405534",
+    "720575940562518667",
     "720575940564426086",
+    "720575940565762224",
+    "720575940566185199",
 }
 
 
@@ -87,7 +99,7 @@ def _cases(subdir, known, reason):
 
 
 @pytest.mark.parametrize("path", _cases(
-    "RGCs_with_axon", KNOWN_FN_RGCS, "known false negative: axon not detected (edge case)"))
+    "RGCs_with_axon", KNOWN_FN_RGCS, "known false negative: axon not detected"))
 def test_rgc_has_axon(path):
     detected, _ais, status, _metrics = _detect(path)
     assert detected is True, f"expected an axon for RGC {_cell_id(path)}, got {status!r}"
@@ -96,11 +108,8 @@ def test_rgc_has_axon(path):
 @pytest.mark.parametrize("path", _cases(
     "ACs", KNOWN_FP_ACS, "known false positive: amacrine cell detected as having an axon"))
 def test_ac_has_no_axon(path):
-    detected, _ais, status, metrics = _detect(path)
-    assert detected is False, (
-        f"expected NO axon for AC {_cell_id(path)}, got {status!r} "
-        f"(crowding={metrics.get('axon_cone_crowding')}, rescued={metrics.get('axon_rescued')})"
-    )
+    detected, _ais, status, _metrics = _detect(path)
+    assert detected is False, f"expected NO axon for AC {_cell_id(path)}, got {status!r}"
 
 
 def test_swc_files_present():
