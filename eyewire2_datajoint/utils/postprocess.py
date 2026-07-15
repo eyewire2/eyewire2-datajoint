@@ -1189,6 +1189,25 @@ def detect_axon(
     return True, [ais_node], 'Axon found', metrics
 
 
+def apply_manual_axon(skel, *, has_axon: bool, ais_um=None) -> int | None:
+    """Relabel a skeleton's axon from a manual annotation, in place.
+
+    Resets any existing axon (ntype 2 -> dendrite). If ``has_axon`` and ``ais_um``
+    is given, labels the subtree rooted at the node nearest ``ais_um`` (xyz in the
+    skeleton's current units) as axon (ntype 2). Returns the chosen AIS node index,
+    or None when no axon is set.
+    """
+    axon_idx = np.where(skel.ntype == 2)[0]
+    if axon_idx.size:
+        dendrite_type = 3 if np.any(skel.ntype == 3) else 0
+        sk.post.set_ntype(skel, node_ids=axon_idx, code=dendrite_type)
+    if has_axon and ais_um is not None:
+        ais_node = int(np.argmin(np.linalg.norm(skel.nodes - np.asarray(ais_um, dtype=float), axis=1)))
+        sk.post.set_ntype(skel, root=ais_node, code=2)
+        return ais_node
+    return None
+
+
 def calibrate_radii(skel, mesh, verbose: bool = False):
     skel.convert_unit(target_unit='nm')
     sk.post.calibrate_radii(
