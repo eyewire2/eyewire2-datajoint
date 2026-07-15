@@ -166,13 +166,36 @@ class _AxonCorrector:
             row['ais_x_um'], row['ais_y_um'], row['ais_z_um'] = (float(c) for c in self.ais_um)
         self.table.AxonManual().insert1(row, replace=True, allow_direct_insert=True)
         print(f"[correct_axon] saved cell {self.key.get('cell')}: has_axon={has_axon}")
-        self._redraw()
+        self._close()
         return self
+
+    def _close(self):
+        """Close the interactive figure (removes the ipympl widget from the cell)."""
+        if self.fig is None:
+            return
+        try:
+            self.fig.canvas.close()  # ipympl: drop the widget in the frontend
+        except Exception:
+            pass
+        plt.close(self.fig)
+        self.fig = None
 
     # --- GUI ------------------------------------------------------------------
     def show(self):
         from matplotlib.widgets import Button
-        self.fig, self.axes = plt.subplots(1, 3, figsize=(15, 5))
+
+        # Build the figure with interactive mode OFF so pyplot does NOT implicitly
+        # "show" it at the end of the cell -- that auto-display only fires reliably
+        # the first time when the figure is created inside a function, which is why
+        # a second correct_axon() call would render nothing. We display the ipympl
+        # canvas explicitly below instead, so it works on every call.
+        was_interactive = plt.isinteractive()
+        plt.ioff()
+        try:
+            self.fig, self.axes = plt.subplots(1, 3, figsize=(15, 5))
+        finally:
+            if was_interactive:
+                plt.ion()
         self._plane_of = dict(zip(self.axes, self._PLANES))
         self.fig.subplots_adjust(bottom=0.2)
         self._btn_remove = Button(self.fig.add_axes([0.30, 0.03, 0.15, 0.06]), "Remove axon")
@@ -180,7 +203,17 @@ class _AxonCorrector:
         self._btn_remove.on_clicked(lambda _evt: self.remove_axon())
         self._btn_save.on_clicked(lambda _evt: self.save())
         self.fig.canvas.mpl_connect("button_press_event", self._on_click)
+        # a stable header so successive tools don't collapse into one output cell
+        try:
+            self.fig.canvas.header_visible = False
+        except AttributeError:
+            pass
         self._redraw()
+        try:
+            from IPython.display import display
+            display(self.fig.canvas)
+        except ImportError:
+            pass
         return self
 
     def _on_click(self, event):
@@ -707,6 +740,54 @@ class SkelFinalTemplate(dj.Computed):
         swc = (self & key).fetch1('swc_file').full_path
         skel = load_skel(npz, target_unit='um')
         return _AxonCorrector(self, key, skel, npz, swc).show()
+
+    def remove_axons(self, restriction=None, *, note='batch remove', processes=1,
+                     dry_run=False, verbose=True):
+        """Batch-mark cells as having NO axon, exactly as if removed manually.
+
+        For every row in ``restriction`` this writes an ``AxonManual`` row with
+        ``manual_has_axon=0`` and then applies it (removing any axon labels, rewriting
+        the npz/swc, and setting ``post_has_axon=0``) via ``rerun_axon_detection``.
+        Because the annotation is stored, the removal survives future re-runs and is
+        included in the AxonManual CSV export. Idempotent.
+
+        Parameters
+        ----------
+        restriction
+            DataJoint restriction selecting the cells whose axon to remove.
+        note
+            Free-text note stored on each AxonManual row (provenance).
+        processes, verbose
+            Forwarded to ``rerun_axon_detection`` (parallelism / logging).
+        dry_run
+            If True, only report how many selected cells currently have an axon; write
+            nothing.
+
+        Returns
+        -------
+        list of dict
+            The changed cells (as returned by ``rerun_axon_detection``).
+        """
+        if restriction is None:
+            restriction = {}
+        sel = self & restriction
+        keys = sel.fetch('KEY')
+        n_with_axon = len(sel & 'post_has_axon=1')
+        if verbose:
+            print(f"[remove_axons] {len(keys)} cell(s) selected; {n_with_axon} currently "
+                  f"have an axon" + (" [DRY RUN - nothing written]" if dry_run else ""))
+        if dry_run:
+            return []
+
+        now = datetime.now(tz=timezone.utc)
+        for key in keys:
+            self.AxonManual().insert1(
+                {**key, 'manual_has_axon': 0, 'ais_x_um': None, 'ais_y_um': None,
+                 'ais_z_um': None, 'note': note, 'annotated_at': now},
+                replace=True, allow_direct_insert=True,
+            )
+        return self.rerun_axon_detection(restriction, processes=processes,
+                                         use_manual=True, verbose=verbose)
 
     def plot1(self, key=None, save=False):
         if key is None:
