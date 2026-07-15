@@ -139,6 +139,9 @@ class SkelFinal(tables.SkelFinalTemplate):
     class Soma(tables.SkelFinalTemplate.Soma):
         pass
 
+    class AxonManual(tables.SkelFinalTemplate.AxonManual):
+        _axon_cache_csv = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/axons/axons.csv"
+
 
 @morph_schema
 class SkelFinalCal(tables.SkelFinalCalTemplate):

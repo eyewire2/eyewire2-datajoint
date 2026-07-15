@@ -335,6 +335,7 @@ class SkelFinalTemplate(dj.Computed):
         ``rerun_axon_detection`` applies these instead of auto-detection. Supports
         CSV save/restore (keyed on cell, ds) to survive table rebuilds."""
 
+        _axon_cache_csv = None  # optional path to a CSV cache
         _CSV_COLS = ['cell', 'ds', 'manual_has_axon',
                      'ais_x_um', 'ais_y_um', 'ais_z_um', 'note', 'annotated_at']
 
@@ -355,9 +356,14 @@ class SkelFinalTemplate(dj.Computed):
             master = self.master
             return master() if isinstance(master, type) else master
 
-        def export_csv(self, path, restriction=None):
+        def export_csv(self, path=None, restriction=None):
             """Write all manual annotations (a full snapshot, keyed on cell/ds) to CSV.
             Overwrites the file so the latest annotations always win."""
+            if path is None:
+                path = self._axon_cache_csv
+            if path is None:
+                raise ValueError('path must be set')
+            
             rel = self if restriction is None else (self & restriction)
             rows = rel.fetch(as_dict=True)
             if not rows:
@@ -367,10 +373,15 @@ class SkelFinalTemplate(dj.Computed):
             df.to_csv(path, index=False)
             print(f"[AxonManual.export_csv] wrote {len(df)} annotation(s) to {path}")
 
-        def populate_from_csv(self, path, restriction=None, verbose=True):
+        def populate_from_csv(self, path=None, restriction=None, verbose=True):
             """Restore manual annotations from CSV, resolving (cell, ds) to the current
             master rows (robust to warper/skel-hash rebuilds). Existing rows are
             replaced. Returns the number of annotation rows written."""
+            if path is None:
+                path = self._axon_cache_csv
+            if path is None:
+                raise ValueError('path must be set')
+                
             df = pd.read_csv(path)
             master = self._master()
             n = 0

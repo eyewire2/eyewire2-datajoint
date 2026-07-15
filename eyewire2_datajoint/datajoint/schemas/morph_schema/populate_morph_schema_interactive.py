@@ -337,6 +337,34 @@ for key in keys:
 #             if len(tab) > 0:
 #                 (tab).plot1()
 
+# %%
+keys = (SkelFinal & "post_has_axon=1" & (SpreadsheetCell & "cellclass='AC'").proj('cell').to_pandas()).keys()
+#keys = (SkelFinal & "post_has_axon=0" & (SpreadsheetCell & "cellclass='RGC'").proj('cell').to_pandas()).keys()
+print(f"{len(keys)}")
+
+# %%
+SkelFinal().AxonManual().populate_from_csv(path="/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/axons/axons.csv")
+
+# %%
+# %matplotlib widget
+
+key = keys.pop(0)
+print(key)
+try:
+    del corr
+except:
+    pass
+corr = SkelFinal().correct_axon(key)
+
+# %%
+SkelFinal().AxonManual().export_csv(path="/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/axons/axons.csv")
+
+# %%
+# a batch of AC false positives:
+SkelFinal().remove_axons("cell IN (720575940554800092, 720575940556928489)")
+# preview first:
+SkelFinal().remove_axons("cell=720575940554800092", dry_run=True)
+
 # %% [markdown]
 # ### Radius calibration
 
