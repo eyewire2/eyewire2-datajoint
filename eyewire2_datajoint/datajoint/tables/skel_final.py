@@ -104,8 +104,11 @@ class _AxonCorrector:
     so they can also be driven programmatically / from tests without real clicks.
     """
 
-    _PLANES = ("xy", "xz", "zy")
+    _PLANES = ("xy", "xz")
     _COL = {"x": 0, "y": 1, "z": 2}
+    # per-panel aspect: xy keeps true proportions; xz is stretched in z (auto) so the
+    # thin IPL slab is readable -- their scaling is decoupled.
+    _ASPECT = {"xy": "equal", "xz": "auto"}
 
     def __init__(self, table, key, skel, real_npz, real_swc):
         self.table = table
@@ -166,8 +169,19 @@ class _AxonCorrector:
             row['ais_x_um'], row['ais_y_um'], row['ais_z_um'] = (float(c) for c in self.ais_um)
         self.table.AxonManual().insert1(row, replace=True, allow_direct_insert=True)
         print(f"[correct_axon] saved cell {self.key.get('cell')}: has_axon={has_axon}")
-        self._close()
+        self._mark_saved()
         return self
+
+    def _mark_saved(self):
+        """Turn the button strip green to confirm the save (window stays open)."""
+        if self.fig is None:
+            return
+        for btn in (getattr(self, '_btn_remove', None), getattr(self, '_btn_save', None)):
+            if btn is not None:
+                btn.color = 'limegreen'
+                btn.hovercolor = 'limegreen'
+                btn.ax.set_facecolor('limegreen')
+        self.fig.canvas.draw_idle()
 
     def _close(self):
         """Close the interactive figure (removes the ipympl widget from the cell)."""
@@ -192,7 +206,7 @@ class _AxonCorrector:
         was_interactive = plt.isinteractive()
         plt.ioff()
         try:
-            self.fig, self.axes = plt.subplots(1, 3, figsize=(15, 5))
+            self.fig, self.axes = plt.subplots(1, 2, figsize=(13, 6))
         finally:
             if was_interactive:
                 plt.ion()
@@ -229,6 +243,7 @@ class _AxonCorrector:
         for ax, plane in self._plane_of.items():
             ax.clear()
             sk.plot2d(self.skel, plane=plane, ax=ax, color_by="ntype", skel_cmap="Set2")
+            ax.set_aspect(self._ASPECT.get(plane, "auto"))
             ax.set_title(plane)
         has = 2 in self.skel.ntype
         ais_txt = (f"  AIS≈({', '.join(f'{c:.0f}' for c in self.ais_um)})" if self.ais_um else "")
