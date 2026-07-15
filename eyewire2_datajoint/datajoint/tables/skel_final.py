@@ -89,6 +89,9 @@ class SkelFinalTemplate(dj.Computed):
     # drop_proximal_um: µm of each axon subtree (from the AIS) to ignore before measuring direction.
     # max_angle_deg: subtrees whose distal direction deviates more than this are rejected.
     # max_meanz_axon: subtrees whose mean Z (within max_subtree_eval_um) above this are not axons.
+    # axon_deep_z (+ min_axon_deep_nodes): depth gate. max_meanz_axon lets an axon start shallow, but
+    #   a real axon must eventually reach genuine depth: require >= min_axon_deep_nodes nodes below
+    #   axon_deep_z. None disables.
     # max_ais_dist_um: AIS nodes further than this from the soma are rejected. None disables.
     # max_ais_dz_um: AIS nodes whose Z differs from the soma Z by more than this are rejected. None disables.
     # min/max_field_diameter_um: only detect axons when the XY dendritic-field diameter (convex-hull
@@ -96,9 +99,6 @@ class SkelFinalTemplate(dj.Computed):
     #   above = wide-field AC. None disables the respective bound.
     # max_axon_cone_crowding (+ cone_halfangle_deg): isolation gate. Reject a candidate when more than
     #   this fraction of the dendritic arbor shares its direction from the soma. None disables.
-    # axon_deep_z (+ min_axon_deep_nodes): depth gate. max_meanz_axon lets an axon start shallow, but
-    #   a real axon must eventually reach genuine depth: require >= min_axon_deep_nodes nodes below
-    #   axon_deep_z. None disables.
     # min_axon_main_path_frac: branchiness gate. A real axon is dominated by one neurite; reject
     #   candidates whose longest-path / total-length is below this (heavily-branching trees). None disables.
     # rescue_isolated_axon: also propose short/shallow primary neurites off the soma as candidates
@@ -108,16 +108,16 @@ class SkelFinalTemplate(dj.Computed):
     vanishing_point_xy: np.ndarray | None = np.array([624.49147529, -150.40251013])
     drop_proximal_um: float = 180.0
     max_angle_deg: float = 45.0
-    max_meanz_axon: float = -8.0
-    max_ais_dist_um: float | None = 50.0  # in xy (some axons start at a primary dendrite)
-    max_ais_dz_um: float | None = 10.0  # in z
+    max_meanz_axon: float = -10.0
+    axon_deep_z: float | None = -13.5
+    max_ais_dist_um: float | None = 30.0  # in xy (most axons start at a primary dendrite)
+    max_ais_dz_um: float | None = 15.0  # in z
     min_field_diameter_um: float | None = 70.0
     max_field_diameter_um: float | None = 600.0
     cone_halfangle_deg: float = 40.0
     max_axon_cone_crowding: float | None = 0.10
-    axon_deep_z: float | None = -13.0
     min_axon_deep_nodes: int = 5
-    min_axon_main_path_frac: float | None = 0.5
+    min_axon_main_path_frac: float | None = 0.8
     rescue_isolated_axon: bool = True
     min_axon_z_drop_um: float = 5.0
     min_rescue_distal_nodes: int = 5
