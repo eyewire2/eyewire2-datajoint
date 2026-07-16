@@ -295,7 +295,7 @@ class LayerNameZmarg(tables.LayerNameTemplate):
 # @bc_schema
 # class MorphoPyStatsBCs(tables.MorphoPyStatsV2Template):
 #     _zlim = (-20, 25)
-#     _use_dendrites = True
+#     _kind = 'dendrites'
 #     tab_skel_final = SkelFinal
 
 
@@ -306,6 +306,6 @@ class LayerNameZmarg(tables.LayerNameTemplate):
 
 # @bc_schema
 # class MorphoPySholl(tables.MorphoPyShollTemplate):
-#    _use_dendrites = True
+#    _kind = 'dendrites'
 #    _radii = 10 ** np.arange(0.1, 3 + 0.1, 0.2)
 #    tab_skel_final = SkelFinal

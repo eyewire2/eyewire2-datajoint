@@ -1,3 +1,4 @@
+from tabnanny import verbose
 import time
 import warnings
 from abc import abstractmethod
@@ -5,14 +6,12 @@ from abc import abstractmethod
 import datajoint as dj
 import numpy as np
 import pandas as pd
-import skeliner as sk
 from matplotlib import pyplot as plt
-from skeliner.plot import projection
 
-from eyewire2_datajoint.utils import load_morph
+from eyewire2_datajoint.utils import load_skel, skel_to_morphopy_tree
 
 
-class MorphoPyStatAllTemplate(dj.Computed):
+class MorphoPyStatTemplate(dj.Computed):
     database = ""
     _zlim = None
     _rlim = None 
@@ -72,20 +71,20 @@ class MorphoPyStatAllTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL").proj()
+            return (self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>3").proj()
         except (AttributeError, TypeError):
             pass
 
     def make(self, key, verbose=False, dry_run=False, timeit=False):
-        skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
-        skel_file = skel_file.full_path
+        t0 = time.time()
+
+        swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
+        swc_file = swc_file.full_path
         post_has_axon = 0 if post_has_axon is None else post_has_axon
 
-        t0 = time.time()
-        morph = load_morph(skel_file, target_unit='um',
-                           zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, 
-                           to_morphopy=True, morphopy_soma_center=True, morphopy_radius_metric=self._radius_metric,
-                           verbose=verbose)
+        skel = load_skel(swc_file, target_unit='um',
+                         zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
+        morph = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
 
         t1 = time.time()
         with warnings.catch_warnings():
@@ -101,7 +100,7 @@ class MorphoPyStatAllTemplate(dj.Computed):
 
         t3 = time.time()
         if timeit:
-            print(f"[make] load_morph took {t1 - t0:.2f} seconds")
+            print(f"[make] load took {t1 - t0:.2f} seconds")
             print(f"[make] compute_morphometric_statistics took {t2 - t1:.2f} seconds")
             print(f"[make] insert1 took {t3 - t2:.2f} seconds")
             print(f"[make] Total time: {t3 - t0:.2f} seconds")
@@ -111,13 +110,26 @@ class MorphoPyStatAllTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
         stats = (self & key).fetch1()
-        skel_file = (self.tab_skel_final.proj('skel_file', post_has_axon_='post_has_axon') & key).fetch1('skel_file').full_path
-        skel = load_morph(skel_file, target_unit='um',
-                          zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, drop_axon=True,
-                          to_morphopy=False, verbose=False)
+        
+        swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
+        swc_file = swc_file.full_path
+        post_has_axon = 0 if post_has_axon is None else post_has_axon
+
+        skel = load_skel(swc_file, target_unit='um',
+                         zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
+        tree = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
+
+        soma_xyz = skel.soma.center
+        non_axon = skel.ntype != 2
+        xlim = (skel.nodes[non_axon, 0].min() - soma_xyz[0] - 10, skel.nodes[non_axon, 0].max() - soma_xyz[0] + 10)
+        ylim = (skel.nodes[non_axon, 1].min() - soma_xyz[1] - 10, skel.nodes[non_axon, 1].max() - soma_xyz[1] + 10)
+
         fig, ax = plt.subplots(1, 1, figsize=(6, 6))
         print(stats)
-        projection(ax=ax, skel=skel, plane='xy', draw_edges=True, color_by='ntype')
+        tree.draw_2D(fig, projection='xy')
+        ax.set_aspect('equal', 'box')
+        ax.plot(0, 0, marker='o', color='red', markersize=8, label='soma')
+        ax.set(xlim=xlim, ylim=ylim)
         plt.show()
 
 
@@ -152,20 +164,21 @@ class MorphoPyStatRadiiTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL").proj()
+            return (self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>3").proj()
         except (AttributeError, TypeError):
             pass
 
-    def make(self, key, verbose=False, dry_run=False, timeit=False):      
-        skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
-        skel_file = skel_file.full_path
-        post_has_axon = False if post_has_axon is None else bool(post_has_axon)
-
+    def make(self, key, verbose=False, dry_run=False, timeit=False):
         t0 = time.time()
-        morph = load_morph(skel_file, target_unit='um',
-                        zlim=self._zlim, rlim=self._rlim, r_center=self._r_center,
-                        to_morphopy=True, morphopy_soma_center=True, morphopy_radius_metric=self._radius_metric,
-                        verbose=verbose)
+
+        swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
+        swc_file = swc_file.full_path
+        post_has_axon = 0 if post_has_axon is None else post_has_axon
+
+        skel = load_skel(swc_file, target_unit='um',
+                         zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
+        morph = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
+
         t1 = time.time()
 
         with warnings.catch_warnings():
@@ -181,24 +194,10 @@ class MorphoPyStatRadiiTemplate(dj.Computed):
 
         t3 = time.time()
         if timeit:
-            print(f"[make] load_morph took {t1 - t0:.2f} seconds")
+            print(f"[make] load took {t1 - t0:.2f} seconds")
             print(f"[make] compute_morphometric_statistics took {t2 - t1:.2f} seconds")
             print(f"[make] insert1 took {t3 - t2:.2f} seconds")
             print(f"[make] Total time: {t3 - t0:.2f} seconds")
-
-    def plot1(self, key=None):
-        if key is None:
-            key = np.random.choice(self.fetch('KEY'))
-
-        stats = (self & key).fetch1()
-        skel_file = (self.tab_skel_final.proj('skel_file', post_has_axon_='post_has_axon') & key).fetch1('skel_file').full_path
-        skel = load_morph(skel_file, target_unit='um',
-                          zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, drop_axon=True,
-                          to_morphopy=False, verbose=False)
-        fig, ax = plt.subplots(1, 1, figsize=(6, 6))
-        print(stats)
-        projection(ax=ax, skel=skel, plane='xy', draw_edges=True, color_by='ntype')
-        plt.show()
 
 
 class MorphoPyStatAxonTemplate(dj.Computed):
@@ -233,22 +232,19 @@ class MorphoPyStatAxonTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL").proj()
+            return (self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>3 AND post_has_axon=1").proj()
         except (AttributeError, TypeError):
             pass
 
     def make(self, key, verbose=False, dry_run=False, timeit=False):
-        skel_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'post_has_axon')
-        skel_file = skel_file.full_path
+        swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
+        swc_file = swc_file.full_path
         post_has_axon = False if post_has_axon is None else bool(post_has_axon)
 
         t0 = time.time()
-        morph = load_morph(skel_file, target_unit='um',
-                           zlim=self._zlim, rlim=self._rlim, r_center=self._r_center,
-                           drop_axon=False, to_morphopy=True, morphopy_soma_center=True,
-                           morphopy_radius_metric=self._radius_metric, verbose=verbose)
-
-        axon_tree = morph.get_axonal_tree()
+        skel = load_skel(swc_file, target_unit='um',
+                         zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
+        axon_tree = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='axon')
 
         t1 = time.time()
 
@@ -308,7 +304,7 @@ class MorphoPyStatAxonTemplate(dj.Computed):
 
         t3 = time.time()
         if timeit:
-            print(f"[make] load_morph took {t1 - t0:.2f} seconds")
+            print(f"[make] load took {t1 - t0:.2f} seconds")
             print(f"[make] compute axon stats took {t2 - t1:.2f} seconds")
             print(f"[make] insert1 took {t3 - t2:.2f} seconds")
             print(f"[make] Total time: {t3 - t0:.2f} seconds")

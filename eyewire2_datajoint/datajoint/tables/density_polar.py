@@ -92,7 +92,7 @@ class DensityPolarTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL").proj() * self.tab_polar_dens_params.proj()
+            return (self.tab_skel_final & "skel_file IS NOT NULL AND n_nodes > 1").proj() * self.tab_polar_dens_params.proj()
         except (AttributeError, TypeError):
             pass
 
@@ -106,10 +106,8 @@ class DensityPolarTemplate(dj.Computed):
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
         
-        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
-        skel_file = skel_file.full_path
-        swc_file = swc_file.full_path if swc_file is not None else None
-        skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
+        swc_file = (self.tab_skel_final & key).fetch1('swc_file').full_path
+        skel = load_skel(swc_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
             coordinate_system="polar", **polar_dens_kws)
@@ -127,7 +125,7 @@ class DensityPolarTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch("KEY"))
 
-        skel_file, swc_file = (self.tab_skel_final & key).fetch1("skel_file", "swc_file")
+        swc_file = (self.tab_skel_final & key).fetch1("swc_file").full_path
         polar_dens, polar_center_x_um, polar_center_y_um = (self & key).fetch1(
             "polar_dens", "polar_center_x_um", "polar_center_y_um")
 
@@ -135,7 +133,7 @@ class DensityPolarTemplate(dj.Computed):
                 self.tab_polar_dens_params & key
         ).fetch1("r_edges", "t_edges", "z_edges", "polar_dens_kws")
 
-        skel = load_skel(swc_file or skel_file, target_unit="um", drop_axon=False)
+        skel = load_skel(swc_file, target_unit="um", drop_axon=False)
 
         if r_scale == "auto":
             r_scale = self._infer_r_scale(r_edges)
@@ -216,10 +214,8 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
         
-        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
-        skel_file = skel_file.full_path
-        swc_file = swc_file.full_path if swc_file is not None else None
-        skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
+        swc_file = (self.tab_skel_final & key).fetch1('swc_file').full_path
+        skel = load_skel(swc_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
 
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
@@ -274,7 +270,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         if key is None:
             key = np.random.choice(self.fetch("KEY"))
 
-        skel_file, swc_file = (self.tab_skel_final & key).fetch1("skel_file", "swc_file")
+        swc_file = (self.tab_skel_final & key).fetch1("swc_file").full_path
         (polar_dens_r, polar_dens_t, polar_dens_z,
          polar_dens_rt_res, polar_dens_rz_res, polar_dens_tz_res,
          polar_center_x_um, polar_center_y_um,
@@ -288,7 +284,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
             self.tab_polar_dens_params & key
         ).fetch1("r_edges", "t_edges", "z_edges", "polar_dens_kws")
 
-        skel = load_skel(swc_file or skel_file, target_unit="um", drop_axon=True)
+        skel = load_skel(swc_file, target_unit="um", drop_axon=True)
 
         if r_scale == "auto":
             r_scale = self._infer_r_scale(r_edges)

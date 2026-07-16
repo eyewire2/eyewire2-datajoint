@@ -585,7 +585,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
     """
 
     database = ""
-    _use_dendrites = True
+    _kind: str = 'dendrites'  # 'dendrites' or 'axon'
 
     @property
     def definition(self):
@@ -643,7 +643,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         """Load cell1 skeleton and convert to a MultiLineString (XY)."""
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", "KEY")
         skel = self.tab_hull2.load_skel(skel_file1)
-        multiline = skel_to_multiline_xy(skel, use_dendrites=self._use_dendrites)
+        multiline = skel_to_multiline_xy(skel, use_dendrites=(self._kind == 'dendrites'))
         return multiline, key1
 
     # ------------------------------------------------------------------
@@ -781,7 +781,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         fig, ax = plt.subplots(1, 1, figsize=(8, 8))
 
         # Skeleton of cell1
-        multiline = skel_to_multiline_xy(skel1, use_dendrites=self._use_dendrites)
+        multiline = skel_to_multiline_xy(skel1, use_dendrites=(self._kind == 'dendrites'))
         if multiline is not None:
             inside_geom = multiline.intersection(poly2)
             outside_geom = multiline.difference(poly2)
@@ -858,7 +858,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         target_skel_key = (self._tab_skel1() & f"cell1='{cell}'" & restriction).fetch1("KEY")
         skel_file1 = (self._tab_skel1() & target_skel_key).fetch1("skel_file1")
         target_skel = self.tab_hull2.load_skel(skel_file1)
-        target_multiline = skel_to_multiline_xy(target_skel, use_dendrites=self._use_dendrites)
+        target_multiline = skel_to_multiline_xy(target_skel, use_dendrites=(self._kind == 'dendrites'))
 
         # Partner hulls
         print(f"Get partner hulls ...")

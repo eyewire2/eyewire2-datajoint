@@ -1,11 +1,10 @@
-import os
 from abc import abstractmethod
 
 import datajoint as dj
 import numpy as np
+import skeliner as sk
 
 from eyewire2_datajoint.utils import load_mesh, load_skel
-from eyewire2_datajoint.utils.io import skel_to_df
 from eyewire2_datajoint.utils.postprocess import calibrate_radii
 
 
@@ -82,7 +81,6 @@ class SkelFinalCalTemplate(dj.Computed):
 
         # Write calibrated SWC alongside the npz
         swc_cal_file = str(skel_file).replace('.npz', '_cal.swc')
-        df = skel_to_df(skel, radius_metric='calibrated')
-        df.to_csv(swc_cal_file, sep=' ', index=False, header=False)
+        sk.io.to_swc(skel=skel, path=swc_cal_file, radius_metric='calibrated')
 
         self.insert1({**key, 'swc_cal_file': swc_cal_file})

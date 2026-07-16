@@ -214,7 +214,7 @@ def populate_convex_hull():
 
 
 def populate_morphopy_stats():
-    MorphoPyStatAll().populate(
+    MorphoPyStat().populate(
         processes=20, make_kwargs=dict(dry_run=False, timeit=False),
         display_progress=True, suppress_errors=True)
     MorphoPyStatAxon().populate(
@@ -244,19 +244,17 @@ def populate_polar_density():
         kws = dict(
             display_progress=True,
             processes=pop_cfg.get('processes', 10),
-            suppress_errors=False,
+            suppress_errors=True,
         )
-        if 'limit' in pop_cfg:
-            kws['limit'] = pop_cfg['limit']
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             DensityPolarMarginals().populate(*populate_args, **kws)
 
 
 def populate_z_properties():
-    z_restriction = "ds=2 and polar_dens_id=1"
-    PercentilesZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=False)
-    LayerNameZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=False)
+    z_restriction = "polar_dens_id=1"
+    PercentilesZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=True)
+    LayerNameZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=True)
 
 
 def populate_sholl():

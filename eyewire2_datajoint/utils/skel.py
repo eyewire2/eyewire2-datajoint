@@ -40,6 +40,8 @@ def get_skel_center(
         tree_ntypes: tuple[int] | None = (3,),
         z_bin_width: float = 4.0,
 ) -> tuple[float, float]:
+    if center == 'none':
+        return (0.0, 0.0)
 
     median_center = np.median(skel.nodes[:, :2], axis=0)
     median_center = (float(median_center[0]), float(median_center[1]))

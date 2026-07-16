@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -m py_compile eyewire2_datajoint/utils/io.py eyewire2_datajoint/datajoint/tables/convex_hull.py eyewire2_datajoint/datajoint/tables/morphopy_sholl.py eyewire2_datajoint/datajoint/tables/morphopy_dists.py eyewire2_datajoint/datajoint/tables/morphopy_stats.py eyewire2_datajoint/datajoint/tables/pairwise_dist.py eyewire2_datajoint/datajoint/schemas/morph_schema/morph_schema.py eyewire2_datajoint/datajoint/schemas/aug_schema/augment_schema.py eyewire2_datajoint/datajoint/schemas/bc_schema/bc_schema.py)",
+      "Bash(python -c \"import datajoint as dj, inspect; print\\(dj.__version__\\); print\\(inspect.signature\\(dj.Table.delete\\)\\)\")"
+    ]
+  }
+}

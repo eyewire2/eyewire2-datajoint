@@ -5,12 +5,12 @@ import numpy as np
 from matplotlib import pyplot as plt
 from skeliner.plot import projection
 
-from eyewire2_datajoint.utils import load_morph, load_skel
+from eyewire2_datajoint.utils import load_skel, skel_to_morphopy_tree
 
 
 class MorphoPyDistsTemplate(dj.Computed):
     database = ""
-    _use_dendrites = True  # whether to use dendrites or axons
+    _kind: str = 'dendrites'  # 'dendrites' or 'axon'
     _zlim = None
     _statistics = {
         'branch_order': np.arange(0.5, 200.5 + 0.1, 10),
@@ -55,12 +55,12 @@ class MorphoPyDistsTemplate(dj.Computed):
 
     def make(self, key, verbose: bool = False):
         skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
-        morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
-
-        if len(morph.get_dendrite_nodes()) < 20 or len(morph.get_branchpoints()) < 1:
+        skel = load_skel(skel_file, target_unit='um', zlim=self._zlim)
+        tree = skel_to_morphopy_tree(skel, center='soma', kind=self._kind,
+                                     min_dendrite_nodes=20, min_branchpoints=1)
+        if tree is None:
             return
 
-        tree = morph.get_dendritic_tree() if self._use_dendrites else morph.get_axonal_tree()
         tree_minor = tree.get_topological_minor()
 
         morph_dists = dict()
@@ -73,6 +73,8 @@ class MorphoPyDistsTemplate(dj.Computed):
         self.insert1(row)
 
     def plot1(self, key=None):
+        from matplotlib.patches import Circle
+        
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 

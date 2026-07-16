@@ -146,13 +146,15 @@ JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_
 # ## Lineages
 
 # %%
+SupervoxelFromCoord().add_from_spreadsheet()
+
+# %%
 SupervoxelFromCoord().export_csv()
 
 # %%
 SupervoxelFromCoord().sync_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
 
 # %%
-
 SupervoxelFromCoord().export_csv()
 
 # %%
@@ -290,7 +292,11 @@ Warper()
 len(Skel())
 
 # %%
-#SkelFinal().delete()
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_skel_final
+
+populate_skel_final()
+
+# %%
 
 # %%
 DEBUG = True
@@ -330,40 +336,12 @@ for key in keys:
     plt.show()
 
 # %%
-# for post_has_axon in [0, 1]:
-#     for post_has_soma in [0, 1]:
-#         for ds in [2, 1]:
-#             tab = SkelFinal() & f"{ds=} AND n_nodes>50 AND {post_has_soma=} AND {post_has_axon=}"
-#             if len(tab) > 0:
-#                 (tab).plot1()
-
-# %%
-keys = (SkelFinal & "post_has_axon=1" & (SpreadsheetCell & "cellclass='AC'").proj('cell').to_pandas()).keys()
-#keys = (SkelFinal & "post_has_axon=0" & (SpreadsheetCell & "cellclass='RGC'").proj('cell').to_pandas()).keys()
-print(f"{len(keys)}")
-
-# %%
-SkelFinal().AxonManual().populate_from_csv(path="/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/axons/axons.csv")
-
-# %%
-# %matplotlib widget
-
-key = keys.pop(0)
-print(key)
-try:
-    del corr
-except:
-    pass
-corr = SkelFinal().correct_axon(key)
-
-# %%
-SkelFinal().AxonManual().export_csv(path="/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/axons/axons.csv")
-
-# %%
-# a batch of AC false positives:
-SkelFinal().remove_axons("cell IN (720575940554800092, 720575940556928489)")
-# preview first:
-SkelFinal().remove_axons("cell=720575940554800092", dry_run=True)
+for post_has_axon in [0, 1]:
+    for post_has_soma in [0, 1]:
+        for ds in [2, 1]:
+            tab = SkelFinal() & f"{ds=} AND n_nodes>50 AND {post_has_soma=} AND {post_has_axon=}"
+            if len(tab) > 0:
+                (tab).plot1()
 
 # %% [markdown]
 # ### Radius calibration
@@ -380,29 +358,67 @@ for ds in [2]:
 # %%
 SkelFinalCal()
 
+# %% [markdown]
+# # Features
+
+# %% [markdown]
+# ## Convex hull
+
+# %%
+# with warnings.catch_warnings():
+#     warnings.simplefilter("ignore", RuntimeWarning)
+#     ConvexHullIPL().populate(processes=20, display_progress=True, suppress_errors=True)
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", RuntimeWarning)
+    ConvexHull().populate(processes=20, display_progress=True, suppress_errors=True)
+
+# %%
+ConvexHull().plot1()
+
+# %% [markdown]
+# ## Stats
+
+# %%
+
+# %%
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_morphopy_stats
+
+populate_morphopy_stats()
+
+# %%
+(MorphoPyStat() & "ds=2").plot1()
+
+# %% [markdown]
+# ## Density
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_polar_density
+
+#populate_polar_density()
+
+# %%
+DensityPolarParams()
+
+# %%
+DensityPolarMarginals().plot1()
+
+# %% [markdown]
+# ## Sholl
+
+# %%
+MorphoPySholl().populate(max_calls=3, make_kwargs=dict(verbose=True))
+
+# %%
+MorphoPySholl().plot1()
+
 # %%
 populate_cell_coords()
 
 # %%
-populate_sac_surface_warper()
-
-# %%
-populate_skel_final()
-
-# %%
 populate_hits_edge()
-
-# %%
-populate_convex_hull()
-
-# %%
-populate_morphopy_stats()
-
-# %%
-populate_polar_density()
-
-# %%
-populate_z_properties()
 
 # %%
 populate_sholl()

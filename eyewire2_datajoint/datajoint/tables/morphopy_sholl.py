@@ -5,12 +5,12 @@ import datajoint as dj
 import numpy as np
 from matplotlib import pyplot as plt
 
-from eyewire2_datajoint.utils import load_morph
+from eyewire2_datajoint.utils import load_skel, skel_to_morphopy_tree
 
 
 class MorphoPyShollTemplate(dj.Computed):
     database = ""
-    _use_dendrites = True  # whether to use dendrites or axons
+    _kind: str = 'dendrites'  # 'dendrites' or 'axon'
     _radii = 10 ** np.arange(0.1, 3 + 0.1, 0.2)
     _zlim = None
 
@@ -32,37 +32,38 @@ class MorphoPyShollTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL").proj()
+            return (self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>1").proj()
         except (AttributeError, TypeError):
             pass
 
     def make(self, key, verbose: bool = False):
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
-        morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
-
-        if len(morph.get_dendrite_nodes()) < 20 or len(morph.get_branchpoints()) < 1:
+        swc_file = (self.tab_skel_final & key).fetch1('swc_file').full_path
+        skel = load_skel(swc_file, target_unit='um', zlim=self._zlim)
+        tree = skel_to_morphopy_tree(skel, center='soma', kind=self._kind,
+                                     min_dendrite_nodes=20, min_branchpoints=1)
+        if tree is None:
             return
-
-        tree = morph.get_dendritic_tree() if self._use_dendrites else morph.get_axonal_tree()
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
             counts, radii = tree.get_sholl_intersection_profile(
                 proj='xy', steps=None, centroid='soma', radii=self._radii)
 
+        if verbose:
+            print(f"Sholl profile: {counts}")
+
         row = dict(**key, sholl_profile=counts, sholl_profile_max=max(counts))
         self.insert1(row)
 
-    def plot1(self, key=None, logx=True, palette='tab20'):
+    def plot1(self, key=None, logx: bool | str = 'auto', palette='tab20'):
         from matplotlib.patches import Circle
 
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
         counts = (self & key).fetch1('sholl_profile')
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
-        morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
-
-        tree = morph.get_dendritic_tree() if self._use_dendrites else morph.get_axonal_tree()
+        swc_file = (self.tab_skel_final & key).fetch1('swc_file').full_path
+        skel = load_skel(swc_file, target_unit='um', zlim=self._zlim)
+        tree = skel_to_morphopy_tree(skel, center='soma', kind=self._kind)
 
         fig = plt.figure(figsize=(12, 5))
 
@@ -77,6 +78,7 @@ class MorphoPyShollTemplate(dj.Computed):
         ax1.set_ylabel('Y (um)')
         ax1.set_aspect('equal', 'datalim')
 
+        ax1.plot(0, 0, marker='o', color='red', markersize=8)
         for i, r in enumerate(self._radii):
             color = cmap(i)
             circ1 = Circle((0, 0), r, edgecolor=color, fill=False, linewidth=2, zorder=-10)
@@ -88,7 +90,13 @@ class MorphoPyShollTemplate(dj.Computed):
 
         # Right plot: Intersection profile with colored points
         ax2 = plt.subplot(122)
-        if logx:
+
+        if logx == 'auto':
+            logx_ = np.var(np.diff(np.log10(self._radii))) > 0.1
+        else:
+            logx_ = logx
+
+        if logx_:
             ax2.set_xscale('log')
         ax2.axhline(0, color='black', linewidth=0.8, zorder=0)
 

@@ -69,13 +69,13 @@ class AugmentSkel(tables.AugmentSkelTemplate):
 
 @aug_schema
 class AugMorphoPyStats(tables.MorphoPyStatsTemplate):
-    _use_dendrites = True
+    _kind = 'dendrites'
     tab_skel_final = AugmentSkel
 
 
 @aug_schema
 class AugMorphoPyDists(tables.MorphoPyDistsTemplate):
-    _use_dendrites = True
+    _kind = 'dendrites'
     tab_skel_final = AugmentSkel
 
 
@@ -86,5 +86,5 @@ class AugConvexHull(tables.ConvexHullTemplate):
 
 @aug_schema
 class AugMorphoPySholl(tables.MorphoPyShollTemplate):
-    _use_dendrites = True
+    _kind = 'dendrites'
     tab_skel_final = AugmentSkel

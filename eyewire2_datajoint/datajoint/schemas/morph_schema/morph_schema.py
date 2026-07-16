@@ -14,6 +14,7 @@ cv = LazyCloudVolume(
 
 
 CELL_ZLIM = None
+CELL_IPL_ZLIM = (-12, 22)
 CELL_RLIM = None
 
 ##########################################################################
@@ -176,13 +177,13 @@ class CellCoord(tables.CellCoordTemplate):
 
 @morph_schema
 class ConvexHull(tables.ConvexHullTemplate):
-    _zlim = None
+    _zlim = CELL_ZLIM
     tab_skel_final = SkelFinal
 
 
 @morph_schema
 class ConvexHullIPL(tables.ConvexHullTemplate):
-    _zlim = (-12, 22)
+    _zlim = CELL_IPL_ZLIM
     tab_skel_final = SkelFinal
 
 
@@ -195,7 +196,7 @@ class HitsEdge(tables.HitsEdgeTemplate):
 
 
 @morph_schema
-class MorphoPyStatAll(tables.MorphoPyStatAllTemplate):
+class MorphoPyStat(tables.MorphoPyStatTemplate):
     _zlim = CELL_ZLIM
     _rlim = CELL_RLIM 
     _r_center = 'soma'
@@ -260,6 +261,14 @@ class LayerNameZmarg(tables.LayerNameTemplate):
    
     tab_z_limits = DensityPolarParams
     tab_z_dens = DensityPolarMarginals
+
+
+@morph_schema
+class MorphoPySholl(tables.MorphoPyShollTemplate):
+    _kind = 'dendrites'
+    _radii = np.arange(50, 250.1, 50)
+    _zlim = CELL_ZLIM
+    tab_skel_final = SkelFinal
 
 
 # @morph_schema
@@ -337,16 +346,8 @@ class LayerNameZmarg(tables.LayerNameTemplate):
 
 # @morph_schema
 # class MorphoPyDists(tables.MorphoPyDistsTemplate):
-#     _use_dendrites = True
+#     _kind = 'dendrites'
 #     tab_skel_final = SkelFinal
-
-
-@morph_schema
-class MorphoPySholl(tables.MorphoPyShollTemplate):
-    _use_dendrites = True
-    _radii = np.arange(50, 250.1, 50)
-    _zlim = (-14, 24)
-    tab_skel_final = SkelFinal
 
 
 

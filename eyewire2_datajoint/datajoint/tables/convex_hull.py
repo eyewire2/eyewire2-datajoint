@@ -6,13 +6,11 @@ from matplotlib import pyplot as plt
 from skeliner.plot import projection
 
 from eyewire2_datajoint.utils import load_skel
-# Re-exported for backward compatibility; canonical definition lives in utils.skel.
-from eyewire2_datajoint.utils.skel import compute_convex_hull_features
 
 
 class ConvexHullTemplate(dj.Computed):
     database = ""
-    _use_dendrites = True  # whether to use dendrites or axons
+    _kind: str = 'dendrites'  # 'dendrites' or 'axon'
     _zlim = None
 
     @property
@@ -36,18 +34,18 @@ class ConvexHullTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL").proj()
+            return (self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>1").proj()
         except (AttributeError, TypeError):
             pass
 
     def make(self, key, exists: str = 'error', verbose: bool = False):
-        skel_file, swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file', 'post_has_axon')
-        skel_file = skel_file.full_path if skel_file is not None else None
-        swc_file = swc_file.full_path if swc_file is not None else None
+        swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
+        swc_file = swc_file.full_path
         post_has_axon = 0 if post_has_axon is None else post_has_axon
-        skel = load_skel(swc_file or skel_file, zlim=self._zlim)
 
-        if self._use_dendrites:
+        skel = load_skel(swc_file, zlim=self._zlim)
+
+        if self._kind == 'dendrites':
             mask = (skel.ntype == 3) | (skel.ntype == 4)
         else:
             mask = skel.ntype == 2

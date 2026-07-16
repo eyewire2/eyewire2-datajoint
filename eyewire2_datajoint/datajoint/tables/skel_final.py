@@ -106,6 +106,7 @@ class _AxonCorrector:
 
     _PLANES = ("xy", "xz")
     _COL = {"x": 0, "y": 1, "z": 2}
+    _PLOT_RTOL = 0.05  # downsampling tolerance for the *display* skeleton only
     # per-panel aspect: xy keeps true proportions; xz is stretched in z (auto) so the
     # thin IPL slab is readable -- their scaling is decoupled.
     _ASPECT = {"xy": "equal", "xz": "auto"}
@@ -114,10 +115,18 @@ class _AxonCorrector:
         self.table = table
         self.key = key
         self.skel = skel
+        self.skel_plot = None  # downsampled copy for fast plotting; rebuilt on redraw
         self.real_npz = real_npz
         self.real_swc = real_swc
         self.ais_um = self._current_ais()
         self.fig = None
+
+    def _update_plot_skel(self):
+        """Rebuild the reduced-node skeleton used *only* for plotting, from the
+        current full-resolution ``self.skel`` (so axon edits are reflected). The full
+        skeleton is what all computation/saving uses; downsampling here just keeps the
+        interactive view responsive."""
+        self.skel_plot = sk.post.downsample(self.skel, rtol=self._PLOT_RTOL)
 
     def _current_ais(self):
         """AIS of the currently-labelled axon (its node nearest the soma), or None."""
@@ -146,10 +155,44 @@ class _AxonCorrector:
         self._redraw()
         return node
 
+    def reload(self):
+        """Reload the skeleton from disk and redraw, discarding any unsaved edits."""
+        self.skel = load_skel(self.real_npz, target_unit='um')
+        self.ais_um = self._current_ais()
+        self._redraw()
+        return self
+
+    def _axon_changed_on_disk(self):
+        """True if the current (edited) axon labelling differs from the stored one."""
+        try:
+            disk = load_skel(self.real_npz, target_unit='um')
+        except Exception:
+            return True  # can't compare -> be safe and commit
+        return not np.array_equal(np.asarray(disk.ntype == 2),
+                                  np.asarray(self.skel.ntype == 2))
+
     def save(self):
-        """Persist: rewrite the skeleton files + ``post_has_axon`` and record the
-        manual annotation in ``AxonManual``."""
+        """Persist the correction.
+
+        Always records the manual decision in ``AxonManual``. Only when the axon
+        labelling actually differs from the skeleton on disk does it rewrite the
+        skeleton files and re-insert the row via the master's delete-cascade commit,
+        which drops the stale downstream tables so they are recomputed."""
         has_axon = bool(2 in self.skel.ntype)
+        # Record the manual decision first, so the delete-cascade commit preserves it.
+        row = {**self.key, 'manual_has_axon': int(has_axon),
+               'ais_x_um': None, 'ais_y_um': None, 'ais_z_um': None,
+               'note': None, 'annotated_at': datetime.now(tz=timezone.utc)}
+        if has_axon and self.ais_um is not None:
+            row['ais_x_um'], row['ais_y_um'], row['ais_z_um'] = (float(c) for c in self.ais_um)
+        self.table.AxonManual().insert1(row, replace=True, allow_direct_insert=True)
+
+        if not self._axon_changed_on_disk():
+            print(f"[correct_axon] cell {self.key.get('cell')}: axon unchanged; "
+                  f"annotation recorded, skeleton left as is")
+            self._mark_saved()
+            return self
+
         skel = self.skel
         if skel.node2verts is not None and len(skel.node2verts) == 0:
             skel.node2verts = None  # guard skeliner to_npz np.concatenate([])
@@ -161,14 +204,8 @@ class _AxonCorrector:
         self.table._commit_rerun(dict(
             key=self.key, real_npz=self.real_npz, real_swc=self.real_swc,
             tmp_npz=tmp_npz, tmp_swc=tmp_swc, new_has_axon=has_axon))
-
-        row = {**self.key, 'manual_has_axon': int(has_axon),
-               'ais_x_um': None, 'ais_y_um': None, 'ais_z_um': None,
-               'note': None, 'annotated_at': datetime.now(tz=timezone.utc)}
-        if has_axon and self.ais_um is not None:
-            row['ais_x_um'], row['ais_y_um'], row['ais_z_um'] = (float(c) for c in self.ais_um)
-        self.table.AxonManual().insert1(row, replace=True, allow_direct_insert=True)
-        print(f"[correct_axon] saved cell {self.key.get('cell')}: has_axon={has_axon}")
+        print(f"[correct_axon] saved cell {self.key.get('cell')}: has_axon={has_axon} "
+              f"(downstream tables will be recomputed)")
         self._mark_saved()
         return self
 
@@ -212,9 +249,11 @@ class _AxonCorrector:
                 plt.ion()
         self._plane_of = dict(zip(self.axes, self._PLANES))
         self.fig.subplots_adjust(bottom=0.2)
-        self._btn_remove = Button(self.fig.add_axes([0.30, 0.03, 0.15, 0.06]), "Remove axon")
-        self._btn_save = Button(self.fig.add_axes([0.55, 0.03, 0.15, 0.06]), "Save")
+        self._btn_remove = Button(self.fig.add_axes([0.15, 0.03, 0.18, 0.06]), "Remove axon")
+        self._btn_refresh = Button(self.fig.add_axes([0.41, 0.03, 0.18, 0.06]), "Refresh")
+        self._btn_save = Button(self.fig.add_axes([0.67, 0.03, 0.18, 0.06]), "Save")
         self._btn_remove.on_clicked(lambda _evt: self.remove_axon())
+        self._btn_refresh.on_clicked(lambda _evt: self.reload())
         self._btn_save.on_clicked(lambda _evt: self.save())
         self.fig.canvas.mpl_connect("button_press_event", self._on_click)
         # a stable header so successive tools don't collapse into one output cell
@@ -240,9 +279,12 @@ class _AxonCorrector:
     def _redraw(self):
         if self.fig is None:
             return
+        self._update_plot_skel()  # reflect the latest axon labels in the display skel
         for ax, plane in self._plane_of.items():
             ax.clear()
-            sk.plot2d(self.skel, plane=plane, ax=ax, color_by="ntype", skel_cmap="Set2")
+            sk.plot2d(
+                self.skel_plot, plane=plane, ax=ax, color_by="ntype", skel_cmap="tab10",
+                draw_skel=True, draw_mesh=False, draw_edges=False, draw_cylinders=False)
             ax.set_aspect(self._ASPECT.get(plane, "auto"))
             ax.set_title(plane)
         has = 2 in self.skel.ntype
@@ -596,15 +638,46 @@ class SkelFinalTemplate(dj.Computed):
         return lookup
 
     def _commit_rerun(self, res):
-        """Atomically apply one recomputed cell: swap in the new npz/swc files (with
-        backup/rollback) and update the row. Runs in the main process, shielded from
-        KeyboardInterrupt, so the filesystem and DB are never left inconsistent."""
+        """Apply one recomputed cell by DELETE + re-INSERT, so the changed skeleton
+        cascades to every downstream table.
+
+        The stored final skeleton is the input to ConvexHull, MorphoPyStats, Density*
+        and Sholl; an in-place update would leave all of those computed from the *old*
+        axon labelling. Instead we delete the SkelFinal row -- DataJoint cascades the
+        delete to every dependent table, which the next ``populate`` then recomputes --
+        and re-insert it with the new files and ``post_has_axon``. Axon detection does
+        not touch the soma or the node/edge counts, so the ``Soma`` and ``AxonManual``
+        part rows (which the cascade would otherwise drop) are captured beforehand and
+        re-inserted verbatim.
+
+        The delete + re-insert run in one DB transaction and the file swap uses
+        backup/rollback, all shielded from KeyboardInterrupt, so the filesystem and
+        database never diverge."""
+        key = res['key']
         real_npz, real_swc = res['real_npz'], res['real_swc']
         tmp_npz, tmp_swc = res['tmp_npz'], res['tmp_swc']
         bak_npz, bak_swc = real_npz + '.bak', real_swc + '.bak'
         with _defer_keyboard_interrupt():
+            # Capture the fields the cascade would drop but that are invariant under
+            # axon detection, so we can restore them after the delete.
+            n_nodes, n_edges, post_has_soma = (self & key).fetch1(
+                'n_nodes', 'n_edges', 'post_has_soma')
+            soma_rows = (self.Soma & key).fetch(as_dict=True)
+            axon_rows = (self.AxonManual & key).fetch(as_dict=True)
+            master_row = {
+                **key,
+                'skel_file': real_npz,
+                'swc_file': real_swc,
+                'post_has_soma': bool(post_has_soma),
+                'post_has_axon': bool(res['new_has_axon']),
+                'n_nodes': int(n_nodes),
+                'n_edges': int(n_edges),
+            }
             restore = []
             try:
+                # The new file content must sit at the real paths before insert
+                # re-registers it in the external store; back up the originals so an
+                # aborted commit can be rolled back to match the un-changed DB row.
                 if os.path.exists(real_npz):
                     os.replace(real_npz, bak_npz)
                     restore.append((bak_npz, real_npz))
@@ -613,19 +686,21 @@ class SkelFinalTemplate(dj.Computed):
                     os.replace(real_swc, bak_swc)
                     restore.append((bak_swc, real_swc))
                 os.replace(tmp_swc, real_swc)
-                # Re-point skel_file/swc_file (same paths) so DataJoint re-registers the
-                # new file content in the external store, and flip post_has_axon.
-                self.update1({
-                    **res['key'],
-                    'skel_file': real_npz,
-                    'swc_file': real_swc,
-                    'post_has_axon': bool(res['new_has_axon']),
-                })
+                with self.connection.transaction:
+                    # Cascading delete removes the stale downstream rows (and the Soma /
+                    # AxonManual parts); transaction=False keeps it inside our own.
+                    (self & key).delete(transaction=False, prompt=False)
+                    self.insert1(master_row, allow_direct_insert=True)
+                    if soma_rows:
+                        self.Soma().insert(soma_rows, allow_direct_insert=True)
+                    if axon_rows:
+                        self.AxonManual().insert(axon_rows, allow_direct_insert=True)
                 for bak, _real in restore:
                     if os.path.exists(bak):
                         os.remove(bak)
             except BaseException:
-                # roll the files back so they still match the (un-updated) DB row
+                # DB transaction already rolled back; put the old files back so they
+                # still match the (unchanged) DB row.
                 for bak, _real in restore:
                     if os.path.exists(bak):
                         os.replace(bak, _real)
@@ -646,9 +721,12 @@ class SkelFinalTemplate(dj.Computed):
         re-runs axon detection with the *current* class-attribute parameters. Cells
         with a manual annotation in ``AxonManual`` are set from that annotation
         instead of auto-detection (unless ``use_manual=False``). When the axon
-        labelling changed, the npz/swc files are rewritten and ``post_has_axon`` is
-        updated. Soma, warping and node counts are not affected by axon detection, so
-        they are left untouched (the Soma part table is not modified).
+        labelling changed, the npz/swc files are rewritten and the SkelFinal row is
+        deleted and re-inserted: the delete cascades to every downstream table
+        (ConvexHull, MorphoPyStats, Density*, Sholl, ...), which the next ``populate``
+        recomputes from the corrected skeleton. Soma, warping and node counts are not
+        affected by axon detection, so the ``Soma`` (and ``AxonManual``) part rows are
+        preserved verbatim across the delete.
 
         Parameters
         ----------
@@ -674,10 +752,10 @@ class SkelFinalTemplate(dj.Computed):
 
         Interrupt safety
         ----------------
-        Each cell's file rewrite + DB update is performed atomically in the main
-        process (temp file -> ``os.replace`` with backup/rollback) and shielded from
-        ``KeyboardInterrupt``, so Ctrl-C only takes effect at cell boundaries and the
-        database never diverges from the filesystem.
+        Each cell's file rewrite + delete/re-insert is performed in the main process as
+        one DB transaction, with the file swap backed up for rollback and the whole
+        step shielded from ``KeyboardInterrupt``, so Ctrl-C only takes effect at cell
+        boundaries and the database never diverges from the filesystem.
         """
         if restriction is None:
             restriction = {}
@@ -814,6 +892,83 @@ class SkelFinalTemplate(dj.Computed):
             )
         return self.rerun_axon_detection(restriction, processes=processes,
                                          use_manual=True, verbose=verbose)
+
+    def confirm_no_axon(self, restriction=None, *, note='confirmed no axon',
+                        include_with_axon=False, processes=1, dry_run=False,
+                        verbose=True):
+        """Batch-record a manual confirmation that selected cells have NO axon.
+
+        For every selected cell the auto-detector already found to have no axon
+        (``post_has_axon=0``), this writes an ``AxonManual`` row with
+        ``manual_has_axon=0``, pinning that result. The annotation survives future
+        ``rerun_axon_detection`` calls and is included in the AxonManual CSV export, so
+        the cell never has to be reviewed by hand again. Because these cells already
+        have no axon, no skeleton files are rewritten -- only the annotation is stored,
+        which makes this much faster than ``remove_axons`` on large selections.
+        Idempotent.
+
+        Cells that currently HAVE an axon (``post_has_axon=1``) are, by default,
+        skipped and reported, since confirming "no axon" on them is almost always a
+        mistake. Set ``include_with_axon=True`` to also strip the axon from those cells
+        (this defers to ``rerun_axon_detection`` to rewrite their npz/swc and set
+        ``post_has_axon=0``, exactly like ``remove_axons``).
+
+        Parameters
+        ----------
+        restriction
+            DataJoint restriction selecting the cells to confirm as having no axon.
+        note
+            Free-text note stored on each AxonManual row (provenance).
+        include_with_axon
+            If True, also confirm (and therefore remove the axon from) cells that
+            currently have an axon. If False (default), such cells are skipped and
+            reported.
+        processes, verbose
+            Forwarded to ``rerun_axon_detection`` when ``include_with_axon`` triggers a
+            file rewrite (parallelism / logging).
+        dry_run
+            If True, only report what would be confirmed; write nothing.
+
+        Returns
+        -------
+        list of dict
+            The keys of the cells whose no-axon annotation was written.
+        """
+        if restriction is None:
+            restriction = {}
+        sel = self & restriction
+        no_axon = sel & 'post_has_axon=0'
+        with_axon = sel & 'post_has_axon=1'
+        confirm_keys = no_axon.fetch('KEY')
+        with_axon_keys = with_axon.fetch('KEY')
+        if include_with_axon:
+            confirm_keys = confirm_keys + with_axon_keys
+
+        if verbose:
+            msg = f"[confirm_no_axon] {len(confirm_keys)} cell(s) to confirm as no-axon"
+            if with_axon_keys and not include_with_axon:
+                msg += (f"; {len(with_axon_keys)} selected cell(s) currently HAVE an "
+                        f"axon and were skipped (pass include_with_axon=True to remove)")
+            elif with_axon_keys and include_with_axon:
+                msg += (f" (incl. {len(with_axon_keys)} that currently have an axon and "
+                        f"will have it removed)")
+            print(msg + (" [DRY RUN - nothing written]" if dry_run else ""))
+        if dry_run:
+            return []
+
+        now = datetime.now(tz=timezone.utc)
+        for key in confirm_keys:
+            self.AxonManual().insert1(
+                {**key, 'manual_has_axon': 0, 'ais_x_um': None, 'ais_y_um': None,
+                 'ais_z_um': None, 'note': note, 'annotated_at': now},
+                replace=True, allow_direct_insert=True,
+            )
+        # Only cells that still have an axon need their files rewritten; the already
+        # axonless cells are consistent, so skip the expensive skeleton reload for them.
+        if include_with_axon and with_axon_keys:
+            self.rerun_axon_detection(with_axon, processes=processes,
+                                      use_manual=True, verbose=verbose)
+        return confirm_keys
 
     def plot1(self, key=None, save=False):
         if key is None:
