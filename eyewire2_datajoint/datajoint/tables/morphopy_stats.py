@@ -11,6 +11,39 @@ from matplotlib import pyplot as plt
 from eyewire2_datajoint.utils import load_skel, skel_to_morphopy_tree
 
 
+def _branch_order(neurontree):
+    """Iterative equivalent of ``NeuronTree.get_branch_order()``.
+
+    The branch order of a node is the number of branch points crossed on the
+    path back to the root. MorphoPy computes this recursively with one call per
+    node (``NeuronTree._get_branch_order``), so on finely sampled skeletons a
+    single long unbranched neurite can exceed Python's recursion limit; a cycle
+    in the graph recurses forever. This walks the tree with an explicit stack
+    and a visited set instead, matching MorphoPy's semantics exactly.
+
+    :return: dict of the form {node: branch_order} for nodes reachable from the root.
+    """
+    G = neurontree.get_graph()
+    root = neurontree.get_root()
+
+    order = {}
+    visited = set()
+    stack = [(root, 0)]
+    while stack:
+        node, bo = stack.pop()
+        if node in visited:
+            continue
+        visited.add(node)
+        order[node] = bo
+        out_edges = list(G.edges(node))
+        # branch order increases by one only when passing a branch point
+        child_bo = bo + 1 if len(out_edges) > 1 else bo
+        for _, child in out_edges:
+            if child not in visited:
+                stack.append((child, child_bo))
+    return order
+
+
 class MorphoPyStatTemplate(dj.Computed):
     database = ""
     _zlim = None
@@ -452,7 +485,7 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
             z["mean_soma_exit_angle"] = None
 
         try:
-            z["max_branch_order"] = int(_safe_max(neurontree.get_branch_order().values(), default=0))
+            z["max_branch_order"] = int(_safe_max(_branch_order(neurontree).values(), default=0))
         except Exception as e:
             print(f"[morphopy] max_branch_order failed: {e}")
             z["max_branch_order"] = 0
