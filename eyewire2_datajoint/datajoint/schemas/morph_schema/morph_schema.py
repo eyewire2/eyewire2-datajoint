@@ -68,6 +68,8 @@ class SupervoxelFromCoord(tables.SupervoxelFromCoordTemplate):
 class SupervoxelLineage(tables.SupervoxelLineageTemplate):
     _client = cave_client
     _lineage_cache_csv = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/lineage/supervoxel_lineage_lookup.csv"
+    _lineage_max_age_days = 122  # ~4 months: keep the DB part table slim; the CSV cache keeps everything
+    _lineage_max_n = 10  # keep at most the 10 newest seg_ids per supervoxel (plus current root) in the DB
     tab_sv = SupervoxelFromCoord
 
     class Lineage(tables.SupervoxelLineageTemplate.Lineage):

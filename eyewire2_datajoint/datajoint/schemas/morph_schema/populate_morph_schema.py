@@ -130,15 +130,31 @@ def populate_json_annotations(restriction="ds=2"):
     JsonAnnots().populate(restriction, processes=10, display_progress=True, suppress_errors=False)
 
 
-def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None):
+def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None, max_age_days=None):
+    """Populate the supervoxel lineage table.
+
+    Only lineage nodes at least `max_age_days` old (default: SupervoxelLineage's
+    `_lineage_max_age_days`, ~4 months) are stored in the DB part table, keeping
+    it slim. The full lineage is always archived to the CSV cache, so nothing is
+    lost. Pass `max_age_days=None` here to inherit the table default, or an
+    explicit number of days to override it for this run.
+    """
     if date is None:
         import datetime
         date = datetime.datetime.now().strftime("%Y-%m-%d")
-        
+
+    # A single cutoff for the whole run (None -> each call uses the table default).
+    cutoff = None
+    if max_age_days is not None:
+        import datetime
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_age_days)
+
     SupervoxelFromCoord().sync_from_spreadsheet(ds=ds, spsh_id=spsh_id, spreadsheet_cell_tab=SpreadsheetCell)
-    SupervoxelLineage().populate_from_csv()
-    SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True)
-    SupervoxelLineage().update_lineage(f"fetched_at<'{date}'", verbose=1, display_progress=True)
+    SupervoxelLineage().populate_from_csv(cutoff=cutoff)
+    SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True,
+                                 make_kwargs=dict(cutoff=cutoff))
+    SupervoxelLineage().update_lineage(f"fetched_at<'{date}'", cutoff=cutoff,
+                                       verbose=1, display_progress=True)
 
 
 def populate_skel_params():
@@ -215,10 +231,10 @@ def populate_convex_hull():
 
 def populate_morphopy_stats():
     MorphoPyStat().populate(
-        processes=20, make_kwargs=dict(dry_run=False, timeit=False),
+        processes=10, make_kwargs=dict(dry_run=False, timeit=False),
         display_progress=True, suppress_errors=True)
     MorphoPyStatAxon().populate(
-        processes=20, make_kwargs=dict(dry_run=False, timeit=False),
+        processes=10, make_kwargs=dict(dry_run=False, timeit=False),
         display_progress=True, suppress_errors=True)
 
 
@@ -258,7 +274,7 @@ def populate_z_properties():
 
 
 def populate_sholl():
-    MorphoPySholl().populate(processes=20, suppress_errors=True, display_progress=True)
+    MorphoPySholl().populate(processes=5, suppress_errors=True, display_progress=True)
 
 
 # ============================================================
