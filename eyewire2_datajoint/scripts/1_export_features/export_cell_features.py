@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 
+from eyewire2_datajoint.datajoint.schemas.morph_schema.morph_schema import MorphoPyStat
 from eyewire2_datajoint.utils.dj_connect import connect
 from eyewire2_datajoint.utils.paths import resolve_data_dir, set_data_dir
 from eyewire2_datajoint.utils.script_logging import setup_logging
@@ -62,79 +63,122 @@ def _get_table(tabs, join_name, attr_name):
     return table
 
 
-def build_dataframe(tabs, cfg):
+def left_join(df, query, index_names, base_cols, label=None, verbose: bool = True):
+    right = query.to_pandas().reset_index()
+    if verbose:
+        logger.info(f"  {label or 'left join'}: {len(right)} rows")
+    keys = [c for c in right.columns if c in base_cols]
+    return df.reset_index().merge(right, on=keys, how='left').set_index(index_names)
+
+
+def build_dataframe(tabs, cfg, verbose=True):
+    def vprint(label, table):
+        if verbose:
+            logger.info(f"  {label}: {len(table)} rows")
+
     ds = cfg['dataset']['ds']
     spsh_ids = cfg['dataset']['spsh_ids']
     spsh_restriction = ' OR '.join(f"spsh_id={i}" for i in spsh_ids)
     joins = cfg.get('joins', {})
 
+    # SpreadsheetCell.cell is a nullable *secondary* attribute (not a primary key),
+    # so it cannot be natural-joined against tables where `cell` is a primary key
+    # (DataJoint raises a lineage error). Instead, fetch it to pandas, collapse to one
+    # row per cell, and merge on `cell` further down. Restrict to non-null cells first
+    # so the 18-digit segment IDs stay int64 rather than being coerced to lossy float64.
+    spreadsheet_cell = tabs.SpreadsheetCell & spsh_restriction & f"ds={ds}"
+    vprint("SpreadsheetCell (restricted)", spreadsheet_cell)
+
+    spsh_df = (spreadsheet_cell & 'cell IS NOT NULL').to_pandas()
+    spsh_index_names = list(spsh_df.index.names)
+    spsh_df = spsh_df.reset_index()
+    spsh_base_cols = set(spsh_df.columns)
+    # All spreadsheet `row` PKs that map to each cell, joined into one comma-separated string.
+    rows_per_cell = spsh_df.groupby('cell')['row'].apply(lambda s: ','.join(map(str, s)))
+    # Keep the first occurrence of each cell (drops duplicate segment IDs)...
+    spsh_df = spsh_df.set_index('cell')
+    spsh_df = spsh_df[~spsh_df.index.duplicated(keep='first')].copy()
+    # ...but preserve the full row list in a new `rows` column.
+    spsh_df['rows'] = rows_per_cell
+    spsh_df = spsh_df.reset_index()
+    if verbose:
+        logger.info(f"  SpreadsheetCell collapsed to {len(spsh_df)} unique cells")
+
+    if joins.get('json_annots'):
+        logger.debug("Left-joining JsonAnnots")
+        table = _get_table(tabs, 'json_annots', 'JsonAnnots') & spsh_restriction
+        spsh_df = left_join(spsh_df, table, spsh_index_names, spsh_base_cols, label="JsonAnnots")
+
+    vprint("Mesh", tabs.Mesh())
+    vprint("SkelFinal", tabs.SkelFinal())
+    
     base = (
-        (tabs.SpreadsheetCell & spsh_restriction & f"ds={ds}")
-        * tabs.MorphoPyStatAll
-        * tabs.Mesh().proj('mesh_file')
-        * tabs.SkelFinal().proj('skel_file', 'post_cellclass', 'post_has_soma')
-        * tabs.SkelFinal.Soma.proj(
-            'soma_x_um', 'soma_y_um', 'soma_z_um',
-            'soma_rad_a_um', 'soma_rad_b_um', 'soma_rad_c_um',
-        )
-    )
-    if joins.get('hits_edge'):
-        logger.debug("Joining HitsEdge")
-        base *= _get_table(tabs, 'hits_edge', 'HitsEdge')
-    if joins.get('ribbon_counts'):
-        logger.debug("Joining RibbonCounts")
-        base *= _get_table(tabs, 'ribbon_counts', 'RibbonCounts')
+        tabs.Mesh().proj('mesh_file')
+        * tabs.SkelFinal().proj('skel_file', 'post_has_soma', 'post_has_axon')
+        * tabs.SkelFinal.Soma.proj('soma_x_um', 'soma_y_um', 'soma_z_um', 'soma_rad_um')
+    ) & f"ds={ds}"
 
     logger.info(f"Base query rows: {len(base)}")
-    df = base.fetch(format='frame')
+    base_frame = base.to_pandas()
+    index_names = list(base_frame.index.names)
+
+    # Attach the collapsed spreadsheet on `cell` (+ `ds`); inner join keeps only cells
+    # that have both spreadsheet metadata and morphology, matching the old table join.
+    merge_keys = [c for c in ('cell', 'ds') if c in base_frame.index.names and c in spsh_df.columns]
+    df = base_frame.reset_index().merge(spsh_df, on=merge_keys, how='inner').set_index(index_names)
+    logger.info(f"Rows after spreadsheet merge: {len(df)}")
 
     base_cols = set(df.reset_index().columns)
-    index_names = list(df.index.names)
-
-    def left_join(df, query):
-        right = query.fetch(format='frame').reset_index()
-        keys = [c for c in right.columns if c in base_cols]
-        return df.reset_index().merge(right, on=keys, how='left').set_index(index_names)
 
     density_cfg = cfg.get('density', {})
     for i in density_cfg.get('polar_dens_ids', []):
         logger.debug(f"Left-joining DensityPolarMarginals for polar_dens_id={i}")
         q = (tabs.DensityPolarMarginals & dict(polar_dens_id=i)).proj(
             **{f"{k}_{i}": k for k in POLAR_DENS_KEYS})
-        df = left_join(df, q)
+        df = left_join(df, q, index_names, base_cols, label=f"DensityPolarMarginals[polar_dens_id={i}]")
 
     for i in density_cfg.get('z_percentile_polar_dens_ids', []):
         logger.debug(f"Left-joining PercentilesZmarg/LayerNameZmarg for polar_dens_id={i}")
         q = ((tabs.PercentilesZmarg * tabs.LayerNameZmarg()) & dict(polar_dens_id=i)).proj(
             **{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS})
-        df = left_join(df, q)
+        df = left_join(df, q, index_names, base_cols, label=f"PercentilesZmarg*LayerNameZmarg[polar_dens_id={i}]")
 
-    if joins.get('convex_hull_ipl'):
-        logger.debug("Left-joining ConvexHullIPL")
-        q = tabs.ConvexHullIPL().proj(**{f"ipl_{k}": k for k in HULL_KEYS})
-        df = left_join(df, q)
-    if joins.get('convex_hull'):
-        logger.debug("Left-joining ConvexHull")
-        q = tabs.ConvexHull().proj(**{k: k for k in HULL_KEYS})
-        df = left_join(df, q)
-
-    if joins.get('json_annots'):
-        logger.debug("Left-joining JsonAnnots")
-        table = _get_table(tabs, 'json_annots', 'JsonAnnots')
-        df = left_join(df, table & spsh_restriction)
+    if joins.get('morph_stats'):
+        logger.debug("Left-joining MorphoPyStat")
+        q = _get_table(tabs, 'morph_stats', 'MorphoPyStat')
+        df = left_join(df, q, index_names, base_cols, label="MorphoPyStat")
 
     if joins.get('axon_stats'):
         logger.debug("Left-joining MorphoPyStatAxon")
-        table = _get_table(tabs, 'axon_stats', 'MorphoPyStatAxon')
-        q = table().proj(**{f"axon_{k}": k for k in AXON_KEYS})
-        df = left_join(df, q)
+        q = _get_table(tabs, 'axon_stats', 'MorphoPyStatAxon')
+        df = left_join(df, q, index_names, base_cols, label="MorphoPyStatAxon")
+
+    if joins.get('convex_hull_ipl'):
+        logger.debug("Left-joining ConvexHullIPL")
+        q = _get_table(tabs, 'convex_hull_ipl', 'ConvexHullIPL').proj(
+            **{f"ipl_{k}": k for k in HULL_KEYS})
+        df = left_join(df, q, index_names, base_cols, label="ConvexHullIPL")
+    
+    if joins.get('convex_hull'):
+        logger.debug("Left-joining ConvexHull")
+        q = _get_table(tabs, 'convex_hull', 'ConvexHull').proj(
+            **{k: k for k in HULL_KEYS})
+        df = left_join(df, q, index_names, base_cols, label="ConvexHull")
 
     if joins.get('sholl'):
         logger.debug("Left-joining MorphoPySholl")
-        table = _get_table(tabs, 'sholl', 'MorphoPySholl')
-        df = left_join(df, table())
+        q = _get_table(tabs, 'sholl', 'MorphoPySholl')
+        df = left_join(df, q, index_names, base_cols, label="MorphoPySholl")
 
-    df['soma_rad_um'] = (df.soma_rad_a_um * df.soma_rad_b_um * df.soma_rad_c_um) ** (1. / 3.)
+    if joins.get('hits_edge'):
+        logger.debug("Joining HitsEdge")
+        q = _get_table(tabs, 'hits_edge', 'HitsEdge')
+        df = left_join(df, q, index_names, base_cols, label="HitsEdge")
+    
+    if joins.get('ribbon_counts'):
+        logger.debug("Joining RibbonCounts")
+        q = _get_table(tabs, 'ribbon_counts', 'RibbonCounts')
+        df = left_join(df, q, index_names, base_cols, label="RibbonCounts")
 
     logger.info(f"Final dataframe shape: {df.shape}")
     return df
@@ -158,7 +202,7 @@ def main(config_path, data_dir=None, no_save=False, verbose=False, log_file=None
     cfg = load_config(config_path)
     logger.debug(f"Config: {cfg}")
     tabs = connect(cfg)
-    df = build_dataframe(tabs, cfg)
+    df = build_dataframe(tabs, cfg, verbose=verbose)
     if no_save:
         logger.info("--no-save set, skipping pickle write")
     else:

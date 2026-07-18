@@ -7,19 +7,20 @@ connection:
 
 dataset:
   ds: 2
-  spsh_ids: [1, 10]
+  spsh_ids: [1]
 
 joins:
-  hits_edge: true
-  ribbon_counts: false      # not present in morph_schema
+  json_annots: true
+  morph_stats: true
+  axon_stats: true
   convex_hull: true
   convex_hull_ipl: true
-  json_annots: true
-  axon_stats: true
   sholl: true
+  hits_edge: true
+  ribbon_counts: false      # not present in morph_schema
 
 density:
-  polar_dens_ids: [1, 2, 3, 5]
+  polar_dens_ids: [1]
   # polar_dens_id values to also pull PercentilesZmarg/LayerNameZmarg for
   # (a subset of polar_dens_ids — only some density params have z-percentiles computed)
   z_percentile_polar_dens_ids: [1]
