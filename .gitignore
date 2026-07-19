@@ -1,6 +1,5 @@
 .idea
-data
-!data/README.md
+
 
 # Python-generated files
 __pycache__/
@@ -31,3 +30,8 @@ notebooks/dev-no-git
 *.mov
 *.avi
 *.pdf
+
+
+data
+!data/spreadsheets/*
+!data/README.md

@@ -1,23 +1,55 @@
 """
-Populate BC schema (DataJoint v2).
+Populate morph schema (DataJoint v2).
 
 Run as a script for a full pipeline run, or import and call individual
 functions as needed — each assumes its prerequisites are already populated.
+
+Pipeline steps run in order (see STEPS): dataset, spreadsheets, mesh,
+json_annotations, supervoxel_lineages, skel, cell_coords, sac_surface_warper,
+skel_final, hits_edge, convex_hull, morphopy_stats, polar_density,
+z_properties, sholl.
+
+CLI usage — run only a subset of steps, or run everything except a subset:
+
+        
+    uv run populate_bc_schema.py --only mesh skel
+    uv run populate_bc_schema.py --skip morphopy_stats polar_density sholl
+
+`--only` and `--skip` are mutually exclusive. With neither flag, all steps run.
+
+Interactive/script usage — call `main()` with the steps you want set to
+True and the rest to False (each defaults to True), or call the
+`populate_*` function for a single step directly. Either way you must call
+`setup()` first to load the DataJoint config and activate the schema:
+
+    from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import (
+        setup, main, populate_mesh,
+    )
+
+    setup()  # required before any populate_* call — loads dj.config, activates schema
+    populate_mesh()  # populate only meshes
+
+    # or, equivalently, restrict main() to a single step:
+    main(dataset=False, spreadsheets=False, mesh=True, json_annotations=False,
+         supervoxel_lineages=False, skel=False, cell_coords=False,
+         sac_surface_warper=False, skel_final=False, hits_edge=False,
+         convex_hull=False, morphopy_stats=False, polar_density=False,
+         z_properties=False, sholl=False)
+
+Note `main()` also calls `setup()` internally, so don't call `setup()` again
+if you're going through `main()`.
 """
 
 import getpass
 import os
 import warnings
-from datetime import date
 from pathlib import Path
 
 import datajoint as dj
 import numpy as np
 import pandas as pd
 import yaml
-from tqdm import tqdm
 
-from eyewire2_datajoint import utils
 from eyewire2_datajoint.datajoint.schemas.bc_schema.bc_schema import *
 
 # ============================================================
@@ -26,7 +58,7 @@ from eyewire2_datajoint.datajoint.schemas.bc_schema.bc_schema import *
 
 _CONFIG_FILE = Path(__file__).parent / "bc_schema_config.yaml"
 with open(_CONFIG_FILE) as _f:
-    _CONFIG = yaml.safe_load(_f)
+    CONFIG = yaml.safe_load(_f)
 
 
 def _parse_edge(spec):
@@ -42,96 +74,111 @@ def _parse_edge(spec):
     raise ValueError(f"Unknown edge specification: {spec}")
 
 
-# ============================================================
-# Static data
-# ============================================================
+EW2_MAIN_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_bcs/"
 
-BC_MASTER_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/BCs/"
-BC_MASTER_COL_DICT = dict(
-    cell_col="Latest SegID",
-    cell_fallback_col="Initial SegID",
-    nuc_col="SupervoxID",
-    link_col="Final Link",
-    status_col="Status (machine)",
-    status_alt_col="Include in Resource Paper",
-    cellclass_col="Cell Class",
-    cellclass_alt_col="Cell Class (machine)",
-    celltype_col="Cell Type",
-    celltype_alt_col="Final cluster (machine)",
-    soma_col="Soma or stem Coords",
-)
+_COL_FILE = Path(__file__).parent / "main_all_bcs_columns.yaml"
+with open(_COL_FILE) as _f:
+    MAIN_COL_DICT = yaml.safe_load(_f)
 
 
 # ============================================================
 # Helper functions
 # ============================================================
 
-def setup():
+def setup(schema_name = "ageuler_eyewire_ii_bc_v2", create_schema=True, create_tables=True):
     username = getpass.getuser()
-    config_file = f'{os.path.expanduser("~")}/datajoint/dj_{username}_conf.json'
+    config_file = f'{os.path.expanduser("~")}/datajoint/dj2_{username}_conf.json'
     assert os.path.isfile(config_file), f'Config file not found: {config_file}'
     dj.config.load(config_file)
-    schema_name = "ageuler_eyewire_ii_morph_bcs"
-    dj.config['schema_name'] = schema_name
-    print("schema_name:", schema_name)
+    dj.config['stores'] = {
+        'data':  {'protocol': 'file', 'location': '/gpfs01/berens/data/data/Eyewire2/'},
+    }
+    print("a schema_name:", schema_name)
     dj.conn()
-    bc_schema.activate(schema_name, create_schema=True, create_tables=True)
+    bc_schema.activate(schema_name, create_schema=create_schema, create_tables=create_tables)
+    return bc_schema
+
+
+def populate_dataset():
+    for d in CONFIG['datasets']:
+        Dataset().add1(ds=d['ds'], ds_name=d['ds_name'], ds_description=d.get('ds_description', ''))
 
 
 def populate_spreadsheets():
-    spsh_file = os.path.join(BC_MASTER_DIR, 'Eyewire II Proofread Cells Main List - All BCs 2026-05-30a.csv')
-    assert os.path.isfile(spsh_file), f'Spreadsheet not found: {spsh_file}'
-    df_master = pd.read_csv(spsh_file, dtype=str)
-    for k, v in BC_MASTER_COL_DICT.items():
-        assert v in df_master.columns, v
-    (Spreadsheet() & "ds=2 and spsh_id=1").delete()
-    Spreadsheet().add1(spsh_file=spsh_file, spsh_id=1, ds=2, is_file=True, col_dict=BC_MASTER_COL_DICT)
-    SpreadsheetCell().populate()
-    (Cell - SpreadsheetCell).delete()
-    Cell().insert(
-        [dict(cell=cell, ds=2) for cell in np.unique((SpreadsheetCell & "ds=2").fetch('cell'))],
-        skip_duplicates=True)
-    print(f"ds=2 cells: {len(Cell & 'ds=2')}")
-
-
-def populate_ribbon_counts():
-    spsh_file = (Spreadsheet() & "ds=2 and spsh_id=1").fetch1('spsh_file')
-    df_spsh = pd.read_csv(spsh_file, dtype=str)
-    df_ribbons = pd.DataFrame(index=df_spsh.index)
-    df_ribbons["ds"] = 2
-    df_ribbons["cell"] = pd.to_numeric(df_spsh["Latest SegID"], errors='coerce').astype('Int64')
-    df_ribbons["ribbon_count"] = df_spsh["ribbon_count"].apply(
-        lambda x: int(x) if str(x).isdigit() else 0)
-    df_ribbons["ribbon_ipl_count"] = df_spsh["ribbon_IPL_count"].apply(
-        lambda x: int(x) if str(x).isdigit() else 0)
-    df_ribbons = df_ribbons[df_ribbons["cell"].notna()].copy()
-    RibbonCounts().insert(df_ribbons, skip_duplicates=True)
-
+    pass
+    
 
 def populate_mesh():
-    Mesh().compress_existing(ds=2, verbose=True, n_workers=10)
+    # Compress existing meshes
+    Mesh().compress_existing(ds=1, verbose=True, n_workers=20)
+    Mesh().compress_existing(ds=2, verbose=True, n_workers=20)
+
+    # Add already downloaded meshes
+    Mesh().populate(make_kwargs=dict(verbose=False, download_missing=False), processes=30, display_progress=True)
+    
+    # Download missing meshes and populate
+    print(f'Downloading {len(Cell() - Mesh())} meshes and populating...')
+
+    Mesh().download_batches(verbose=True, batch_size=10)
     Mesh().populate(dict(ds=2), make_kwargs=dict(verbose=False, download_missing=True),
                     processes=1, display_progress=True, suppress_errors=True)
-    Mesh().download_batches(verbose=True, compress=True, batch_size=10)
-    Mesh().populate(dict(ds=2), make_kwargs=dict(verbose=False, download_missing=True),
-                    processes=1, display_progress=True, suppress_errors=True)
-    print('done mesh')
 
 
-def populate_skel():
-    for params in _CONFIG['skel_params']:
-        pid = params['skel_kws_id']
-        if len(SkelParams() & dict(skel_kws_id=pid)) == 0:
-            SkelParams().add1(skel_kws_id=pid, skel_kws=params['skel_kws'])
-    Skel().populate(
-        dict(skel_kws_id=0, ds=2), display_progress=True, suppress_errors=True,
-        make_kwargs=dict(exists='accept', verbose=False, expect_soma=False),
-        processes=5)
-    print('done skeletonize')
+def populate_json_annotations(restriction="ds=2"):
+    JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
+                     display_progress=True, suppress_errors=True)
+    JsonAnnots().populate(restriction, processes=10, display_progress=True, suppress_errors=False)
+
+
+def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None, max_age_days=None):
+    """Populate the supervoxel lineage table.
+
+    Only lineage nodes at least `max_age_days` old (default: SupervoxelLineage's
+    `_lineage_max_age_days`, ~4 months) are stored in the DB part table, keeping
+    it slim. The full lineage is always archived to the CSV cache, so nothing is
+    lost. Pass `max_age_days=None` here to inherit the table default, or an
+    explicit number of days to override it for this run.
+    """
+    if date is None:
+        import datetime
+        date = datetime.datetime.now().strftime("%Y-%m-%d")
+
+    # A single cutoff for the whole run (None -> each call uses the table default).
+    cutoff = None
+    if max_age_days is not None:
+        import datetime
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_age_days)
+
+    SupervoxelFromCoord().sync_from_spreadsheet(ds=ds, spsh_id=spsh_id, spreadsheet_cell_tab=SpreadsheetCell)
+
+    SupervoxelLineage().export_csv()
+    SupervoxelLineage().prune_lineage(cutoff=cutoff, prompt=False, dry_run=False)
+    SupervoxelLineage().populate_from_csv(cutoff=cutoff)
+    SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True,
+                                 make_kwargs=dict(cutoff=cutoff))
+    SupervoxelLineage().update_lineage(f"fetched_at<'{date}'", cutoff=cutoff,
+                                       verbose=1, display_progress=True)
+
+
+def populate_skel_params():
+    for skel_params_i in CONFIG['skel_params']:
+        if len(SkelParams() & f"skel_kws_id={skel_params_i['skel_kws_id']}") == 0:
+            SkelParams().add1(skel_kws_id=skel_params_i['skel_kws_id'], skel_kws=skel_params_i['skel_kws'])
+
+
+def populate_skel(exists='accept'):
+    ds_list = Spreadsheet().fetch('ds')
+    for ds in ds_list:
+        print('#'*60, f'\nSkeletonize {ds=}', '\n' + '#'*60)
+        Skel().populate(
+            f"ds={ds}",
+            display_progress=True, suppress_errors=True,
+            make_kwargs=dict(exists=exists, verbose=False, expect_soma=(ds==2)),
+            processes=5)
 
 
 def populate_sac_surface_warper():
-    for s in _CONFIG['sac_surfaces']:
+    for s in CONFIG['sac_surfaces']:
         key = dict(surface_id=s['surface_id'], ds=s['ds'])
         if len(SACSurface() & key) == 0:
             SACSurface().add1(
@@ -139,78 +186,77 @@ def populate_sac_surface_warper():
                 surface_path=s['surface_path'],
                 global_map_path=s['global_map_path'],
             )
-    for w in _CONFIG['warpers']:
+    for w in CONFIG['warpers']:
         key = dict(surface_id=w['surface_id'], ds=w['ds'], warper_id=w['warper_id'])
         if len(Warper() & key) == 0:
             Warper().add1(**key, warper_kws=w['warper_kws'])
 
 
-def populate_skel_final():
-    SkelFinal().populate(
-        display_progress=True, processes=10, suppress_errors=True,
-        make_kwargs=dict(cellclass='BC', exists='accept', verbose=False))
-    print(f"SkelFinal with skel_file IS NULL: {len(SkelFinal() & 'skel_file IS NULL')}")
+def populate_skel_final(exists='overwrite'):
+    ds_list = Spreadsheet().fetch('ds')
+    for ds in ds_list:
+        print('#'*60, f'\n{ds=}', '\n' + '#'*60)
+        SkelFinal().populate(
+            f"ds={ds}",
+            display_progress=True, suppress_errors=True,
+            make_kwargs=dict(exists=exists, verbose=False),
+            processes=5)
 
 
-def populate_hits_edge():
-    HitsEdge().populate(processes=20, display_progress=True)
-
+def populate_cell_coords():
+    CellCoord().populate(
+        (SpreadsheetCell() & "ds=2 and spsh_id=1 and (soma_annot_x_um IS NULL) and (status_alt='Include' OR status_alt IS NULL)").proj(),
+        processes=1, make_kwargs=dict(verbose=False), display_progress=True, suppress_errors=True)
+    spsh_file = (Spreadsheet() & "ds=2 AND spsh_id=1").fetch1('spsh_file')
+    df_spreadsheet = pd.read_csv(spsh_file, dtype=str)
+    cells_wo_coord = df_spreadsheet[
+        df_spreadsheet['Soma Coords'].isnull()
+        & df_spreadsheet['Latest SegID'].isnull()
+        & df_spreadsheet['Proofread SegID'].notnull()
+    ]['Proofread SegID'].values
+    CellCoord().populate(
+        [f"cell={int(cell)}" for cell in cells_wo_coord],
+        processes=1, make_kwargs=dict(verbose=False), display_progress=True, suppress_errors=True)
+    
 
 def populate_convex_hull():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        ConvexHullIPL().populate(processes=20, display_progress=True, suppress_errors=True)
+        ConvexHull().populate(processes=20, display_progress=True, suppress_errors=True)
 
 
 def populate_morphopy_stats():
-    MorphoPyStatAll().populate(
-        processes=20, make_kwargs=dict(dry_run=False, timeit=False),
+    MorphoPyStat().populate(
+        processes=10, make_kwargs=dict(dry_run=False, timeit=False),
         display_progress=True, suppress_errors=True)
-
-
+    
 def populate_polar_density():
-    for cfg in _CONFIG['density_polar_params']:
+    for cfg in CONFIG['density_polar_params']:
         pid = cfg['polar_dens_id']
         if len(DensityPolarParams() & dict(polar_dens_id=pid)) == 0:
+            polar_dens_kws = dict(cfg['polar_dens_kws'])
+            if 'ntypes' in polar_dens_kws:
+                polar_dens_kws['ntypes'] = tuple(polar_dens_kws['ntypes'])
             DensityPolarParams().add1(
                 polar_dens_id=pid,
                 r_edges=_parse_edge(cfg['r_edges']),
                 t_edges=_parse_edge(cfg['t_edges']),
                 z_edges=_parse_edge(cfg['z_edges']),
-                polar_dens_kws=cfg['polar_dens_kws'],
+                polar_dens_kws=polar_dens_kws,
             )
         pop_cfg = cfg.get('populate', {})
         populate_args = [pop_cfg.get('restriction', f'polar_dens_id={pid}')]
+        if 'extra_restriction' in pop_cfg:
+            er = pop_cfg['extra_restriction']
+            populate_args.append(globals()[er['table']] & er['condition'])
         kws = dict(
             display_progress=True,
             processes=pop_cfg.get('processes', 10),
-            suppress_errors=False,
+            suppress_errors=True,
         )
-        if 'limit' in pop_cfg:
-            kws['limit'] = pop_cfg['limit']
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             DensityPolarMarginals().populate(*populate_args, **kws)
-
-
-def populate_z_properties():
-    z_restriction = "ds=2 and (polar_dens_id=1 OR polar_dens_id=4)"
-    PercentilesZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=False)
-    LayerNameZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=False)
-
-
-def populate_supervoxel_lineages():
-    files = sorted(
-        f for f in os.listdir(BC_MASTER_DIR)
-        if f.startswith('Eyewire II Proofread Cells') and f.endswith('.csv'))
-    latest_file = files[-1]
-    df_bcs = pd.read_csv(os.path.join(BC_MASTER_DIR, latest_file), dtype=str)
-    SupervoxelList().insert(
-        [dict(super_vox_id=int(sid)) for sid in df_bcs['SupervoxID'].values
-         if str(sid).isdigit() and int(sid) > 0],
-        skip_duplicates=True)
-    SupervoxelLineage().populate(display_progress=True, processes=5)
-    SupervoxelLineage().update_lineage(f"fetched_at<'{date.today()}'", verbose=1, display_progress=True)
 
 
 # ============================================================
@@ -218,64 +264,64 @@ def populate_supervoxel_lineages():
 # ============================================================
 
 STEPS = [
+    'dataset',
     'spreadsheets',
-    'ribbon_counts',
     'mesh',
+    'json_annotations',
+    'supervoxel_lineages',
     'skel',
+    'cell_coords',
     'sac_surface_warper',
     'skel_final',
-    'hits_edge',
     'convex_hull',
     'morphopy_stats',
     'polar_density',
-    'z_properties',
-    'supervoxel_lineages',
 ]
 
 _STEP_FN = {
-    'spreadsheets':        populate_spreadsheets,
-    'ribbon_counts':       populate_ribbon_counts,
-    'mesh':                populate_mesh,
-    'skel':                populate_skel,
-    'sac_surface_warper':  populate_sac_surface_warper,
-    'skel_final':          populate_skel_final,
-    'hits_edge':           populate_hits_edge,
-    'convex_hull':         populate_convex_hull,
-    'morphopy_stats':      populate_morphopy_stats,
-    'polar_density':       populate_polar_density,
-    'z_properties':        populate_z_properties,
-    'supervoxel_lineages': populate_supervoxel_lineages,
+    'dataset':            populate_dataset,
+    'spreadsheets':       populate_spreadsheets,
+    'mesh':               populate_mesh,
+    'json_annotations':   populate_json_annotations,
+    'supervoxel_lineages':populate_supervoxel_lineages,
+    'skel':               populate_skel,
+    'cell_coords':        populate_cell_coords,
+    'sac_surface_warper': populate_sac_surface_warper,
+    'skel_final':         populate_skel_final,
+    'convex_hull':        populate_convex_hull,
+    'morphopy_stats':     populate_morphopy_stats,
+    'polar_density':      populate_polar_density,
 }
 
 
 def main(
+    dataset=True,
     spreadsheets=True,
-    ribbon_counts=True,
     mesh=True,
+    json_annotations=True,
+    supervoxel_lineages=True,
     skel=True,
+    cell_coords=True,
     sac_surface_warper=True,
     skel_final=True,
-    hits_edge=True,
     convex_hull=True,
     morphopy_stats=True,
     polar_density=True,
-    z_properties=True,
-    supervoxel_lineages=True,
 ):
     setup()
     flags = dict(
+        dataset=dataset,
         spreadsheets=spreadsheets,
-        ribbon_counts=ribbon_counts,
         mesh=mesh,
+        json_annotations=json_annotations,
+        supervoxel_lineages=supervoxel_lineages,
         skel=skel,
+        cell_coords=cell_coords,
         sac_surface_warper=sac_surface_warper,
         skel_final=skel_final,
-        hits_edge=hits_edge,
         convex_hull=convex_hull,
         morphopy_stats=morphopy_stats,
-        polar_density=polar_density,
-        z_properties=z_properties,
-        supervoxel_lineages=supervoxel_lineages,
+        polar_density=polar_density
     )
     for step in STEPS:
         if flags[step]:
@@ -285,7 +331,7 @@ def main(
 
 if __name__ == '__main__':
     import argparse
-    parser = argparse.ArgumentParser(description='Populate BC schema.')
+    parser = argparse.ArgumentParser(description='Populate morph schema.')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--skip', nargs='+', metavar='STEP', choices=STEPS, default=[],
                        help='Steps to skip (space-separated).')
