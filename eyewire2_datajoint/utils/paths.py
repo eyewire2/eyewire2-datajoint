@@ -33,6 +33,24 @@ def resolve_data_dir(subpath) -> Path:
     return subpath if subpath.is_absolute() else DATA_DIR / subpath
 
 
+def resolve_io_dir(cfg_section, dir_key='dir') -> Path:
+    """Resolve an input/output directory from a script's config section.
+
+    If the section defines a `root`, the directory is ``root / cfg[dir_key]``
+    (an absolute location such as a fileserver export root). Otherwise it falls
+    back to resolve_data_dir(), i.e. the repo-root ``data/`` folder, overridable
+    via set_data_dir() / a `--data-dir` CLI flag.
+
+    `dir_key` selects which key inside the section holds the subdirectory name
+    (e.g. 'all_cells_dir' for sections that reference several directories).
+    """
+    subdir = cfg_section[dir_key]
+    root = cfg_section.get('root')
+    if root:
+        return Path(root) / subdir
+    return resolve_data_dir(subdir)
+
+
 def print_tree(startpath, prefix=""):
     """Recursively prints a tree structure starting from startpath."""
     entries = sorted(os.listdir(startpath))

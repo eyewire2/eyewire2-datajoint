@@ -19,46 +19,21 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import skfda.representation.basis
-import yaml
 
-from eyewire2_datajoint.utils.classifier import predict_top_classes, train_random_forest
+from eyewire2_datajoint.utils.classifier import make_basis, predict_top_classes, train_random_forest
 from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_predictions
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
 from eyewire2_datajoint.utils.dj_connect import connect
 from eyewire2_datajoint.utils.features import bimodality_coefficient_pdf
-from eyewire2_datajoint.utils.paths import resolve_data_dir, set_data_dir
+from eyewire2_datajoint.utils.io import latest_pickle, load_config
+from eyewire2_datajoint.utils.paths import resolve_io_dir, set_data_dir
 from eyewire2_datajoint.utils.script_logging import setup_logging
 
 logger = logging.getLogger(__name__)
 
-BASIS_TYPES = {
-    'bspline': skfda.representation.basis.BSplineBasis,
-    'fourier': skfda.representation.basis.FourierBasis,
-}
-
-
-def load_config(config_path):
-    with open(config_path) as f:
-        return yaml.safe_load(f)
-
-
-def _latest_pickle(directory):
-    directory = resolve_data_dir(directory)
-    files = sorted(p for p in directory.iterdir() if p.suffix == '.pickle')
-    if not files:
-        raise FileNotFoundError(f"No .pickle files found in {directory}")
-    return files[-1]
-
-
-def _make_basis(spec):
-    if spec is None:
-        return None
-    return BASIS_TYPES[spec['type']](n_basis=spec['n_basis'])
-
 
 def load_data(cfg):
-    path = _latest_pickle(cfg['input']['dir'])
+    path = latest_pickle(resolve_io_dir(cfg['input']))
     logger.info(f"Loading {path}")
     df = pd.read_pickle(path)
     drop_prefixes = tuple(cfg['input'].get('drop_prefixes', []))
@@ -110,10 +85,10 @@ def engineer_features(df, cfg):
     df, feat_cols_raw, feat_cols_norm = compute_combined_features(
         df,
         polar_dens_id=polar_dens_id,
-        rad_basis=_make_basis(feat_cfg.get('rad_basis')),
-        theta_basis=_make_basis(feat_cfg.get('theta_basis')),
-        z_basis=_make_basis(feat_cfg.get('z_basis')),
-        z_2d_basis=_make_basis(feat_cfg.get('z_2d_basis')),
+        rad_basis=make_basis(feat_cfg.get('rad_basis')),
+        theta_basis=make_basis(feat_cfg.get('theta_basis')),
+        z_basis=make_basis(feat_cfg.get('z_basis')),
+        z_2d_basis=make_basis(feat_cfg.get('z_2d_basis')),
         n_r=feat_cfg['n_r'], n_t=feat_cfg['n_t'], n_z=feat_cfg['n_z'],
         n_rt_res=feat_cfg.get('n_rt_res', 0),
         n_rz_res=feat_cfg.get('n_rz_res', 0),
@@ -176,7 +151,7 @@ def train_and_predict(df, feat_cols_norm, cfg):
 
 def save_outputs(df, feat_cols_norm, cfg):
     out_cfg = cfg['output']
-    out_dir = resolve_data_dir(out_cfg['dir'])
+    out_dir = resolve_io_dir(out_cfg)
     out_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().replace(minute=0, second=0, microsecond=0).strftime('%Y-%m-%d-%Hh')
 

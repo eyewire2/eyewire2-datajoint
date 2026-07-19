@@ -8,6 +8,7 @@ from typing import List, Set
 
 import numpy as np
 import pandas as pd
+import yaml
 from trimesh import Trimesh
 
 import skeliner as sk
@@ -15,6 +16,26 @@ from skeliner.post import _refresh_igraph, _rebuild_keep_subset
 
 from eyewire2_datajoint.utils.skel import get_skel_center
 from morphopy.neurontree.NeuronTree import NeuronTree
+
+
+def load_config(config_path):
+    """Load a YAML config file into a dict."""
+    with open(config_path) as f:
+        return yaml.safe_load(f)
+
+
+def latest_pickle(directory) -> Path:
+    """Return the most recent .pickle file in *directory*.
+
+    Export filenames embed an hour-resolution timestamp, so the lexicographically
+    last file is the newest one. Raises FileNotFoundError if the directory holds
+    no pickles.
+    """
+    directory = Path(directory)
+    files = sorted(p for p in directory.iterdir() if p.suffix == '.pickle')
+    if not files:
+        raise FileNotFoundError(f"No .pickle files found in {directory}")
+    return files[-1]
 
 
 def _bfs_parents(edges: np.ndarray, n_nodes: int, *, root: int = 0) -> List[int]:

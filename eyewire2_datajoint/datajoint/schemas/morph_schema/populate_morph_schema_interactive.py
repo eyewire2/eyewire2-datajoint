@@ -388,6 +388,9 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema imp
 # %%
 (MorphoPyStat() & "ds=2").plot1()
 
+# %%
+(MorphoPyStatAxon() & "ds=2").plot1()
+
 # %% [markdown]
 # ## Density
 
@@ -436,76 +439,7 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema imp
 populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-05-08")
 
 # %%
-SupervoxelLineage().export_csv()
-
-# %%
-SupervoxelLineage().prune_lineage(dry_run=False)
-
-# %%
-import os
-import pandas as pd
-
-path = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/lineage/coords_to_supervoxel_lookup.csv"
-
-CANON  = ['seg_vox_x', 'seg_vox_y', 'seg_vox_z', 'super_vox_id', 'error_msg']
-SV_MIN = 10_000_000  # supervoxel IDs are ~1e16; voxel coords are < ~1e5
-
-def norm(parts):
-    parts = [p.strip() for p in parts]
-    first = parts[0]
-    is_old = first.lstrip("-").isdigit() and int(first) >= SV_MIN
-    if is_old:
-        # legacy layout: super_vox_id, seg_vox_x, seg_vox_y, seg_vox_z
-        sv, x, y, z = parts[0], parts[1], parts[2], parts[3]
-        err = ""
-    else:
-        # current layout: seg_vox_x, seg_vox_y, seg_vox_z, super_vox_id, error_msg...
-        x, y, z = parts[0], parts[1], parts[2]
-        sv  = parts[3] if len(parts) > 3 else ""
-        err = ",".join(parts[4:]) if len(parts) > 4 else ""  # error_msg may contain commas
-    return [x, y, z, sv, err]
-
-fixed = []
-with open(path) as f:
-    next(f)  # discard the stale 4-column header
-    for line in f:
-        line = line.rstrip("\n")
-        if line.strip():
-            fixed.append(norm(line.split(",")))
-
-df = pd.DataFrame(fixed, columns=CANON).replace("", pd.NA)
-df['seg_vox_x']    = df['seg_vox_x'].astype('int64')
-df['seg_vox_y']    = df['seg_vox_y'].astype('int64')
-df['seg_vox_z']    = df['seg_vox_z'].astype('int64')
-df['super_vox_id'] = df['super_vox_id'].astype('Int64')  # nullable
-
-before = len(df)
-# a coord may appear in both sections; keep the newer (appended) entry
-df = df.drop_duplicates(subset=['seg_vox_x', 'seg_vox_y', 'seg_vox_z'], keep='last')
-
-os.replace(path, path + ".bak")           # back up the original first
-df.to_csv(path, index=False)
-print(f"repaired: {before} rows -> {len(df)} unique; backup at {path}.bak")
-
-
-# %%
-path = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/lineage/coords_to_supervoxel_lookup.csv"
-#path = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/lineage/supervoxel_lineage_lookup.csv"
-
-pd.read_csv(path, on_bad_lines="warn")
-
-with open(path) as f:
-    for i, line in enumerate(f, start=1):
-        if 111370 <= i <= 111375:
-            print(i, repr(line))
-
-# %%
-with open(path) as f:
-    for _ in range(5):
-        print(repr(next(f)))
-
-# %%
-sns.countplot(np.vectorize(lambda x: x.date())(SupervoxelLineage().to_arrays('fetched_at')))
+SupervoxelLineage()
 
 # %%
 #populate_cell_coords()
@@ -517,5 +451,9 @@ sns.countplot(np.vectorize(lambda x: x.date())(SupervoxelLineage().to_arrays('fe
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_hits_edge
 
 populate_hits_edge()
+
+# %%
+
+HitsEdge()
 
 # %%

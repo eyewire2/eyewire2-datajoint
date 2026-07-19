@@ -150,6 +150,9 @@ def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None, max_age_days=None):
         cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_age_days)
 
     SupervoxelFromCoord().sync_from_spreadsheet(ds=ds, spsh_id=spsh_id, spreadsheet_cell_tab=SpreadsheetCell)
+
+    SupervoxelLineage().export_csv()
+    SupervoxelLineage().prune_lineage(cutoff=cutoff, prompt=False, dry_run=False)
     SupervoxelLineage().populate_from_csv(cutoff=cutoff)
     SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True,
                                  make_kwargs=dict(cutoff=cutoff))

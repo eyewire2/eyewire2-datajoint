@@ -3,12 +3,25 @@ import time
 import numpy as np
 import pandas as pd
 import seaborn as sns
+import skfda.representation.basis
 from matplotlib import pyplot as plt
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.frozen import FrozenEstimator
 from sklearn.metrics import accuracy_score, confusion_matrix
 from sklearn.model_selection import StratifiedShuffleSplit
+
+BASIS_TYPES = {
+    'bspline': skfda.representation.basis.BSplineBasis,
+    'fourier': skfda.representation.basis.FourierBasis,
+}
+
+
+def make_basis(spec):
+    """Build an skfda basis from a ``{type, n_basis}`` config spec (or None)."""
+    if spec is None:
+        return None
+    return BASIS_TYPES[spec['type']](n_basis=spec['n_basis'])
 
 
 def custom_train_test_split(y, indexes=None, test_size=0.2, random_state=42):

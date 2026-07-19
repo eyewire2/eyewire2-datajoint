@@ -3,7 +3,9 @@
 # Writes to bc_schema (not morph_schema) — BC celltype labels live there.
 
 input:
-  dir: all_neurons   # resolved against the repo-root data/ directory
+  # If `root` is set, dirs resolve to `root/<dir>`; otherwise against the repo-root data/ directory.
+  root: /gpfs01/berens/data/data/Eyewire2/database-exports/
+  dir: all_neurons
   drop_prefixes: ["ALLemb_"]
 
 # Cells that are obviously mislabeled in the spreadsheet — manual corrections.
@@ -78,7 +80,8 @@ classifier:
   ignore_types_extra: []
 
 output:
-  dir: bcs   # resolved against the repo-root data/ directory
+  root: /gpfs01/berens/data/data/Eyewire2/database-exports/
+  dir: bcs
   filename_template: "df_bcs_{timestamp}.pickle"
   feat_names_filename_template: "df_bcs_feat_names_{timestamp}.csv"
 

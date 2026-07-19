@@ -17,11 +17,10 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-import yaml
-
 from eyewire2_datajoint.datajoint.schemas.morph_schema.morph_schema import MorphoPyStat
 from eyewire2_datajoint.utils.dj_connect import connect
-from eyewire2_datajoint.utils.paths import resolve_data_dir, set_data_dir
+from eyewire2_datajoint.utils.io import load_config
+from eyewire2_datajoint.utils.paths import resolve_io_dir
 from eyewire2_datajoint.utils.script_logging import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -46,11 +45,6 @@ AXON_KEYS = [
     'path_angle_median', 'path_angle_mean', 'path_angle_std', 'path_angle_q5', 'path_angle_q95',
     'max_path_dist_to_soma',
 ]
-
-
-def load_config(config_path):
-    with open(config_path) as f:
-        return yaml.safe_load(f)
 
 
 def _get_table(tabs, join_name, attr_name):
@@ -186,7 +180,7 @@ def build_dataframe(tabs, cfg, verbose=True):
 
 def save_dataframe(df, cfg):
     out_cfg = cfg['output']
-    out_dir = resolve_data_dir(out_cfg['dir'])
+    out_dir = resolve_io_dir(out_cfg)
     out_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().replace(minute=0, second=0, microsecond=0).strftime('%Y-%m-%d-%Hh')
     out_path = out_dir / out_cfg['filename_template'].format(timestamp=timestamp)
@@ -195,10 +189,8 @@ def save_dataframe(df, cfg):
     return out_path
 
 
-def main(config_path, data_dir=None, no_save=False, verbose=False, log_file=None):
+def main(config_path, no_save=False, verbose=False, log_file=None):
     setup_logging(verbose=verbose, log_file=log_file)
-    if data_dir:
-        set_data_dir(data_dir)
     cfg = load_config(config_path)
     logger.debug(f"Config: {cfg}")
     tabs = connect(cfg)
@@ -218,11 +210,6 @@ if __name__ == '__main__':
         help='Path to export config YAML file.',
     )
     parser.add_argument(
-        '--data-dir',
-        default=None,
-        help='Override the base data directory (default: repo-root data/ folder).',
-    )
-    parser.add_argument(
         '--no-save',
         action='store_true',
         help='Skip writing the output pickle (dry run).',
@@ -238,4 +225,4 @@ if __name__ == '__main__':
         help='Also write logs to this file, in addition to the console.',
     )
     args = parser.parse_args()
-    main(args.config, args.data_dir, args.no_save, args.verbose, args.log_file)
+    main(args.config, args.no_save, args.verbose, args.log_file)

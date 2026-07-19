@@ -24,5 +24,6 @@ density:
   z_percentile_polar_dens_ids: [1, 4]
 
 output:
-  dir: all_bcs   # resolved against the repo-root data/ directory
+  root: /gpfs01/berens/data/data/Eyewire2/database-exports/
+  dir: all_bcs
   filename_template: "df_all_bcs_{timestamp}.pickle"
