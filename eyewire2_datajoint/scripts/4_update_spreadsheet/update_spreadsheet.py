@@ -12,7 +12,11 @@ Pipeline:
     3. Fill in missing Nuc/Soma SupervoxID by looking up the current supervoxel at the
        recorded voxel coordinates. Existing values that disagree with the database are
        left untouched and reported in a warning, not overwritten.
-    4. Update the "NEW Cell Type/Class (machine)" classifier prediction columns from the
+    4. Update "NEW Latest SegID"/"NEW Latest NucID" from the current lineage root
+       (SupervoxelLineage.current_root) of the recorded Soma/Nuc supervoxel -- proofreading
+       merges/splits keep changing which root id a supervoxel currently belongs to. Rows
+       without a resolved supervoxel keep their original Latest SegID/NucID value.
+    5. Update the "NEW Cell Type/Class (machine)" classifier prediction columns from the
        latest CellType/CellClass classifier run. `clear_missing_predictions` controls
        what happens to cells with no current prediction: leave the existing value in
        place (default) or blank it out.
@@ -176,6 +180,36 @@ def fill_missing_supervoxels(df_main, SupervoxelFromCoord):
     return df_main
 
 
+def fill_update_latest_ids(df_main, SupervoxelLineage):
+    """Step 4: update "NEW Latest SegID"/"NEW Latest NucID" from the current lineage
+    root of the recorded Soma/Nuc supervoxel. Rows with no resolved supervoxel keep
+    their original Latest SegID/NucID value."""
+    logger.info("Step 4: updating latest seg/nuc ids from supervoxel lineage")
+
+    # super_vox_id is SupervoxelLineage's primary key and current_root is a required
+    # (non-nullable) attribute, so this fetch can't hit the nullable-int float64
+    # coercion that Steps 1/3 have to guard against.
+    df_lineage = SupervoxelLineage().to_pandas()
+    df_lineage.index = df_lineage.index.astype(str)
+    current_root = df_lineage['current_root'].astype(str)
+
+    for sv_col, latest_col in [
+        ('NEW Soma SupervoxID', 'Latest SegID'),
+        ('NEW Nuc SupervoxID', 'Latest NucID'),
+    ]:
+        new_col = f'NEW {latest_col}'
+        df_main[new_col] = df_main[latest_col].copy() if latest_col in df_main.columns else pd.NA
+
+        row_to_sv = {
+            i: str(v) for i, v in df_main[sv_col].items()
+            if pd.notna(v) and str(v).strip() not in ('', 'nan', 'None')
+        }
+        n = spsh_utils.sync_column_from_lookup(df_main, row_to_sv, current_root, new_col, clear_missing=False)
+        logger.info(f"{new_col}: wrote {n} rows")
+
+    return df_main
+
+
 def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier):
     type_ids, type_names = CellTypeClassifier().to_arrays('classifier_id', 'classifier_name')
     type_classifier_id = int(type_ids[np.argsort(type_names)[-1]])
@@ -189,8 +223,8 @@ def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier):
 
 def update_classifier_predictions(df_main, row_cell, CellType, CellClass,
                                    type_classifier_id, class_classifier_id, clear_missing=False):
-    """Step 4: update the machine-prediction columns from the latest classifier run."""
-    logger.info("Step 4: updating classifier predictions")
+    """Step 5: update the machine-prediction columns from the latest classifier run."""
+    logger.info("Step 5: updating classifier predictions")
 
     row_to_cell_str = {i: str(c) for i, c in row_cell.items()}
 
@@ -245,6 +279,7 @@ def main(config_path, clear_missing_predictions=None, verbose=False, log_file=No
         df_main, tabs.SpreadsheetCell, spsh_id=spsh_id, ds=ds, expect_nuc=expect_nuc, row_col=row_col)
     df_main = fill_missing_coords(df_main, row_cell, tabs.CellCoord)
     df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord)
+    df_main = fill_update_latest_ids(df_main, tabs.SupervoxelLineage)
 
     type_classifier_id, class_classifier_id = get_latest_classifier_ids(
         tabs.CellTypeClassifier, tabs.CellClassClassifier)
