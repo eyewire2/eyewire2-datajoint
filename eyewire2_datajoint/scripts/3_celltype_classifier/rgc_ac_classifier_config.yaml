@@ -1,13 +1,10 @@
-# Config for rgc_ac_classifier.py — trains RGC/AC celltype classifier.
+# Config for celltype_classifier.py — trains RGC/AC celltype classifier.
 # Reads the "all_neurons" pickle produced by cellclass_classifier.py.
 
 input:
   # If `root` is set, dirs resolve to `root/<dir>`; otherwise against the repo-root data/ directory.
   root: /gpfs01/berens/data/data/Eyewire2/database-exports/
   dir: all_neurons
-  # drop leftover engineered-feature columns from the previous pipeline stage
-  # before re-deriving new ones (compute_combined_features re-drops columns
-  # with the *current* prefix automatically, but this covers a differing prefix too)
   drop_prefixes: ["ALLemb_"]
 
 # Cells that are obviously mislabeled in the spreadsheet — manual corrections.
@@ -97,12 +94,14 @@ mislabel_overrides:
     - 720575940563667558
 
 filters:
+  cellclasses: ["AC", "RGC"]
   high_conf_thresh: 0.75
   not_strongly_against_thresh: 0.25
   fillna_zero: ["n_true_end", "n_cant_fix", "n_hits_edge", "axon_total_length", "axon_branch_points"]
 
 features:
-  polar_dens_id: 2
+  add_bimodality_features: true
+  polar_dens_id: 1
   rad_basis: {type: bspline, n_basis: 7}
   theta_basis: {type: fourier, n_basis: 6}
   z_basis: {type: bspline, n_basis: 22}
@@ -114,11 +113,11 @@ features:
   n_rz_res: 3
   n_tz_res: 3
   log_scale_vars:
-    - total_length_2
+    - total_length_1
     - tips
     - branch_points
-    - ipl_hull_diameter
-    - ipl_hull_perimeter
+    - hull_diameter
+    - hull_perimeter
     - tortuosity_mean
     - tortuosity_median
     - tortuosity_std
@@ -132,12 +131,12 @@ features:
     - axon_total_length
     - axon_branch_points
   add_features:
-    - log_total_length_2
+    - log_total_length_1
     - soma_z_um
     - log_tips
     - log_branch_points
-    - log_ipl_hull_diameter
-    - log_ipl_hull_perimeter
+    - log_hull_diameter
+    - log_hull_perimeter
     - log_median_intermediate_segment_pl
     - log_median_terminal_segment_pl
     - log_tortuosity_median
@@ -164,7 +163,7 @@ features:
     - log_axon_branch_points
   clip_range_pc: [-20, 20]
   clip_range_scalar: [-20, 20]
-  prefix: "ALLemb_"
+  prefix: "GAemb_"
 
 classifier:
   target_col: celltype
@@ -192,7 +191,7 @@ classifier:
 
 output:
   root: /gpfs01/berens/data/data/Eyewire2/database-exports/
-  dir: rgcs_and_acs
+  dir: clf_rgcs_and_acs
   filename_template: "df_rgcs_and_acs_{timestamp}.pickle"
   feat_names_filename_template: "df_rgcs_and_acs_feat_names_{timestamp}.csv"
 

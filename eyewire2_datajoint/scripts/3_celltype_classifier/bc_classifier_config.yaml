@@ -1,4 +1,4 @@
-# Config for bc_classifier.py — trains BC celltype classifier.
+# Config for celltype_classifier.py — trains BC celltype classifier.
 # Reads the "all_neurons" pickle produced by cellclass_classifier.py.
 # Writes to bc_schema (not morph_schema) — BC celltype labels live there.
 
@@ -15,6 +15,7 @@ mislabel_overrides:
   Fragment: []
 
 filters:
+  cellclasses: ["BC"]
   high_conf_thresh: 0.75
   not_strongly_against_thresh: 0.25
   ribbon_ipl_count_min: 35
@@ -27,15 +28,15 @@ weights:
   offset: 1
 
 features:
-  polar_dens_id: 4
+  polar_dens_id: 1
   z_basis: {type: bspline, n_basis: 50}
   n_r: 0
   n_t: 0
   n_z: 12
   log_scale_vars:
-    - total_length_4
-    - ipl_hull_diameter
-    - ipl_hull_perimeter
+    - total_length_1
+    - hull_diameter
+    - hull_perimeter
     - tips
     - branch_points
     - tortuosity_mean
@@ -43,23 +44,23 @@ features:
     - tortuosity_std
     - radius_mean
     - radius_median
-    - radius_std
+    - radius_std  
     - radius_q5
     - radius_q95
     - median_intermediate_segment_pl
     - median_terminal_segment_pl
   add_features:
-    - log_total_length_4
-    - log_ipl_hull_diameter
-    - log_ipl_hull_perimeter
+    - log_total_length_1
+    - log_hull_diameter
+    - log_hull_perimeter
     - path_angle_median
     - path_angle_q5
     - path_angle_q95
     - log_radius_median
     - log_radius_q5
     - log_radius_q95
-  clip_range_pc: [-10, 10]
-  clip_range_scalar: [-10, 10]
+  clip_range_pc: [-20, 20]
+  clip_range_scalar: [-20, 20]
   prefix: "BCemb_"
 
 classifier:
@@ -81,7 +82,7 @@ classifier:
 
 output:
   root: /gpfs01/berens/data/data/Eyewire2/database-exports/
-  dir: bcs
+  dir: clf_bcs
   filename_template: "df_bcs_{timestamp}.pickle"
   feat_names_filename_template: "df_bcs_feat_names_{timestamp}.csv"
 

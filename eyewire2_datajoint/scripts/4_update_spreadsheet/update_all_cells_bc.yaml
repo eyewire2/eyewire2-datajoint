@@ -1,0 +1,23 @@
+# Update config for bc_schema (all bcs).
+# See update_spreadsheet.py for how each section is used.
+
+connection:
+  schema: bc
+  schema_name: ageuler_eyewire_ii_bc_v2
+
+dataset:
+  ds: 2
+  spsh_id: 2
+  # BCs essentially never have a Nuc ID recorded (a handful of rare exceptions) --
+  # skip Step 1's nuc-based matching tier entirely.
+  expect_nuc: false
+
+spreadsheet:
+  ew2_main_dir: /gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_bcs/
+  filename_prefix: "Eyewire II Proofread Cells Main List - All BCs"
+  # The all_bcs sheet's own row-identifier column (distinct from "Index (master)",
+  # which cross-references the all_cells master list).
+  row_col: "Index BC Sheet"
+
+update:
+  clear_missing_predictions: false

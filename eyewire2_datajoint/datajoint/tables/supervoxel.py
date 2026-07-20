@@ -684,10 +684,9 @@ class SupervoxelLineageTemplate(dj.Computed):
         df['current_root'] = df['current_root'].astype(int)
 
         cache = {}
-        for sv_id in df['super_vox_id'].unique().tolist():
-            group = df[df['super_vox_id'] == sv_id]
+        for sv_id, group in df.groupby('super_vox_id', sort=False):
             latest = group.sort_values('fetched_at').iloc[-1]
-            cache[sv_id] = {
+            cache[int(sv_id)] = {
                 'current_root': int(latest['current_root']),
                 'fetched_at': str(latest['fetched_at']),
                 'nodes': group[['seg_id', 'seg_timestamp']].to_dict('records'),

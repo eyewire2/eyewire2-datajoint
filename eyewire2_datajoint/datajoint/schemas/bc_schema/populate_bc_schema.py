@@ -130,7 +130,7 @@ def populate_json_annotations(restriction="ds=2"):
     JsonAnnots().populate(restriction, processes=10, display_progress=True, suppress_errors=False)
 
 
-def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None, max_age_days=None):
+def populate_supervoxel_lineages(ds=2, spsh_id=2, date=None, max_age_days=None):
     """Populate the supervoxel lineage table.
 
     Only lineage nodes at least `max_age_days` old (default: SupervoxelLineage's
@@ -150,7 +150,6 @@ def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None, max_age_days=None):
         cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_age_days)
 
     SupervoxelFromCoord().sync_from_spreadsheet(ds=ds, spsh_id=spsh_id, spreadsheet_cell_tab=SpreadsheetCell)
-
     SupervoxelLineage().export_csv()
     SupervoxelLineage().prune_lineage(cutoff=cutoff, prompt=False, dry_run=False)
     SupervoxelLineage().populate_from_csv(cutoff=cutoff)
@@ -205,9 +204,9 @@ def populate_skel_final(exists='overwrite'):
 
 def populate_cell_coords():
     CellCoord().populate(
-        (SpreadsheetCell() & "ds=2 and spsh_id=1 and (soma_annot_x_um IS NULL) and (status_alt='Include' OR status_alt IS NULL)").proj(),
+        (SpreadsheetCell() & "ds=2 and spsh_id=2 and (soma_annot_x_um IS NULL) and (status_alt='Include' OR status_alt IS NULL)").proj(),
         processes=1, make_kwargs=dict(verbose=False), display_progress=True, suppress_errors=True)
-    spsh_file = (Spreadsheet() & "ds=2 AND spsh_id=1").fetch1('spsh_file')
+    spsh_file = (Spreadsheet() & "ds=2 AND spsh_id=2").fetch1('spsh_file')
     df_spreadsheet = pd.read_csv(spsh_file, dtype=str)
     cells_wo_coord = df_spreadsheet[
         df_spreadsheet['Soma Coords'].isnull()

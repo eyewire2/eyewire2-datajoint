@@ -17,7 +17,8 @@ joins:
   convex_hull_ipl: true
   sholl: true
   hits_edge: true
-  ribbon_counts: false      # not present in morph_schema
+  layer_name : true
+  ribbon_counts: false
 
 density:
   polar_dens_ids: [1]

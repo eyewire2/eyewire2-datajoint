@@ -8,18 +8,18 @@ uv run eyewire2_datajoint/scripts/1_export_features/export_cell_features.py --co
 
 uv run eyewire2_datajoint/scripts/2_cellclass_classifier/cellclass_classifier.py --config eyewire2_datajoint/scripts/2_cellclass_classifier/cellclass_classifier_config.yaml
 
-uv run eyewire2_datajoint/scripts/3_celltype_classifier/rgc_ac_classifier.py --config eyewire2_datajoint/scripts/3_celltype_classifier/rgc_ac_classifier_config.yaml
-uv run eyewire2_datajoint/scripts/3_celltype_classifier/bc_classifier.py --config eyewire2_datajoint/scripts/3_celltype_classifier/bc_classifier_config.yaml
+uv run eyewire2_datajoint/scripts/3_celltype_classifier/celltype_classifier.py --config eyewire2_datajoint/scripts/3_celltype_classifier/rgc_ac_classifier_config.yaml
+uv run eyewire2_datajoint/scripts/3_celltype_classifier/celltype_classifier.py --config eyewire2_datajoint/scripts/3_celltype_classifier/bc_classifier_config.yaml
 ```
 
-`export_cell_features.py` must run for both `morph` and `bc` before `cellclass_classifier.py`. Both `rgc_ac_classifier.py` and `bc_classifier.py` read `cellclass_classifier.py`'s output, independently of each other.
+`export_cell_features.py` must run for both `morph` and `bc` before `cellclass_classifier.py`. `celltype_classifier.py` reads `cellclass_classifier.py`'s output and is run twice — once per config (`rgc_ac_classifier_config.yaml`, `bc_classifier_config.yaml`) — independently of each other.
 
 ## Flags
 
 - `--config PATH` — required-ish; each script defaults to its own config file in the same directory if omitted.
 - `--data-dir PATH` — override the base data directory for this run. Every `dir:` path in the config (`all_cells`, `all_neurons`, `bcs`, ...) resolves as a subfolder of this. Default: the repo-root `data/` folder, regardless of your current working directory.
 - `--no-save` — skip writing the output pickle (and feature-names CSV, for the classifier scripts). All four scripts have this.
-- `--no-db-write` — skip writing predictions to the database. Only on `cellclass_classifier.py`, `rgc_ac_classifier.py`, `bc_classifier.py` (`export_cell_features.py` doesn't write to the DB).
+- `--no-db-write` — skip writing predictions to the database. Only on `cellclass_classifier.py` and `celltype_classifier.py` (`export_cell_features.py` doesn't write to the DB).
 - `--verbose` — DEBUG-level logging (config dump, per-join/per-step details, class lists, etc.) instead of the INFO-level default.
 - `--log-file PATH` — also write logs to this file, in addition to the console.
 
@@ -45,7 +45,7 @@ The classifier scripts always load the *latest* `.pickle` in their input directo
 
 ## Database writes
 
-`cellclass_classifier.py`, `rgc_ac_classifier.py`, and `bc_classifier.py` write predictions to the DataJoint database (`CellClassClassifier`/`CellClass` or `CellTypeClassifier`/`CellType`) every time they run unless `--no-db-write` is passed.
+`cellclass_classifier.py` and `celltype_classifier.py` write predictions to the DataJoint database (`CellClassClassifier`/`CellClass` or `CellTypeClassifier`/`CellType`) every time they run unless `--no-db-write` is passed.
 
 ## Logging
 

@@ -17,7 +17,6 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from eyewire2_datajoint.datajoint.schemas.morph_schema.morph_schema import MorphoPyStat
 from eyewire2_datajoint.utils.dj_connect import connect
 from eyewire2_datajoint.utils.io import load_config
 from eyewire2_datajoint.utils.paths import resolve_io_dir
@@ -133,8 +132,13 @@ def build_dataframe(tabs, cfg, verbose=True):
 
     for i in density_cfg.get('z_percentile_polar_dens_ids', []):
         logger.debug(f"Left-joining PercentilesZmarg/LayerNameZmarg for polar_dens_id={i}")
-        q = ((tabs.PercentilesZmarg * tabs.LayerNameZmarg()) & dict(polar_dens_id=i)).proj(
-            **{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS})
+        
+        if joins.get('layer_name'):
+            q = (tabs.PercentilesZmarg & dict(polar_dens_id=i)) * (tabs.LayerNameZmarg() & dict(polar_dens_id=i)) 
+        else:
+            q = tabs.PercentilesZmarg & dict(polar_dens_id=i)
+            
+        q = q.proj(**{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS})
         df = left_join(df, q, index_names, base_cols, label=f"PercentilesZmarg*LayerNameZmarg[polar_dens_id={i}]")
 
     if joins.get('morph_stats'):
@@ -144,7 +148,8 @@ def build_dataframe(tabs, cfg, verbose=True):
 
     if joins.get('axon_stats'):
         logger.debug("Left-joining MorphoPyStatAxon")
-        q = _get_table(tabs, 'axon_stats', 'MorphoPyStatAxon')
+        q = _get_table(tabs, 'axon_stats', 'MorphoPyStatAxon').proj(
+            **{f"axon_{k}": k for k in AXON_KEYS})
         df = left_join(df, q, index_names, base_cols, label="MorphoPyStatAxon")
 
     if joins.get('convex_hull_ipl'):

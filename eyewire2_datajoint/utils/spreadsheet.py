@@ -11,8 +11,8 @@ SEG_COLS_MAIN = ('Latest SegID', 'Proofread SegID')
 NUC_COLS_MAIN = ('Latest NucID', 'Proofread NucID')
 
 
-def load_main(ew2_main_dir=EW2_MAIN_DIR, verbose=True):
-    file_path = get_latest_csv(ew2_main_dir, MAIN_PREFIX)
+def load_main(ew2_main_dir=EW2_MAIN_DIR, prefix=MAIN_PREFIX, verbose=True):
+    file_path = get_latest_csv(ew2_main_dir, prefix)
     if verbose:
         print(f"Loading main spreadsheet: {file_path}")
     df = pd.read_csv(file_path, dtype=str)

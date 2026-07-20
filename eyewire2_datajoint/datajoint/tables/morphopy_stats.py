@@ -411,21 +411,21 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
 
         try:
             path_angles = list(neurontree.get_path_angles().values())
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] path_angles failed: {e}")
             path_angles = []
 
         # topological minor — may fail on degenerate trees
         try:
             R = neurontree.get_topological_minor()
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] get_topological_minor failed: {e}")
             R = None
 
         if R is not None:
             try:
                 segment_length = R.get_segment_length()
-            except Exception as e:
+            except (ValueError, IndexError) as e:
                 print(f"[morphopy] segment_length failed: {e}")
                 segment_length = {}
             terminal_segment_pl = [v for k, v in segment_length.items() if k[1] in tips]
@@ -437,13 +437,13 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
                     for e in R.edges(data=True)
                     if e[2].get("euclidean_dist", 0) > 0
                 ]
-            except Exception as e:
+            except (ValueError, IndexError) as e:
                 print(f"[morphopy] tortuosity failed: {e}")
                 tortuosity = []
 
             try:
                 branch_angles = list(R.get_branch_angles().values())
-            except Exception as e:
+            except (ValueError, IndexError) as e:
                 print(f"[morphopy] branch_angles failed: {e}")
                 branch_angles = []
         else:
@@ -463,30 +463,30 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
 
         try:
             z["branch_points"] = int(neurontree.get_branchpoints().size)
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] branch_points failed: {e}")
             z["branch_points"] = 0
         try:
             z["total_length"] = _safe_sum(neurontree.get_edge_attributes("path_length").values())
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] total_length failed: {e}")
             z["total_length"] = 0.0
 
         # nullable in schema -> use None when unavailable
         try:
             z["max_path_dist_to_soma"] = _safe_mean_or_none([np.max(list(neurontree.get_path_length().values()))])
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] max_path_dist_to_soma failed: {e}")
             z["max_path_dist_to_soma"] = None
         try:
             z["mean_soma_exit_angle"] = _safe_mean_or_none(neurontree.get_soma_angles())
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] mean_soma_exit_angle failed: {e}")
             z["mean_soma_exit_angle"] = None
 
         try:
             z["max_branch_order"] = int(_safe_max(_branch_order(neurontree).values(), default=0))
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] max_branch_order failed: {e}")
             z["max_branch_order"] = 0
 
@@ -513,7 +513,7 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
                     z["tree_asymmetry"] = 0.0
             else:
                 z["tree_asymmetry"] = 0.0
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] tree_asymmetry failed: {e}")
             z["tree_asymmetry"] = 0.0
 
@@ -524,7 +524,7 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
             if root in radii:
                 radii.pop(root)
             radii = np.array(list(radii.values()), dtype=float)
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] radii failed: {e}")
             radii = np.array([], dtype=float)
 
@@ -533,12 +533,12 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
 
         try:
             z["total_surface"] = _safe_sum(neurontree.get_surface().values())
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] total_surface failed: {e}")
             z["total_surface"] = 0.0
         try:
             z["total_volume"] = _safe_sum(neurontree.get_volume().values())
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             print(f"[morphopy] total_volume failed: {e}")
             z["total_volume"] = 0.0
 

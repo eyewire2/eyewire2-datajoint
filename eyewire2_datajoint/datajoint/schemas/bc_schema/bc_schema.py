@@ -186,7 +186,7 @@ class ConvexHull(tables.ConvexHullTemplate):
 class MorphoPyStat(tables.MorphoPyStatTemplate):
     _zlim = CELL_ZLIM
     _rlim = CELL_RLIM 
-    _r_center = 'soma'
+    _r_center = 'tree'
     _radius_metric = 'trim'
     tab_skel_final = SkelFinal
 

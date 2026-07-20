@@ -1,0 +1,21 @@
+# Update config for morph_schema (all cells).
+# See update_spreadsheet.py for how each section is used.
+
+connection:
+  schema: morph
+  schema_name: ageuler_eyewire_ii_morph_v2
+
+dataset:
+  ds: 2
+  spsh_id: 1
+  # Whether cells in this schema are expected to have a Nuc ID recorded -- controls
+  # whether Step 1's nuc-based matching tier is attempted.
+  expect_nuc: true
+
+spreadsheet:
+  ew2_main_dir: /gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_cells/
+  filename_prefix: "Eyewire II Proofread Cells Main List - All Cells"
+  row_col: "Index"
+
+update:
+  clear_missing_predictions: false

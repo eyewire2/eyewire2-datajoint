@@ -14,7 +14,7 @@ dependencies = [
     "datajoint>=2.2.3",
     "fastmorph",
     "ipykernel",
-    "ipympl",  # %matplotlib widget backend for interactive tools (e.g. SkelFinal.correct_axon)
+    "ipympl", # %matplotlib widget backend for interactive tools (e.g. SkelFinal.correct_axon)
     "meshparty",
     "pandas",
     "plotly",
@@ -26,6 +26,8 @@ dependencies = [
     "seaborn",
     "matplotlib",
     "jupytext>=1.19.4",
+    "findiff>=0.13.1",
+    "multimethod>=2.0.2",
 ]
 
 [build-system]

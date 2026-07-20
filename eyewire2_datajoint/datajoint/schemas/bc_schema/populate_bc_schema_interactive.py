@@ -13,8 +13,8 @@
 # ---
 
 # %% [markdown]
-# # Populate Morph Schema
-# As in `populate_morph_schema.py`, but with more manual control.
+# # Populate BC Schema
+# As in `populate_bc_schema.py`, but with more manual control.
 
 # %%
 # %load_ext autoreload
@@ -33,28 +33,28 @@ from tqdm.notebook import tqdm
 from IPython.display import clear_output
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.morph_schema import *
+from eyewire2_datajoint.datajoint.schemas.bc_schema.bc_schema import *
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import CONFIG, setup
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import CONFIG, setup
 
 # %%
-morph_schema = setup(create_tables=True)
+bc_schema = setup(create_tables=True)
 
 # %%
 diagram = dj.Diagram(
-    morph_schema,
+    bc_schema,
 )
 diagram
 
 # %%
-# morph_schema.drop()
+# bc_schema.drop()
 
 # %% [markdown]
 # # Datasets
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_dataset
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_dataset
 
 populate_dataset()
 Dataset()
@@ -62,16 +62,14 @@ Dataset()
 # %% [markdown]
 # # Spreadsheets and Cell Lists
 
-# %%
-Spreadsheet()
 # %% [markdown]
 # ## DS2: main CSV spreadsheet
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import MAIN_COL_DICT
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import MAIN_COL_DICT
 
-Spreadsheet().add1(ds=2,
-                   spsh_file='https://docs.google.com/spreadsheets/d/1o4i53h92oyzsBc8jEWKmF8ZnfyXKXtFCTaYSecs8tBk/edit?gid=1213375936#gid=1213375936',
+Spreadsheet().add1(ds=2, spsh_id=2,
+                   spsh_file='https://docs.google.com/spreadsheets/d/1o4i53h92oyzsBc8jEWKmF8ZnfyXKXtFCTaYSecs8tBk/edit?gid=966009737#gid=966009737',
                    is_file=False, col_dict=MAIN_COL_DICT)
 
 # %%
@@ -79,14 +77,14 @@ Spreadsheet().add1(ds=2,
 #     ds=2, spsh_id=1, save_dir=EW2_MAIN_DIR, sheet_name="All Cells", confirm_deletions=False, local_browser=False)
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import EW2_MAIN_DIR
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import EW2_MAIN_DIR
 
 files = [f for f in sorted(os.listdir(EW2_MAIN_DIR)) if f.startswith("Eyewire II Proofread Cells Main List - All BCs")]
 latest_spsh = files[-1]
 print(latest_spsh)
 
 # %%
-Spreadsheet().sync_csv(ds=2, spsh_id=1, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
+Spreadsheet().sync_csv(ds=2, spsh_id=2, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
 
 # %%
@@ -111,7 +109,7 @@ JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_
 # ## Lineages
 
 # %%
-SupervoxelFromCoord().add_from_spreadsheet()
+SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
 
 # %%
 SupervoxelFromCoord().export_csv()
@@ -126,17 +124,14 @@ SupervoxelFromCoord().export_csv()
 SupervoxelLineage().populate_from_csv(verbose=True)
 
 # %%
-#SupervoxelLineage().export_csv()
-
-# %%
 #SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True)
 SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
 
+# %%
+#SupervoxelLineage().export_csv()
+
 # %% [markdown]
 # # Mesh download
-
-# %%
-Mesh().compress_existing(ds=1, verbose=True, n_workers=20)
 
 # %%
 Mesh().compress_existing(ds=2, verbose=True, n_workers=20)
@@ -165,7 +160,7 @@ Mesh().populate(make_kwargs=dict(verbose=False, download_missing=True), processe
 # # Raw skeletons
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_skel_params
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_skel_params
 
 populate_skel_params()
 
@@ -173,20 +168,6 @@ populate_skel_params()
 SkelParams()
 
 # %%
-Skel().update_soma_check()
-
-# %%
-(Skel() & "n_nodes>5000 AND ds=2").plot1();
-
-# %%
-from eyewire2_datajoint.utils.io import load_mesh
-
-# %%
-mesh = load_mesh((Mesh() & "cell=720575940558794328").fetch1()["mesh_file"].full_path)
-
-# %%
-#(Skel() & (Skel().SomaCheck() & "soma_dist_nm>100000").to_pandas()).delete()
-
 ds = 2
 Skel().populate(
     f"ds={ds}",
@@ -195,37 +176,13 @@ Skel().populate(
     processes=1, max_calls=1)
 
 # %%
-(Skel() & "cell=720575940558802581").plot1();
-
-# %%
-plt.hist((Skel().SomaCheck() & "soma_dist_nm IS NOT NULL and soma_dist_nm < 10000").to_arrays('soma_dist_nm'), bins=101)
-
-# %%
-40461*16#, 38882, 1800
-
-# %%
-(JsonState() & (SpreadsheetCell & ((Skel().SomaCheck() & "soma_dist_nm>10000")).keys()).keys()).delete()#.plot1();
-
-# %%
-JsonAnnots().populate(suppress_errors=True)
-
-# %%
-(Skel() & (Skel().SomaCheck() & "soma_dist_nm<1000")).plot1()
-
-# %%
-(Skel() & (Skel().SomaCheck() & "soma_dist_nm>50000"))
-
-# %%
-(Skel() & (Skel().SomaCheck() & "soma_dist_nm>50000" & "soma_dist_nm<60000")).plot1();
-
-# %%
-for ds in [2, 1]:
+for ds in [2]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     Skel().populate(
         f"ds={ds}",
         display_progress=True, suppress_errors=False,
-        make_kwargs=dict(exists='accept', verbose=False, expect_soma=(ds==2)),
-        processes=1)
+        make_kwargs=dict(exists='overwrite', verbose=False, expect_soma=False),
+        processes=5)
 
 # %%
 for ds in [2]:
@@ -235,12 +192,12 @@ for ds in [2]:
 # # Warpers
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import CONFIG
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import CONFIG
 
 CONFIG['sac_surfaces']
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_sac_surface_warper
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_sac_surface_warper
 
 populate_sac_surface_warper()
 
@@ -257,7 +214,7 @@ Warper()
 len(Skel())
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_skel_final
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_skel_final
 
 populate_skel_final()
 
@@ -279,48 +236,6 @@ for ds in [1]:
 # %%
 SkelFinal()
 
-# %%
-# (SkelFinal * SkelFinal.Soma() & "cell='720575940537038003'").fetch1()
-
-# %%
-# (Skel & "cell='720575940537038003'").plot1();
-# (SkelFinal & "cell='720575940537038003'").plot1();
-
-# %%
-# (Skel & "cell='720575940538363059'").plot1();
-# (SkelFinal & "cell='720575940538363059'").plot1();
-
-# %%
-keys = SkelFinal().keys()
-
-for key in keys:
-    print(key)
-    (SkelFinal & key).plot1()
-    plt.show()
-
-# %%
-for post_has_axon in [0, 1]:
-    for post_has_soma in [0, 1]:
-        for ds in [2, 1]:
-            tab = SkelFinal() & f"{ds=} AND n_nodes>50 AND {post_has_soma=} AND {post_has_axon=}"
-            if len(tab) > 0:
-                (tab).plot1()
-
-# %% [markdown]
-# ### Radius calibration
-
-# %%
-for ds in [2]:
-    print('#'*60, f'\n{ds=}', '\n' + '#'*60)
-    SkelFinalCal().populate(
-        f"ds={ds}",
-        display_progress=True, suppress_errors=False,
-        make_kwargs=dict(verbose=False),
-        processes=1)
-
-# %%
-SkelFinalCal()
-
 # %% [markdown]
 # # Features
 
@@ -328,13 +243,9 @@ SkelFinalCal()
 # ## Convex hull
 
 # %%
-# with warnings.catch_warnings():
-#     warnings.simplefilter("ignore", RuntimeWarning)
-#     ConvexHullIPL().populate(processes=20, display_progress=True, suppress_errors=True)
-
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", RuntimeWarning)
-    ConvexHull().populate(processes=20, display_progress=True, suppress_errors=True)
+    ConvexHull().populate(processes=5, display_progress=True, suppress_errors=False)
 
 # %%
 ConvexHull().plot1()
@@ -343,47 +254,48 @@ ConvexHull().plot1()
 # ## Stats
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_morphopy_stats
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_morphopy_stats
 
-#populate_morphopy_stats()
-
-# %%
-(MorphoPyStat() & "max_branch_order=0 AND branch_points>0" ).delete()
+populate_morphopy_stats()
 
 # %%
 (MorphoPyStat() & "ds=2").plot1()
-
-# %%
-(MorphoPyStatAxon() & "ds=2").plot1()
 
 # %% [markdown]
 # ## Density
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_polar_density
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_polar_density
 
-#populate_polar_density()
-
-# %%
-DensityPolarParams()
+populate_polar_density()
 
 # %%
 DensityPolarMarginals().plot1()
 
 # %%
-PercentilesZmarg().plot1()
+PercentilesZmarg().populate(processes=5)
 
 # %% [markdown]
-# ## Sholl
+# # Ribbon counts
 
 # %%
-#populate_sholl()
+spsh_file = (Spreadsheet() & "ds=2").fetch1("latest_csv")
+df_spsh = pd.read_csv(spsh_file, dtype=str)
 
 # %%
-MorphoPySholl().populate(max_calls=3, make_kwargs=dict(verbose=True))
+df_ribbons = pd.DataFrame(index=df_spsh.index)
+df_ribbons["ds"] = 2
+
+df_ribbons["cell"] = df_spsh["Latest SegID"]
+df_ribbons["ribbon_count"] = df_spsh["ribbon_count"].apply(lambda x: int(x) if str(x).isdigit() else 0)
+df_ribbons["ribbon_ipl_count"] = df_spsh["ribbon_IPL_count"].apply(lambda x: int(x) if str(x).isdigit() else 0)
+
+df_ribbons = df_ribbons[df_ribbons["cell"].apply(lambda x: str(x).isdigit())].copy()
+
+df_ribbons.head()
 
 # %%
-MorphoPySholl().plot1()
+RibbonCounts().insert(df_ribbons, skip_duplicates=True)
 
 # %% [markdown]
 # # Cell coordinates
@@ -394,31 +306,5 @@ SpreadsheetCell()
 # %%
 df_no_coords = (SpreadsheetCell() & "ds=2 AND (soma_annot_x_vox IS NULL) AND (status_alt='Include' OR status_alt IS NULL) AND (cell IS NOT NULL)").proj("cell").to_pandas()
 CellCoord().populate(df_no_coords, processes=1, make_kwargs=dict(verbose=True), display_progress=True, suppress_errors=True)
-
-# %% [markdown]
-# # Supervoxels
-
-# %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_supervoxel_lineages
-
-populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-05-08")
-
-# %%
-SupervoxelLineage()
-
-# %%
-#populate_cell_coords()
-
-# %% [markdown]
-# # Hits edge
-
-# %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_hits_edge
-
-populate_hits_edge()
-
-# %%
-
-HitsEdge()
 
 # %%

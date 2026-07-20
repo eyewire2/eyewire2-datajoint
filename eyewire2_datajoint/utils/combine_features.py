@@ -1,3 +1,5 @@
+import logging
+
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
@@ -15,6 +17,8 @@ from eyewire2_datajoint.utils.fda import (
     plot_2d_fpca_components,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def add_log_features(df, log_scale_vars, inplace=False):
     """
@@ -29,11 +33,10 @@ def add_log_features(df, log_scale_vars, inplace=False):
     """
     if not inplace:
         df = df.copy()
+        
     for var in log_scale_vars:
         col = df[var]
-        if np.any(~np.isfinite(col)):
-            print(f"Warning: {var} contains non-finite values")
-        vmin = np.min(col)
+        vmin = np.nanmin(col)
         if vmin <= 1e-20 and vmin >= 0:
             offset = 1
         elif vmin <= 1e-20 and vmin < 0:
@@ -163,6 +166,25 @@ def compute_combined_features(
 
     # drop all columns that already have this prefix
     df = df[df.columns[~df.columns.str.startswith(prefix)]]
+
+    # FPCA below vstacks these per-cell density arrays; a row missing its
+    # DensityPolarMarginals entry shows up as a scalar NaN instead of a fixed-length
+    # array, which crashes np.vstack rather than surfacing as a per-feature NaN.
+    array_cols = [
+        f"polar_dens_{suffix}_{polar_dens_id}"
+        for dim, suffix in [(n_r, 'r'), (n_t, 't'), (n_z, 'z'),
+                            (n_rt_res, 'rt_res'), (n_rz_res, 'rz_res'), (n_tz_res, 'tz_res')]
+        if dim > 0
+    ]
+    missing_mask = pd.Series(False, index=df.index)
+    for col in array_cols:
+        missing_mask |= ~df[col].apply(lambda v: hasattr(v, '__len__'))
+    n_missing = int(missing_mask.sum())
+    if n_missing:
+        logger.warning(
+            f"Dropping {n_missing}/{len(df)} rows with missing/malformed density arrays in {array_cols}")
+        print(df.loc[missing_mask].head(3))
+        df = df[~missing_mask]
 
     n_samples = len(df)
     weight = df[weight_col] if weight_col is not None else None
@@ -295,6 +317,17 @@ def compute_combined_features(
         columns=cols_raw + cols_norm,
     )
     df = pd.concat([df, new_cols], axis=1)
+
+    nan_mask = df[cols_norm].isna().any(axis=1)
+    n_dropped = int(nan_mask.sum())
+    if n_dropped:
+        nan_counts_by_col = df.loc[nan_mask, cols_norm].isna().sum()
+        nan_counts_by_col = nan_counts_by_col[nan_counts_by_col > 0].sort_values(ascending=False)
+        logger.warning(
+            f"Dropping {n_dropped}/{len(df)} rows with remaining NaNs in classification features")
+        logger.warning(f"NaN counts by column among dropped rows:\n{nan_counts_by_col}")
+        print(df.loc[nan_mask].head(3))
+        df = df[~nan_mask]
 
     if plot:
         plot_feature_dist(df, cols_raw)

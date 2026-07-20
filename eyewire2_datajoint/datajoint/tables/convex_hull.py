@@ -6,6 +6,7 @@ from matplotlib import pyplot as plt
 from skeliner.plot import projection
 
 from eyewire2_datajoint.utils import load_skel
+from eyewire2_datajoint.utils.skel import compute_convex_hull_features
 
 
 class ConvexHullTemplate(dj.Computed):

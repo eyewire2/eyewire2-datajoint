@@ -12,7 +12,7 @@ plotting/exploration was dropped — see PLAN_CLASSIFIER_PORT.md for the audit
 of what was and wasn't load-bearing for the labels.
 
 Usage:
-    uv run eyewire2_datajoint/scripts/2_cellclass_classifier/cellclass_classifier.py
+    uv run eyewire2_datajoint/scripts/2_cellclass_classifier/cellclass_classifier.py --verbose
 """
 
 import argparse
@@ -26,7 +26,6 @@ import pandas as pd
 from eyewire2_datajoint.utils.classifier import make_basis, predict_top_classes, train_random_forest
 from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_predictions
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
-from eyewire2_datajoint.utils.dj_connect import connect
 from eyewire2_datajoint.utils.io import latest_pickle, load_config
 from eyewire2_datajoint.utils.paths import resolve_io_dir, set_data_dir
 from eyewire2_datajoint.utils.script_logging import setup_logging
@@ -45,12 +44,23 @@ def load_data(cfg):
     df_bcs = pd.read_pickle(bcs_path)
     logger.debug(f"all_bcs shape: {df_bcs.shape}")
 
+    logger.debug(
+        f"df_cells index dtype: {df_cells.index.dtype}, name: {df_cells.index.name}, "
+        f"sample: {df_cells.index[:3].tolist()} ({[type(x).__name__ for x in df_cells.index[:3]]})"
+    )
+    logger.debug(
+        f"df_bcs index dtype: {df_bcs.index.dtype}, name: {df_bcs.index.name}, "
+        f"sample: {df_bcs.index[:3].tolist()} ({[type(x).__name__ for x in df_bcs.index[:3]]})"
+    )
+
     df = pd.concat([df_cells, df_bcs])
     n_dupes = df.index.duplicated(keep='first').sum()
     df = df[~df.index.duplicated(keep='first')]
-    if 'is_labelled' in df.columns:
-        df = df.drop(columns=['is_labelled'])
     logger.info(f"Merged dataframe shape: {df.shape} ({n_dupes} duplicate index entries dropped)")
+    logger.debug(
+        f"Merged index dtype: {df.index.dtype}, name: {df.index.name}, "
+        f"sample: {df.index[:3].tolist()} ({[type(x).__name__ for x in df.index[:3]]})"
+    )
     return df
 
 
@@ -58,7 +68,17 @@ def apply_mislabel_overrides(df, cfg):
     for cellclass, cell_ids in cfg.get('mislabel_overrides', {}).items():
         if not cell_ids:
             continue
-        df.loc[np.array(cell_ids).astype(str), 'cellclass'] = cellclass
+        cell_ids_arr = np.array(cell_ids, dtype=df.index.dtype)
+        logger.debug(
+            f"[{cellclass}] df.index dtype: {df.index.dtype}; "
+            f"cell_ids_arr dtype: {cell_ids_arr.dtype}, "
+            f"sample: {cell_ids_arr[:3].tolist()} ({[type(x).__name__ for x in cell_ids_arr[:3]]})"
+        )
+        missing = [c for c in cell_ids_arr if c not in df.index]
+        if missing:
+            logger.warning(f"[{cellclass}] {len(missing)}/{len(cell_ids_arr)} mislabel_override cell_ids not found in df.index: {missing}")
+        present = [c for c in cell_ids_arr if c in df.index]
+        df.loc[present, 'cellclass'] = cellclass
     return df
 
 
@@ -141,6 +161,7 @@ def engineer_features(df, cfg):
         plot=False,
     )
     logger.info(f"Engineered {len(feat_cols_norm)} normalized feature columns")
+
     return df, feat_cols_norm
 
 
@@ -151,6 +172,12 @@ def train_and_predict(df, feat_cols_norm, cfg):
     incl_features = (df['fda_weight'] > 0) & df[feat_cols_norm].notna().all(axis=1)
     incl_clf = incl_features & df['valid_cellclass']
     logger.info(f"Training on {int(incl_clf.sum())}/{len(df)} rows (target={target_col!r})")
+
+    label_counts = pd.DataFrame({
+        'total': df[target_col].value_counts(dropna=False),
+        'in_train_set': df.loc[incl_clf, target_col].value_counts(),
+    }).fillna(0).astype(int).sort_values('total', ascending=False)
+    logger.info(f"Label counts (total vs. in train set):\n{label_counts}")
 
     clf = train_random_forest(
         X=df.loc[incl_clf, feat_cols_norm].values,
@@ -204,33 +231,39 @@ def save_outputs(df, feat_cols_norm, cfg):
 
 
 def write_to_db(df, df_pred, cfg):
-    db_cfg = cfg['db_write']
-    tabs = connect({'connection': db_cfg['connection']})
-    classifier_table = getattr(tabs, db_cfg['classifier_table'])
-    label_table = getattr(tabs, db_cfg['label_table'])
-    ds = db_cfg.get('ds', 2)
-
-    classifier_name = f"{db_cfg['classifier_name_prefix']}-{date.today()}"
+    from eyewire2_datajoint.utils.dj_connect import connect
 
     pred_label_mapping = {
         'ds': 'ds',
         'pred_1': 'label1', 'pred_2': 'label2', 'pred_3': 'label3',
         'pred_1_prob': 'label1_prob', 'pred_2_prob': 'label2_prob', 'pred_3_prob': 'label3_prob',
     }
-    df_labels = (
-        df_pred.reset_index()[['cell'] + list(pred_label_mapping.keys())]
-        .rename(columns=pred_label_mapping)
-        .set_index('cell')
-    )
-    df_labels = df_labels[df_labels['ds'] == ds]
-    logger.debug(f"{len(df_labels)} label rows before Cell-existence filter")
-    df_labels = filter_valid_cells(df_labels, tabs.Cell, ds)
 
-    write_predictions(
-        classifier_table, label_table, classifier_name,
-        valid_cellclass=db_cfg.get('valid_cellclass', False),
-        df_labels=df_labels,
-    )
+    for db_cfg in cfg['db_write']:
+        schema = db_cfg['connection']['schema']
+        ds = db_cfg.get('ds', 2)
+        logger.info(f"Writing predictions to {schema!r} schema (ds={ds})")
+
+        tabs = connect({'connection': db_cfg['connection']})
+        classifier_table = getattr(tabs, db_cfg['classifier_table'])
+        label_table = getattr(tabs, db_cfg['label_table'])
+
+        classifier_name = f"{db_cfg['classifier_name_prefix']}-{date.today()}"
+
+        df_labels = (
+            df_pred.reset_index()[['cell'] + list(pred_label_mapping.keys())]
+            .rename(columns=pred_label_mapping)
+            .set_index('cell')
+        )
+        df_labels = df_labels[df_labels['ds'] == ds]
+        logger.debug(f"[{schema}] {len(df_labels)} label rows before Cell-existence filter")
+        df_labels = filter_valid_cells(df_labels, tabs.Cell, ds)
+
+        write_predictions(
+            classifier_table, label_table, classifier_name,
+            valid_cellclass=db_cfg.get('valid_cellclass', False),
+            df_labels=df_labels,
+        )
 
 
 def main(config_path, data_dir=None, no_save=False, no_db_write=False, verbose=False, log_file=None):

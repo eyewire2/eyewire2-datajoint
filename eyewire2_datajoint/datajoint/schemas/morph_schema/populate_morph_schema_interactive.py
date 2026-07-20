@@ -326,14 +326,6 @@ SkelFinal()
 # (SkelFinal & "cell='720575940538363059'").plot1();
 
 # %%
-keys = SkelFinal().keys()
-
-for key in keys:
-    print(key)
-    (SkelFinal & key).plot1()
-    plt.show()
-
-# %%
 for post_has_axon in [0, 1]:
     for post_has_soma in [0, 1]:
         for ds in [2, 1]:
