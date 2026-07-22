@@ -42,6 +42,7 @@ if you're going through `main()`.
 
 import getpass
 import os
+import time
 import warnings
 from pathlib import Path
 
@@ -220,7 +221,7 @@ def populate_cell_coords():
     
 
 def populate_hits_edge():
-    HitsEdge().populate(processes=20, display_progress=True)
+    HitsEdge().populate("ds=2", processes=20, display_progress=True)
 
 
 def populate_convex_hull():
@@ -270,14 +271,13 @@ def populate_polar_density():
             DensityPolarMarginals().populate(*populate_args, **kws)
 
 
-def populate_z_properties():
-    z_restriction = "polar_dens_id=1"
+def populate_z_properties(z_restriction = "polar_dens_id=1"):
     PercentilesZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=True)
     LayerNameZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=True)
 
 
 def populate_sholl():
-    MorphoPySholl().populate(processes=5, suppress_errors=True, display_progress=True)
+    MorphoPySholl().populate(processes=2, suppress_errors=True, display_progress=True)
 
 
 # ============================================================
@@ -322,8 +322,8 @@ _STEP_FN = {
 
 
 def main(
-    dataset=True,
-    spreadsheets=True,
+    dataset=False,
+    spreadsheets=False,
     mesh=True,
     json_annotations=True,
     supervoxel_lineages=True,
@@ -337,6 +337,7 @@ def main(
     polar_density=True,
     z_properties=True,
     sholl=True,
+    verbose=False,
 ):
     setup()
     flags = dict(
@@ -356,9 +357,17 @@ def main(
         z_properties=z_properties,
         sholl=sholl,
     )
+    steps_to_run = [s for s in STEPS if flags[s]]
+    if verbose:
+        print(f'Steps to run ({len(steps_to_run)}/{len(STEPS)}): {steps_to_run}')
     for step in STEPS:
         if flags[step]:
+            if verbose:
+                start = time.time()
+                print(f'--- Starting step: {step} ---')
             _STEP_FN[step]()
+            if verbose:
+                print(f'--- Finished step: {step} ({time.time() - start:.1f}s) ---')
     print('done')
 
 
@@ -370,9 +379,11 @@ if __name__ == '__main__':
                        help='Steps to skip (space-separated).')
     group.add_argument('--only', nargs='+', metavar='STEP', choices=STEPS,
                        help='Only run these steps (space-separated).')
+    parser.add_argument('--verbose', action='store_true',
+                        help='Print basic progress info (steps to run, start/finish per step).')
     args = parser.parse_args()
     if args.only:
         step_flags = {s: s in args.only for s in STEPS}
     else:
         step_flags = {s: s not in args.skip for s in STEPS}
-    main(**step_flags)
+    main(verbose=args.verbose, **step_flags)

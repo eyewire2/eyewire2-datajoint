@@ -42,4 +42,4 @@ density_polar_params:
       blur_sigma: 0
       include_soma: false
     populate:
-      processes: 10
+      processes: 5

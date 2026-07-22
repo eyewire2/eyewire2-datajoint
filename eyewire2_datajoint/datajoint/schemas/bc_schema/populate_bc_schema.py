@@ -42,6 +42,7 @@ if you're going through `main()`.
 
 import getpass
 import os
+import time
 import warnings
 from pathlib import Path
 
@@ -153,8 +154,8 @@ def populate_supervoxel_lineages(ds=2, spsh_id=2, date=None, max_age_days=None):
     SupervoxelLineage().export_csv()
     SupervoxelLineage().prune_lineage(cutoff=cutoff, prompt=False, dry_run=False)
     SupervoxelLineage().populate_from_csv(cutoff=cutoff)
-    SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True,
-                                 make_kwargs=dict(cutoff=cutoff))
+    # This does not work and we don't need it. Should we make this a manual table?
+    #SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True, make_kwargs=dict(cutoff=cutoff))
     SupervoxelLineage().update_lineage(f"fetched_at<'{date}'", cutoff=cutoff,
                                        verbose=1, display_progress=True)
 
@@ -172,8 +173,8 @@ def populate_skel(exists='accept'):
         Skel().populate(
             f"ds={ds}",
             display_progress=True, suppress_errors=True,
-            make_kwargs=dict(exists=exists, verbose=False, expect_soma=(ds==2)),
-            processes=5)
+            make_kwargs=dict(exists=exists, verbose=False, expect_soma=False),
+            processes=3)
 
 
 def populate_sac_surface_warper():
@@ -191,7 +192,7 @@ def populate_sac_surface_warper():
             Warper().add1(**key, warper_kws=w['warper_kws'])
 
 
-def populate_skel_final(exists='overwrite'):
+def populate_skel_final(exists='accept', processes=8):
     ds_list = Spreadsheet().fetch('ds')
     for ds in ds_list:
         print('#'*60, f'\n{ds=}', '\n' + '#'*60)
@@ -199,7 +200,7 @@ def populate_skel_final(exists='overwrite'):
             f"ds={ds}",
             display_progress=True, suppress_errors=True,
             make_kwargs=dict(exists=exists, verbose=False),
-            processes=5)
+            processes=processes)
 
 
 def populate_cell_coords():
@@ -221,12 +222,12 @@ def populate_cell_coords():
 def populate_convex_hull():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        ConvexHull().populate(processes=20, display_progress=True, suppress_errors=True)
+        ConvexHull().populate(processes=5, display_progress=True, suppress_errors=True)
 
 
 def populate_morphopy_stats():
     MorphoPyStat().populate(
-        processes=10, make_kwargs=dict(dry_run=False, timeit=False),
+        processes=5, make_kwargs=dict(dry_run=False, timeit=False),
         display_progress=True, suppress_errors=True)
     
 def populate_polar_density():
@@ -250,13 +251,17 @@ def populate_polar_density():
             populate_args.append(globals()[er['table']] & er['condition'])
         kws = dict(
             display_progress=True,
-            processes=pop_cfg.get('processes', 10),
+            processes=pop_cfg.get('processes', 5),
             suppress_errors=True,
         )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             DensityPolarMarginals().populate(*populate_args, **kws)
 
+
+def populate_z_properties(z_restriction = "polar_dens_id=1"):
+    PercentilesZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=True)
+    # LayerNameZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=True)
 
 # ============================================================
 # Main
@@ -275,6 +280,7 @@ STEPS = [
     'convex_hull',
     'morphopy_stats',
     'polar_density',
+    'z_properties',
 ]
 
 _STEP_FN = {
@@ -290,12 +296,13 @@ _STEP_FN = {
     'convex_hull':        populate_convex_hull,
     'morphopy_stats':     populate_morphopy_stats,
     'polar_density':      populate_polar_density,
+    'z_properties':       populate_z_properties,
 }
 
 
 def main(
-    dataset=True,
-    spreadsheets=True,
+    dataset=False,
+    spreadsheets=False,
     mesh=True,
     json_annotations=True,
     supervoxel_lineages=True,
@@ -306,6 +313,8 @@ def main(
     convex_hull=True,
     morphopy_stats=True,
     polar_density=True,
+    z_properties=True,
+    verbose=False,
 ):
     setup()
     flags = dict(
@@ -320,11 +329,20 @@ def main(
         skel_final=skel_final,
         convex_hull=convex_hull,
         morphopy_stats=morphopy_stats,
-        polar_density=polar_density
+        polar_density=polar_density,
+        z_properties=z_properties,
     )
+    steps_to_run = [s for s in STEPS if flags[s]]
+    if verbose:
+        print(f'Steps to run ({len(steps_to_run)}/{len(STEPS)}): {steps_to_run}')
     for step in STEPS:
         if flags[step]:
+            if verbose:
+                start = time.time()
+                print(f'--- Starting step: {step} ---')
             _STEP_FN[step]()
+            if verbose:
+                print(f'--- Finished step: {step} ({time.time() - start:.1f}s) ---')
     print('done')
 
 
@@ -336,9 +354,11 @@ if __name__ == '__main__':
                        help='Steps to skip (space-separated).')
     group.add_argument('--only', nargs='+', metavar='STEP', choices=STEPS,
                        help='Only run these steps (space-separated).')
+    parser.add_argument('--verbose', action='store_true',
+                        help='Print basic progress info (steps to run, start/finish per step).')
     args = parser.parse_args()
     if args.only:
         step_flags = {s: s in args.only for s in STEPS}
     else:
         step_flags = {s: s not in args.skip for s in STEPS}
-    main(**step_flags)
+    main(verbose=args.verbose, **step_flags)

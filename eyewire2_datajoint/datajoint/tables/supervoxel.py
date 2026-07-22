@@ -391,7 +391,7 @@ class SupervoxelLineageTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_sv & 'super_vox_id IS NOT NULL').proj('super_vox_id')  # type: ignore[operator]
+            return dj.U('super_vox_id') & (self.tab_sv & 'super_vox_id IS NOT NULL')  # type: ignore[operator]
         except (AttributeError, TypeError):
             pass
 

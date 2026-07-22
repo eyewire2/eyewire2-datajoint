@@ -8,7 +8,8 @@
       "Bash(python -m py_compile eyewire2_datajoint/utils/paths.py eyewire2_datajoint/utils/io.py eyewire2_datajoint/utils/classifier.py eyewire2_datajoint/scripts/1_export_features/export_cell_features.py eyewire2_datajoint/scripts/2_cellclass_classifier/cellclass_classifier.py eyewire2_datajoint/scripts/3_celltype_classifier/rgc_ac_classifier.py eyewire2_datajoint/scripts/3_celltype_classifier/bc_classifier.py)",
       "Bash(python -m py_compile eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_cells.py eyewire2_datajoint/utils/spreadsheet.py)",
       "Bash(python -m py_compile eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py)",
-      "Bash(python -m py_compile eyewire2_datajoint/scripts/3_celltype_classifier/celltype_classifier.py)"
+      "Bash(python -m py_compile eyewire2_datajoint/scripts/3_celltype_classifier/celltype_classifier.py)",
+      "Bash(python eyewire2_datajoint/scripts/run_all.py --help)"
     ]
   }
 }

@@ -324,7 +324,7 @@ class HitsEdgeTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_skel & "skel_file IS NOT NULL" & "ew=2").proj()
+            return (self.tab_skel & "swc_file IS NOT NULL AND n_nodes>1").proj()
         except (AttributeError, TypeError):
             pass
 
@@ -348,8 +348,8 @@ class HitsEdgeTemplate(dj.Computed):
         return cls._volume_boundary
 
     def make(self, key):
-        skel_file = (self.tab_skel & key).fetch1('skel_file').full_path
-        skel = load_skel(skel_file, target_unit='um')
+        swc_file = (self.tab_skel & key).fetch1('swc_file').full_path
+        skel = load_skel(swc_file, target_unit='um')
         dendrite_tips = get_dendrite_tips(skel)
 
         boundary = self.get_volume_boundary()
@@ -375,9 +375,9 @@ class HitsEdgeTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel & key).fetch1('skel_file').full_path
-        print(skel_file)
-        skel = load_skel(skel_file, target_unit='um')
+        swc_file = (self.tab_skel & key).fetch1('swc_file').full_path
+        print(swc_file)
+        skel = load_skel(swc_file, target_unit='um')
 
         dendrite_tips = get_dendrite_tips(skel)
 

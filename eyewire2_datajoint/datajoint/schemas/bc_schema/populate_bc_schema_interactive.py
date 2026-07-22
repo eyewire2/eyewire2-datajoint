@@ -47,9 +47,6 @@ diagram = dj.Diagram(
 )
 diagram
 
-# %%
-# bc_schema.drop()
-
 # %% [markdown]
 # # Datasets
 
@@ -100,10 +97,10 @@ plt.show()
 # ## JSON states
 
 # %%
-restriction = "ds=2"
-JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
-                     display_progress=True, suppress_errors=True, max_calls=20)
-JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
+# restriction = "ds=2"
+# JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
+#                      display_progress=True, suppress_errors=True, max_calls=20)
+# JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
 # ## Lineages
@@ -115,7 +112,7 @@ SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab
 SupervoxelFromCoord().export_csv()
 
 # %%
-SupervoxelFromCoord().sync_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
+SupervoxelFromCoord().sync_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
 
 # %%
 SupervoxelFromCoord().export_csv()
@@ -126,6 +123,9 @@ SupervoxelLineage().populate_from_csv(verbose=True)
 # %%
 #SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True)
 SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
+
+# %%
+SupervoxelLineage()
 
 # %%
 #SupervoxelLineage().export_csv()
@@ -180,9 +180,9 @@ for ds in [2]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     Skel().populate(
         f"ds={ds}",
-        display_progress=True, suppress_errors=False,
-        make_kwargs=dict(exists='overwrite', verbose=False, expect_soma=False),
-        processes=5)
+        display_progress=True, suppress_errors=True,
+        make_kwargs=dict(exists='accept', verbose=False, expect_soma=False),
+        processes=15)
 
 # %%
 for ds in [2]:
@@ -214,24 +214,27 @@ Warper()
 len(Skel())
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_skel_final
-
-populate_skel_final()
+#(Skel & (Skel - SkelFinal.proj()).keys()).delete()
 
 # %%
-DEBUG = True
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_skel_final
 
-for ds in [1]:
-    print('#'*60, f'\n{ds=}', '\n' + '#'*60)
-    SkelFinal().populate(
-        f"ds={ds}",
-        Skel & "n_nodes>1000",
-        "cell='10007'",
-        display_progress=True, suppress_errors=False,
-        make_kwargs=dict(exists='overwrite', verbose=False),
-        processes=1 if DEBUG else 5,
-        max_calls=3 if DEBUG else None,
-    )
+populate_skel_final(processes=15, exists='overwrite')
+
+# %%
+# DEBUG = True
+
+# for ds in [1]:
+#     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
+#     SkelFinal().populate(
+#         f"ds={ds}",
+#         Skel & "n_nodes>1000",
+#         "cell='10007'",
+#         display_progress=True, suppress_errors=False,
+#         make_kwargs=dict(exists='overwrite', verbose=False),
+#         processes=1 if DEBUG else 5,
+#         max_calls=3 if DEBUG else None,
+#     )
 
 # %%
 SkelFinal()
@@ -273,6 +276,11 @@ populate_polar_density()
 DensityPolarMarginals().plot1()
 
 # %%
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_z_properties
+
+populate_z_properties()
+
+# %%
 PercentilesZmarg().populate(processes=5)
 
 # %% [markdown]
@@ -306,5 +314,13 @@ SpreadsheetCell()
 # %%
 df_no_coords = (SpreadsheetCell() & "ds=2 AND (soma_annot_x_vox IS NULL) AND (status_alt='Include' OR status_alt IS NULL) AND (cell IS NOT NULL)").proj("cell").to_pandas()
 CellCoord().populate(df_no_coords, processes=1, make_kwargs=dict(verbose=True), display_progress=True, suppress_errors=True)
+
+# %%
+SupervoxelLineage()
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
+
+populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-05-08")
 
 # %%
