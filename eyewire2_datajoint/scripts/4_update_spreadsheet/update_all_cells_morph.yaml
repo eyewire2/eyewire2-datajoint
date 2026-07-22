@@ -23,3 +23,6 @@ spreadsheet:
 
 update:
   clear_missing_predictions: false
+  # Overwrite existing columns directly instead of creating separate "NEW ..."/"CHANGED
+  # ..." columns -- see --inplace in update_spreadsheet.py.
+  inplace: false

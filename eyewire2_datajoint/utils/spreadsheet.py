@@ -193,22 +193,26 @@ def build_row_cell_mapping(df_main, SpreadsheetCell, spsh_id=1, ds=2, expect_nuc
 
 
 def fill_missing_from_lookup(df, row_to_key, lookup, target_col, existing_col=None, formatter=None,
-                              warn_label=None, verbose=True):
+                              warn_label=None, verbose=True, overwrite_mismatches=False):
     """Write `lookup[key]` into `df[target_col]` for each row in `row_to_key`, but only
     where the row's `existing_col` value (defaults to `target_col`) is currently
     missing/blank. Rows whose `existing_col` value is already present but differs from
-    the looked-up value are left untouched and reported in a single aggregated warning.
+    the looked-up value are, by default, left untouched and reported in a single
+    aggregated warning. Pass `overwrite_mismatches=True` to overwrite those rows with
+    the database value instead (used by --inplace, where there's no separate NEW column
+    left for manual review of the discrepancy); this is reported via a NOTE instead.
 
     If `target_col` doesn't exist yet, it's created as a copy of `existing_col` (or blank).
 
-    Returns (n_filled, n_mismatched).
+    Returns (n_filled, n_overwritten, n_left_unchanged).
     """
     existing_col = existing_col or target_col
     if target_col not in df.columns:
         df[target_col] = df[existing_col].copy() if existing_col in df.columns else pd.NA
 
     n_filled = 0
-    mismatches = []
+    overwritten = []
+    unchanged = []
     for i, key in row_to_key.items():
         if key not in lookup.index:
             continue
@@ -222,14 +226,22 @@ def fill_missing_from_lookup(df, row_to_key, lookup, target_col, existing_col=No
             df.at[i, target_col] = new_value
             n_filled += 1
         elif str(current) != str(new_value):
-            mismatches.append((i, current, new_value))
+            if overwrite_mismatches:
+                df.at[i, target_col] = new_value
+                overwritten.append((i, current, new_value))
+            else:
+                unchanged.append((i, current, new_value))
 
-    if mismatches and verbose:
-        label = warn_label or target_col
-        print(f"WARNING: {label}: {len(mismatches)} row(s) already have a value that differs "
+    label = warn_label or target_col
+    if unchanged and verbose:
+        print(f"WARNING: {label}: {len(unchanged)} row(s) already have a value that differs "
               f"from the database value; left unchanged. First few (row, existing, database): "
-              f"{mismatches[:5]}")
-    return n_filled, len(mismatches)
+              f"{unchanged[:5]}")
+    if overwritten and verbose:
+        print(f"NOTE: {label}: {len(overwritten)} row(s) had a value that differs from the "
+              f"database value; overwritten with the database value. First few (row, old, new): "
+              f"{overwritten[:5]}")
+    return n_filled, len(overwritten), len(unchanged)
 
 
 def sync_column_from_lookup(df, row_to_key, lookup, target_col, formatter=None, clear_missing=False):
@@ -237,21 +249,44 @@ def sync_column_from_lookup(df, row_to_key, lookup, target_col, formatter=None, 
     value is available. Rows with no value in `lookup` are blanked out if `clear_missing`,
     otherwise left untouched.
 
-    Returns the number of rows written (filled or cleared).
+    Returns (n_written, touched_index) -- touched_index is the list of row labels actually
+    written (filled or cleared), which callers need to know which rows to bring along when
+    later collapsing a sparse NEW column back onto its base column (--inplace).
     """
     if target_col not in df.columns:
         df[target_col] = pd.NA
 
-    n_written = 0
+    touched = []
     for i, key in row_to_key.items():
         value = lookup.loc[key] if key in lookup.index else None
         if value is not None and pd.notna(value):
             df.at[i, target_col] = formatter(value) if formatter else value
-            n_written += 1
+            touched.append(i)
         elif clear_missing:
             df.at[i, target_col] = pd.NA
-            n_written += 1
-    return n_written
+            touched.append(i)
+    return len(touched), touched
+
+
+def diff_counts(before, after):
+    """Compare two aligned Series and classify per-row differences into 'added' (blank ->
+    a value) and 'changed' (a value -> a different value; includes clearing to blank).
+    Rows that are blank in both, or unchanged, count as neither.
+
+    Returns (n_added, n_changed).
+    """
+    def _is_blank(s):
+        return s.isna() | s.astype(str).str.strip().isin(['', 'nan', 'None', '<NA>'])
+
+    before_blank = _is_blank(before)
+    after_blank = _is_blank(after)
+    both_blank = before_blank & after_blank
+    same_value = ~both_blank & (before.astype(str).str.strip() == after.astype(str).str.strip())
+    differs = ~both_blank & ~same_value
+
+    n_added = int((differs & before_blank).sum())
+    n_changed = int((differs & ~before_blank).sum())
+    return n_added, n_changed
 
 
 def read_spreadsheet(spsh_file, cell_col, info_col, info2_col=None,

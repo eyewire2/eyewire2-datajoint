@@ -328,7 +328,7 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         return n_inserted
 
 
-class SupervoxelLineageTemplate(dj.Computed):
+class SupervoxelLineageTemplate(dj.Manual):
     """
     Master/part table that fetches and stores the chunkedgraph lineage
     for each supervoxel in the upstream manual table.
@@ -387,13 +387,6 @@ class SupervoxelLineageTemplate(dj.Computed):
     @abstractmethod
     def tab_sv(self):
         pass
-
-    @property
-    def key_source(self):
-        try:
-            return dj.U('super_vox_id') & (self.tab_sv & 'super_vox_id IS NOT NULL')  # type: ignore[operator]
-        except (AttributeError, TypeError):
-            pass
 
     # --- private helpers -------------------------------------------------
 
@@ -573,34 +566,83 @@ class SupervoxelLineageTemplate(dj.Computed):
 
     # --- main entry point ------------------------------------------------
 
-    def make(self, key, cutoff=None, max_n=None, archive_csv=True, verbose=False):
-        sv_id = key['super_vox_id']
-        if verbose:
-            print(f"Fetching lineage for supervoxel {sv_id}")
+    def sync_from_coords(self, cutoff=None, max_n=None, archive_csv=True,
+                         suppress_errors=True, display_progress=True, verbose=False) -> int:
+        """Fetch and store lineage for every supervoxel in `tab_sv` not yet in this table.
 
-        current_root, nodes = self._fetch_lineage(sv_id)
-        all_rows = [self._node_to_row(key, node) for node in nodes]
+        Replaces the old dj.Computed populate()/make() flow: many voxel coords in
+        `tab_sv` (PK: seg_vox_x/y/z) can resolve to the same super_vox_id, so
+        driving this off a `dj.U('super_vox_id')`-deduped key_source didn't fit
+        DataJoint's populate() machinery cleanly. This does the same dedup by
+        hand and fetches/inserts one row per new supervoxel.
 
-        master_row = {
-            **key,
-            'current_root': current_root,
-            'fetched_at': datetime.now(tz=timezone.utc),
-        }
+        Per-supervoxel try/except: a CAVE failure on one supervoxel does not
+        abort the batch (unless suppress_errors=False); the failure is printed
+        and the next supervoxel is processed.
 
-        # Archive the COMPLETE lineage to the CSV cache before filtering, so no
-        # seg_id is ever lost even though the DB only keeps a recent window.
-        if archive_csv and self._lineage_cache_csv:
-            self._append_rows_to_csv(master_row, all_rows)
+        Returns the number of supervoxels newly inserted.
+        """
+        target_ids = set(int(v) for v in (
+            dj.U('super_vox_id') & (self.tab_sv & 'super_vox_id IS NOT NULL')
+        ).fetch('super_vox_id'))
+        existing_ids = set(self.fetch('super_vox_id').tolist()) if len(self) > 0 else set()
+        new_ids = target_ids - existing_ids
 
-        # Only recent nodes (plus the current root), capped at _lineage_max_n,
-        # go into the DB — keeps the part table slim by dropping long-outdated
-        # root IDs and bounding how many are kept per supervoxel.
+        print(f"[sync_from_coords] {len(new_ids)} new supervoxel(s) to fetch lineage for "
+              f"(total target={len(target_ids)}, existing={len(existing_ids)})")
+        if not new_ids:
+            return 0
+
         cutoff = self._resolve_cutoff(cutoff)
-        lineage_rows = self._select_db_rows(
-            all_rows, cutoff, keep_ids={current_root}, max_n=self._resolve_max_n(max_n))
+        max_n = self._resolve_max_n(max_n)
+        archive_csv = archive_csv and bool(self._lineage_cache_csv)
 
-        self.insert1({**master_row, 'n_nodes': len(lineage_rows)})
-        self.Lineage().insert(rows=lineage_rows)
+        if display_progress:
+            from tqdm import tqdm
+        else:
+            tqdm = lambda x, **kw: x  # noqa: E731
+
+        n_inserted = 0
+        n_failed = 0
+        for sv_id in tqdm(sorted(new_ids), desc="[sync_from_coords] fetching lineage"):
+            key = {'super_vox_id': int(sv_id)}
+            if verbose:
+                print(f"[sync_from_coords] fetching lineage for supervoxel {sv_id}")
+
+            try:
+                current_root, nodes = self._fetch_lineage(sv_id)
+            except Exception as e:
+                n_failed += 1
+                msg = f"[sync_from_coords] lineage fetch failed for sv {sv_id}: {e}"
+                if suppress_errors:
+                    print(msg)
+                    continue
+                raise
+
+            all_rows = [self._node_to_row(key, node) for node in nodes]
+            master_row = {
+                **key,
+                'current_root': current_root,
+                'fetched_at': datetime.now(tz=timezone.utc),
+            }
+
+            # Archive the COMPLETE lineage to the CSV cache before filtering, so no
+            # seg_id is ever lost even though the DB only keeps a recent window.
+            if archive_csv:
+                self._append_rows_to_csv(master_row, all_rows)
+
+            # Only recent nodes (plus the current root), capped at _lineage_max_n,
+            # go into the DB — keeps the part table slim by dropping long-outdated
+            # root IDs and bounding how many are kept per supervoxel.
+            lineage_rows = self._select_db_rows(
+                all_rows, cutoff, keep_ids={current_root}, max_n=max_n)
+
+            self.insert1({**master_row, 'n_nodes': len(lineage_rows)})
+            self.Lineage().insert(rows=lineage_rows)
+            n_inserted += 1
+
+        print(f"[sync_from_coords] done: {n_inserted} supervoxel(s) inserted, {n_failed} failed")
+        return n_inserted
 
     # --- CSV cache helpers -----------------------------------------------
 
@@ -882,7 +924,7 @@ class SupervoxelLineageTemplate(dj.Computed):
 
         for key in tqdm(keys):
             n_checked += 1
-            sv_id = (self.tab_sv & key).fetch1('super_vox_id')
+            sv_id = key['super_vox_id']
 
             try:
                 current_root, nodes = self._fetch_lineage(sv_id)

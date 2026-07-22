@@ -10,8 +10,9 @@ Pipeline:
     2. Fill in missing Soma Coords from CellCoord candidate/lineage data. There is no
        database source for Nuc Coords, so those are only reformatted (not backfilled).
     3. Fill in missing Nuc/Soma SupervoxID by looking up the current supervoxel at the
-       recorded voxel coordinates. Existing values that disagree with the database are
-       left untouched and reported in a warning, not overwritten.
+       recorded voxel coordinates. Existing values that disagree with the database are,
+       by default, left untouched and reported in a warning, not overwritten (unless
+       --inplace, see below).
     4. Update "NEW Latest SegID"/"NEW Latest NucID" from the current lineage root
        (SupervoxelLineage.current_root) of the recorded Soma/Nuc supervoxel -- proofreading
        merges/splits keep changing which root id a supervoxel currently belongs to. Rows
@@ -21,12 +22,22 @@ Pipeline:
        what happens to cells with no current prediction: leave the existing value in
        place (default) or blank it out.
 
-Writes a single output CSV with a "with_updates" suffix.
+By default, updated/backfilled values are written into separate "NEW ..." columns
+(with "CHANGED ..." columns flagging reformatted Nuc/Soma Coords), leaving the original
+columns untouched for manual review. Pass --inplace to instead overwrite the existing
+columns directly (e.g. "Latest SegID", "Soma Coords") and skip creating the NEW/CHANGED
+columns; in this mode, existing values that disagree with the database (step 3) are also
+overwritten rather than left untouched, since there's no separate NEW column left for
+manual comparison.
+
+Writes a single output CSV with a "with_updates" suffix, plus a per-column report CSV
+(same name with a "report" suffix instead) recording how many entries were added
+(blank -> a value) vs. changed (a value -> a different value) for each updated column.
 
 Run as a script:
 
-    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_cells_morph.yaml
-    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_cells_bc.yaml
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_cells_morph.yaml --verbose
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_cells_bc.yaml --verbose
 """
 
 import argparse
@@ -49,7 +60,7 @@ def build_row_cell_mapping(df_main, SpreadsheetCell, spsh_id=1, ds=2, expect_nuc
                            extra_seg_cols=(), extra_nuc_cols=()):
     """Step 1: match each df_main row to a database `cell` via seg ID, then (if
     expect_nuc) nuc ID, then row index (`row_col` -- the sheet's row-identifier
-    column, which varies between spreadsheets, e.g. "Index" vs "Index BC Sheet").
+    column, can vary between spreadsheets, e.g. "Index" vs "Index BC Sheet").
 
     `extra_seg_cols`/`extra_nuc_cols` are tried after the standard SEG_COLS_MAIN/
     NUC_COLS_MAIN columns within their tier -- pass e.g. ("NEW Latest SegID",) on a
@@ -120,12 +131,14 @@ def build_row_cell_mapping(df_main, SpreadsheetCell, spsh_id=1, ds=2, expect_nuc
     return row_cell
 
 
-def fill_missing_coords(df_main, row_cell, CellCoord):
+def fill_missing_coords(df_main, row_cell, CellCoord, overwrite_mismatches=False):
     """Step 2: reformat Nuc/Soma Coords, and fill missing Soma Coords from CellCoord
     lineage data (no database source exists for Nuc Coords). `row_cell` may be empty
     (e.g. called before any row<->cell matching has happened yet, just to reformat
     coords for the coord -> supervoxel -> lineage chain) -- the CellCoord backfill is
-    then simply skipped, since it has nothing to look up."""
+    then simply skipped, since it has nothing to look up. `overwrite_mismatches` (set
+    when --inplace) forces Soma Coords entries that disagree with the database to be
+    overwritten instead of left untouched -- see fill_missing_from_lookup."""
     logger.info("Step 2: filling missing coordinates")
 
     df_main['NEW Nuc Coords'] = df_main['Nuc Coords'].apply(spsh_utils.heal_coord)
@@ -144,11 +157,13 @@ def fill_missing_coords(df_main, row_cell, CellCoord):
         )
 
         row_to_cell_str = {i: str(c) for i, c in row_cell.items()}
-        n_filled, n_mismatched = spsh_utils.fill_missing_from_lookup(
+        n_filled, n_overwritten, n_mismatched = spsh_utils.fill_missing_from_lookup(
             df_main, row_to_cell_str, df_lin['Soma Coords'], 'NEW Soma Coords',
             existing_col='Soma Coords', warn_label='Soma Coords',
+            overwrite_mismatches=overwrite_mismatches,
         )
-        logger.info(f"Soma Coords: filled {n_filled}, mismatched {n_mismatched}")
+        logger.info(f"Soma Coords: filled {n_filled}, overwritten {n_overwritten}, "
+                    f"mismatched (left unchanged) {n_mismatched}")
 
     df_main['CHANGED Nuc Coords'] = np.where(
         df_main['NEW Nuc Coords'].astype(str) != df_main['Nuc Coords'].astype(str), 'Yes', '')
@@ -161,9 +176,10 @@ def fill_missing_coords(df_main, row_cell, CellCoord):
     return df_main
 
 
-def fill_missing_supervoxels(df_main, SupervoxelFromCoord):
+def fill_missing_supervoxels(df_main, SupervoxelFromCoord, overwrite_mismatches=False):
     """Step 3: fill missing Nuc/Soma SupervoxID from the current segmentation at the
-    recorded voxel coordinates; warn (without overwriting) on mismatches."""
+    recorded voxel coordinates; warn on mismatches, or overwrite them if
+    `overwrite_mismatches` is set (--inplace)."""
     logger.info("Step 3: filling missing supervoxel IDs")
 
     # super_vox_id is a nullable int64 (NULL when a lookup failed) -- restrict to
@@ -185,11 +201,13 @@ def fill_missing_supervoxels(df_main, SupervoxelFromCoord):
             for i, row in df_main.loc[has_coord, [x, y, z]].iterrows()
         }
 
-        n_filled, n_mismatched = spsh_utils.fill_missing_from_lookup(
+        n_filled, n_overwritten, n_mismatched = spsh_utils.fill_missing_from_lookup(
             df_main, row_to_voxel, df_coord2sv['super_vox_id'], f'NEW {sv_col}',
             existing_col=sv_col, warn_label=sv_col,
+            overwrite_mismatches=overwrite_mismatches,
         )
-        logger.info(f"{sv_col}: filled {n_filled}, mismatched {n_mismatched}")
+        logger.info(f"{sv_col}: filled {n_filled}, overwritten {n_overwritten}, "
+                    f"mismatched (left unchanged) {n_mismatched}")
 
     return df_main
 
@@ -218,7 +236,7 @@ def fill_update_latest_ids(df_main, SupervoxelLineage):
             i: str(v) for i, v in df_main[sv_col].items()
             if pd.notna(v) and str(v).strip() not in ('', 'nan', 'None')
         }
-        n = spsh_utils.sync_column_from_lookup(df_main, row_to_sv, current_root, new_col, clear_missing=False)
+        n, _touched = spsh_utils.sync_column_from_lookup(df_main, row_to_sv, current_root, new_col, clear_missing=False)
         logger.info(f"{new_col}: wrote {n} rows")
 
     return df_main
@@ -237,19 +255,28 @@ def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier):
 
 def update_classifier_predictions(df_main, row_cell, CellType, CellClass,
                                    type_classifier_id, class_classifier_id, clear_missing=False):
-    """Step 5: update the machine-prediction columns from the latest classifier run."""
+    """Step 5: update the machine-prediction columns from the latest classifier run.
+
+    Returns (df_main, touched) -- `touched` maps each prediction column's base name (e.g.
+    "Cell Type (machine)") to the list of row labels actually written into its NEW column.
+    Unlike the other NEW columns, these start out blank rather than a copy of the base
+    column (see sync_column_from_lookup), so --inplace needs `touched` to know which rows
+    to bring over when collapsing NEW back onto the base column -- untouched rows must
+    keep whatever the base column already had, not be blanked out.
+    """
     logger.info("Step 5: updating classifier predictions")
 
     row_to_cell_str = {i: str(c) for i, c in row_cell.items()}
+    touched = {}
 
     df_type = (CellType() & dict(classifier_id=type_classifier_id)).to_pandas().reset_index().set_index('cell')
     df_type.index = df_type.index.astype(str)
     df_type = df_type[~df_type.index.duplicated(keep='first')]
 
-    n = spsh_utils.sync_column_from_lookup(
+    n, touched['Cell Type (machine)'] = spsh_utils.sync_column_from_lookup(
         df_main, row_to_cell_str, df_type['label1'], 'NEW Cell Type (machine)', clear_missing=clear_missing)
     logger.info(f"Cell Type: wrote {n} rows")
-    n = spsh_utils.sync_column_from_lookup(
+    n, touched['Confidence Cell Type (machine)'] = spsh_utils.sync_column_from_lookup(
         df_main, row_to_cell_str, df_type['label1_prob'], 'NEW Confidence Cell Type (machine)',
         formatter=lambda v: f"{v:.2f}", clear_missing=clear_missing)
     logger.info(f"Cell Type confidence: wrote {n} rows")
@@ -258,18 +285,94 @@ def update_classifier_predictions(df_main, row_cell, CellType, CellClass,
     df_class.index = df_class.index.astype(str)
     df_class = df_class[~df_class.index.duplicated(keep='first')]
 
-    n = spsh_utils.sync_column_from_lookup(
+    n, touched['Cell Class (machine)'] = spsh_utils.sync_column_from_lookup(
         df_main, row_to_cell_str, df_class['label1'], 'NEW Cell Class (machine)', clear_missing=clear_missing)
     logger.info(f"Cell Class: wrote {n} rows")
-    n = spsh_utils.sync_column_from_lookup(
+    n, touched['Confidence Cell Class (machine)'] = spsh_utils.sync_column_from_lookup(
         df_main, row_to_cell_str, df_class['label1_prob'], 'NEW Confidence Cell Class (machine)',
         formatter=lambda v: f"{v:.2f}", clear_missing=clear_missing)
     logger.info(f"Cell Class confidence: wrote {n} rows")
 
+    return df_main, touched
+
+
+# NEW-column -> base-column maps used both to build the update report and, under
+# --inplace, to collapse NEW columns back onto their base column and drop CHANGED
+# columns. "Full copy" NEW columns are always fully populated (a copy of the base column
+# with resolved values written on top), so collapsing is a straight overwrite. "Sparse"
+# NEW columns (the classifier predictions) start out blank and are only written for rows
+# with a fresh prediction -- collapsing must only touch those rows (see `touched` above),
+# or untouched rows would be wrongly blanked out.
+FULL_COPY_NEW_TO_BASE = {
+    'NEW Nuc Coords': 'Nuc Coords',
+    'NEW Soma Coords': 'Soma Coords',
+    'NEW Nuc SupervoxID': 'Nuc SupervoxID',
+    'NEW Soma SupervoxID': 'Soma SupervoxID',
+    'NEW Latest SegID': 'Latest SegID',
+    'NEW Latest NucID': 'Latest NucID',
+}
+SPARSE_NEW_TO_BASE = {
+    'NEW Cell Type (machine)': 'Cell Type (machine)',
+    'NEW Confidence Cell Type (machine)': 'Confidence Cell Type (machine)',
+    'NEW Cell Class (machine)': 'Cell Class (machine)',
+    'NEW Confidence Cell Class (machine)': 'Confidence Cell Class (machine)',
+}
+CHANGED_COLUMNS = ('CHANGED Nuc Coords', 'CHANGED Soma Coords')
+
+
+def build_report(df_main, classifier_touched):
+    """Build a per-column report of how many entries were added (blank -> a value) vs.
+    changed (a value -> a different value), comparing each NEW column to its base column.
+    Must run before apply_inplace, which drops the NEW columns this reads."""
+    logger.info("Building update report")
+
+    rows = []
+    for new_col, base_col in FULL_COPY_NEW_TO_BASE.items():
+        if new_col not in df_main.columns:
+            continue
+        n_added, n_changed = spsh_utils.diff_counts(df_main[base_col], df_main[new_col])
+        rows.append({'column': base_col, 'n_added': n_added, 'n_changed': n_changed})
+
+    for new_col, base_col in SPARSE_NEW_TO_BASE.items():
+        if new_col not in df_main.columns:
+            continue
+        touched = classifier_touched.get(base_col, [])
+        if touched:
+            n_added, n_changed = spsh_utils.diff_counts(df_main.loc[touched, base_col], df_main.loc[touched, new_col])
+        else:
+            n_added, n_changed = 0, 0
+        rows.append({'column': base_col, 'n_added': n_added, 'n_changed': n_changed})
+
+    report_df = pd.DataFrame(rows, columns=['column', 'n_added', 'n_changed'])
+    for _, r in report_df.iterrows():
+        logger.info(f"{r['column']}: {r['n_added']} added, {r['n_changed']} changed")
+    return report_df
+
+
+def apply_inplace(df_main, classifier_touched):
+    """Overwrite base columns from their NEW counterparts and drop the NEW/CHANGED
+    columns, so the output CSV has no separate "NEW"/"CHANGED" columns -- the base
+    columns themselves carry the update."""
+    logger.info("Applying updates in-place: overwriting base columns, dropping NEW/CHANGED columns")
+
+    for new_col, base_col in FULL_COPY_NEW_TO_BASE.items():
+        df_main[base_col] = df_main[new_col]
+        df_main = df_main.drop(columns=[new_col])
+
+    for new_col, base_col in SPARSE_NEW_TO_BASE.items():
+        touched = classifier_touched.get(base_col, [])
+        if touched:
+            df_main.loc[touched, base_col] = df_main.loc[touched, new_col]
+        df_main = df_main.drop(columns=[new_col])
+
+    for c in CHANGED_COLUMNS:
+        if c in df_main.columns:
+            df_main = df_main.drop(columns=[c])
+
     return df_main
 
 
-def main(config_path, clear_missing_predictions=None, verbose=False, log_file=None):
+def main(config_path, clear_missing_predictions=None, inplace=None, verbose=False, log_file=None):
     setup_logging(verbose=verbose, log_file=log_file)
     cfg = load_config(config_path)
     logger.debug(f"Config: {cfg}")
@@ -287,36 +390,50 @@ def main(config_path, clear_missing_predictions=None, verbose=False, log_file=No
 
     if clear_missing_predictions is None:
         clear_missing_predictions = cfg.get('update', {}).get('clear_missing_predictions', False)
+    if inplace is None:
+        inplace = cfg.get('update', {}).get('inplace', False)
 
     file_path, df_main = spsh_utils.load_main(ew2_main_dir, prefix=filename_prefix)
 
     # Derive lineage-based Latest SegID/NucID from the raw coords, before any row<->cell
     # matching -- fill_missing_supervoxels/fill_update_latest_ids never use row_cell (they
     # only walk raw coords -> supervoxel -> lineage), so this doesn't need a match to run.
-    df_main = fill_missing_coords(df_main, row_cell={}, CellCoord=tabs.CellCoord)
-    df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord)
+    df_main = fill_missing_coords(df_main, row_cell={}, CellCoord=tabs.CellCoord, overwrite_mismatches=inplace)
+    df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord, overwrite_mismatches=inplace)
     df_main = fill_update_latest_ids(df_main, tabs.SupervoxelLineage)
 
     # Single matching pass: NEW Latest SegID/NucID are available as extra candidates
     # from the start, resolving rows whose original Latest SegID/NucID was blank or stale.
-    row_cell = spsh_utils.build_row_cell_mapping(
+    # (Kept as "NEW" columns here regardless of --inplace -- the NEW/base collapse only
+    # happens right before writing the CSV, once nothing else needs to read from them.)
+    row_cell = build_row_cell_mapping(
         df_main, tabs.SpreadsheetCell, spsh_id=spsh_id, ds=ds, expect_nuc=expect_nuc, row_col=row_col,
         extra_seg_cols=('NEW Latest SegID',), extra_nuc_cols=('NEW Latest NucID',))
 
     # Finalize: backfill any still-missing coords from CellCoord.Lineage now that cells
     # are known, and re-derive supervoxel ids for the coords that were just backfilled.
-    df_main = fill_missing_coords(df_main, row_cell, tabs.CellCoord)
-    df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord)
+    df_main = fill_missing_coords(df_main, row_cell, tabs.CellCoord, overwrite_mismatches=inplace)
+    df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord, overwrite_mismatches=inplace)
 
     type_classifier_id, class_classifier_id = get_latest_classifier_ids(
         tabs.CellTypeClassifier, tabs.CellClassClassifier)
-    df_main = update_classifier_predictions(
+    df_main, classifier_touched = update_classifier_predictions(
         df_main, row_cell, tabs.CellType, tabs.CellClass, type_classifier_id, class_classifier_id,
         clear_missing=clear_missing_predictions)
+
+    report_df = build_report(df_main, classifier_touched)
+
+    if inplace:
+        df_main = apply_inplace(df_main, classifier_touched)
 
     out_path = file_path.replace('.csv', ' with_updates.csv')
     df_main.to_csv(out_path, index=False)
     logger.info(f"Saved: {out_path}")
+
+    report_path = out_path.replace('.csv', ' report.csv')
+    report_df.to_csv(report_path, index=False)
+    logger.info(f"Saved report: {report_path}")
+
     return out_path
 
 
@@ -332,6 +449,14 @@ if __name__ == '__main__':
                              'prediction (default: leave existing values in place; overrides the config '
                              'file\'s update.clear_missing_predictions when passed).')
     parser.add_argument(
+        '--inplace', action='store_true', default=None,
+        help='Overwrite existing columns (e.g. "Latest SegID", "Soma Coords") directly instead of '
+             'creating separate "NEW ..." columns; "CHANGED ..." tracking columns are not created '
+             'either. A new CSV is still written (with a "with_updates" suffix), and a per-column '
+             '"added"/"changed" report CSV is written alongside it either way. Overrides the config '
+             'file\'s update.inplace when passed.',
+    )
+    parser.add_argument(
         '--verbose',
         action='store_true',
         help='Enable DEBUG-level logging.',
@@ -342,5 +467,5 @@ if __name__ == '__main__':
         help='Also write logs to this file, in addition to the console.',
     )
     args = parser.parse_args()
-    main(args.config, clear_missing_predictions=args.clear_missing_predictions,
+    main(args.config, clear_missing_predictions=args.clear_missing_predictions, inplace=args.inplace,
          verbose=args.verbose, log_file=args.log_file)
