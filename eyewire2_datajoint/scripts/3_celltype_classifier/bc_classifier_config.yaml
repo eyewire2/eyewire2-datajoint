@@ -3,8 +3,8 @@
 # Writes to bc_schema (not morph_schema) — BC celltype labels live there.
 
 input:
-  # If `root` is set, dirs resolve to `root/<dir>`; otherwise against the repo-root data/ directory.
-  root: /gpfs01/berens/data/data/Eyewire2/database-exports/
+  # `dir` resolves to `<data.root>/<dir>` (data.root comes from the project's
+  # config.yaml/config.local.yaml), or `root` here to override it for this section.
   dir: all_neurons
   drop_prefixes: ["ALLemb_"]
 
@@ -81,7 +81,6 @@ classifier:
   ignore_types_extra: []
 
 output:
-  root: /gpfs01/berens/data/data/Eyewire2/database-exports/
   dir: clf_bcs
   filename_template: "df_bcs_{timestamp}.pickle"
   feat_names_filename_template: "df_bcs_feat_names_{timestamp}.csv"

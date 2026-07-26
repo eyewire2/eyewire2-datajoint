@@ -2,10 +2,36 @@ import os
 from pathlib import Path
 
 import datajoint as dj
+import yaml
 
 # eyewire2_datajoint/utils/paths.py -> repo root is two levels up.
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _deep_merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def _load_project_config() -> dict:
+    cfg = {}
+    # config.local.yaml is gitignored; each user can add one to override
+    # values (e.g. data.root) from the committed config.yaml.
+    for name in ("config.yaml", "config.local.yaml"):
+        path = PROJECT_ROOT / name
+        if path.exists():
+            with open(path) as f:
+                _deep_merge(cfg, yaml.safe_load(f) or {})
+    return cfg
+
+
+PROJECT_CFG = _load_project_config()
+DEFAULT_DATA_ROOT = PROJECT_CFG.get("data", {}).get("root")
 
 
 def set_data_dir(path):
@@ -36,16 +62,18 @@ def resolve_data_dir(subpath) -> Path:
 def resolve_io_dir(cfg_section, dir_key='dir') -> Path:
     """Resolve an input/output directory from a script's config section.
 
-    If the section defines a `root`, the directory is ``root / cfg[dir_key]``
-    (an absolute location such as a fileserver export root). Otherwise it falls
-    back to resolve_data_dir(), i.e. the repo-root ``data/`` folder, overridable
-    via set_data_dir() / a `--data-dir` CLI flag.
+    The directory is ``root / cfg[dir_key]``, where `root` is (in order of
+    precedence) the section's own `root` (an explicit per-script override),
+    else `data.root` from the project-root config.yaml/config.local.yaml
+    (see utils/paths.py's _load_project_config()). If neither is set, it
+    falls back to resolve_data_dir(), i.e. the repo-root ``data/`` folder,
+    overridable via set_data_dir() / a `--data-dir` CLI flag.
 
     `dir_key` selects which key inside the section holds the subdirectory name
     (e.g. 'all_cells_dir' for sections that reference several directories).
     """
     subdir = cfg_section[dir_key]
-    root = cfg_section.get('root')
+    root = cfg_section.get('root') or DEFAULT_DATA_ROOT
     if root:
         return Path(root) / subdir
     return resolve_data_dir(subdir)

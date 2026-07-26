@@ -2,8 +2,8 @@
 # Reads the "all_neurons" pickle produced by cellclass_classifier.py.
 
 input:
-  # If `root` is set, dirs resolve to `root/<dir>`; otherwise against the repo-root data/ directory.
-  root: /gpfs01/berens/data/data/Eyewire2/database-exports/
+  # `dir` resolves to `<data.root>/<dir>` (data.root comes from the project's
+  # config.yaml/config.local.yaml), or `root` here to override it for this section.
   dir: all_neurons
   drop_prefixes: ["ALLemb_"]
 
@@ -190,7 +190,6 @@ classifier:
     - "Medium-field deep in IPL"
 
 output:
-  root: /gpfs01/berens/data/data/Eyewire2/database-exports/
   dir: clf_rgcs_and_acs
   filename_template: "df_rgcs_and_acs_{timestamp}.pickle"
   feat_names_filename_template: "df_rgcs_and_acs_feat_names_{timestamp}.csv"

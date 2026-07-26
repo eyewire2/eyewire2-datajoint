@@ -1,8 +1,8 @@
 # Config for cellclass_classifier.py — trains BC/AC/RGC/HC/.../Fragment classifier.
 
 input:
-  # If `root` is set, dirs resolve to `root/<dir>`; otherwise against the repo-root data/ directory.
-  root: /gpfs01/berens/data/data/Eyewire2/database-exports/
+  # `dir` keys resolve to `<data.root>/<dir>` (data.root comes from the project's
+  # config.yaml/config.local.yaml), or `root` here to override it for this section.
   all_cells_dir: all_cells
   all_bcs_dir: all_bcs
 
@@ -181,7 +181,6 @@ classifier:
   other_threshold: 0.0
 
 output:
-  root: /gpfs01/berens/data/data/Eyewire2/database-exports/
   dir: all_neurons
   filename_template: "df_all_neurons_{timestamp}.pickle"
   feat_names_filename_template: "df_all_neurons_feat_names_{timestamp}.csv"
