@@ -31,7 +31,6 @@ Run as a script:
 
 import argparse
 import logging
-from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -44,72 +43,6 @@ from eyewire2_datajoint.utils.io import load_config
 from eyewire2_datajoint.utils.script_logging import setup_logging
 
 logger = logging.getLogger(__name__)
-
-
-def build_row_cell_mapping(df_main, SpreadsheetCell, spsh_id=1, ds=2, expect_nuc=True, row_col='Index'):
-    """Step 1: match each df_main row to a database `cell` via seg ID, then (if
-    expect_nuc) nuc ID, then row index (`row_col` -- the sheet's row-identifier
-    column, which varies between spreadsheets, e.g. "Index" vs "Index BC Sheet")."""
-    logger.info("Step 1: matching spreadsheet rows to database cells")
-    logger.debug(f"df_main columns ({len(df_main.columns)}): {list(df_main.columns)}")
-
-    if row_col not in df_main.columns:
-        raise ValueError(
-            f"df_main has no {row_col!r} column (row-fallback matching needs it). "
-            f"Available columns: {list(df_main.columns)}"
-        )
-
-    base = SpreadsheetCell() & f"spsh_id={spsh_id} and ds={ds}"
-    for c in ('cell', 'nuc', 'row'):
-        if c not in base.heading.names:
-            raise ValueError(f"SpreadsheetCell frame missing required column: {c}")
-
-    # `cell`/`nuc` are nullable bigint columns; fetching them with NULLs present coerces
-    # the whole column to float64, which silently corrupts 18-digit segment/nucleus ids
-    # (they can't round-trip through float64 precision). Restrict to non-null before
-    # fetching to pandas so DataJoint keeps them as exact int64. A restriction that
-    # matches zero rows (e.g. bc_schema, where `nuc` is essentially never populated)
-    # makes to_pandas() drop the secondary-attribute columns entirely, so guard on
-    # `.empty` rather than indexing into columns that may not exist.
-    cell_ref = (base & 'cell IS NOT NULL').to_pandas().reset_index()
-    if cell_ref.empty:
-        cell_to_cell, row_to_cell = {}, {}
-    else:
-        cell_ref['cell'] = cell_ref['cell'].astype(str)
-        cell_to_cell = {c: c for c in cell_ref['cell']}
-        row_to_cell = cell_ref[cell_ref['row'].notna()].drop_duplicates('row', keep='first').set_index('row')['cell'].to_dict()
-
-    tiers: list[tuple[str, tuple[str, ...], dict]] = [('seg', spsh_utils.SEG_COLS_MAIN, cell_to_cell)]
-    if expect_nuc:
-        nuc_ref = (base & 'nuc IS NOT NULL AND cell IS NOT NULL').to_pandas().reset_index()
-        if nuc_ref.empty:
-            nuc_to_cell = {}
-        else:
-            nuc_ref['cell'] = nuc_ref['cell'].astype(str)
-            nuc_ref['nuc'] = nuc_ref['nuc'].astype(str)
-            nuc_to_cell = nuc_ref.drop_duplicates('nuc', keep='first').set_index('nuc')['cell'].to_dict()
-        tiers.append(('nuc', spsh_utils.NUC_COLS_MAIN, nuc_to_cell))
-    else:
-        logger.debug("expect_nuc=False: skipping nuc-based matching tier")
-
-    row_cell, match_source, unmatched = spsh_utils.match_rows_to_ids(
-        df_main,
-        tiers=tiers,
-        row_col=row_col,
-        row_to_id=row_to_cell,
-        id_length=18,
-    )
-
-    total = df_main.shape[0]
-    src_counts = Counter(match_source.values())
-    summary_lines = [f"Total rows:      {total:>5}"]
-    for s in ('seg', 'nuc', 'row'):
-        summary_lines.append(f"  Matched by {s}: {src_counts.get(s, 0):>5}  ({src_counts.get(s, 0) / total:.1%})")
-    summary_lines.append(f"  Matched total:  {len(row_cell):>5}  ({len(row_cell) / total:.1%})")
-    summary_lines.append(f"  No match:       {len(unmatched):>5}  ({len(unmatched) / total:.1%})")
-    logger.info("\n".join(summary_lines))
-
-    return row_cell
 
 
 def fill_missing_coords(df_main, row_cell, CellCoord):
@@ -275,7 +208,7 @@ def main(config_path, clear_missing_predictions=None, verbose=False, log_file=No
 
     file_path, df_main = spsh_utils.load_main(ew2_main_dir, prefix=filename_prefix)
 
-    row_cell = build_row_cell_mapping(
+    row_cell = spsh_utils.build_row_cell_mapping(
         df_main, tabs.SpreadsheetCell, spsh_id=spsh_id, ds=ds, expect_nuc=expect_nuc, row_col=row_col)
     df_main = fill_missing_coords(df_main, row_cell, tabs.CellCoord)
     df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord)

@@ -1,0 +1,41 @@
+# Config for apply_human_labels.py -- writes an eyewire2-explorer Labeling-tab
+# session (DataStore.export_labels() output) back into the master spreadsheet,
+# next to the existing "NEW ... (machine)" classifier-prediction columns.
+#
+# Recommended flow: run update_spreadsheet.py first (writes the machine
+# columns + a " with_updates.csv"), then point spreadsheet.input_csv at that
+# output so the final CSV carries both machine and human columns.
+
+connection:
+  schema: morph
+  schema_name: ageuler_eyewire_ii_morph_v2
+
+dataset:
+  ds: 2
+  spsh_id: 1
+  # Whether cells in this schema are expected to have a Nuc ID recorded -- controls
+  # whether the nuc-based matching tier is attempted.
+  expect_nuc: true
+
+spreadsheet:
+  # If set, read this CSV instead of the raw master spreadsheet (e.g.
+  # update_spreadsheet.py's own " with_updates.csv" output). Null falls back
+  # to ew2_main_dir/filename_prefix below (the raw master spreadsheet).
+  input_csv: null
+  ew2_main_dir: /gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_cells/
+  filename_prefix: "Eyewire II Proofread Cells Main List - All Cells"
+  row_col: "Index"
+
+labels:
+  # Output of eyewire2-explorer's Labeling tab: DataStore.export_labels().
+  input_path: /path/to/eyewire2-explorer/results/labels.csv
+  cell_col: cell
+  # Which label-CSV column writes into which spreadsheet column.
+  columns:
+    celltype: "NEW Cell Type (human)"
+    cellclass: "NEW Cell Class (human)"
+    cluster_approval: "NEW Cluster Approval"
+  # Optional: eyewire2-explorer's DataStore.export_history() output, for a
+  # basic per-cell provenance note (who/when a label last changed). Null skips it.
+  audit_trail_path: null
+  note_col: "Human Label Note"
