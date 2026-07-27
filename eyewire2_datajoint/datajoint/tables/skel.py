@@ -233,6 +233,8 @@ class SkelTemplate(dj.Computed):
                 if verbose:
                     print(f"Loading external skeleton for {cell} (ds{ds}) from {swc_path}")
                 skel = load_skel(swc_path, target_unit='nm')
+                skel.node2verts = None
+                skel.vert2node = None
 
                 if soma_seed_point_nm is not None:
                     old_center = skel.soma.center

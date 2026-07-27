@@ -491,8 +491,9 @@ class SkelFinalTemplate(dj.Computed):
     @staticmethod
     def save_skel(skel_file, skel):
         skel.convert_unit(target_unit='um')
-        if len(skel.node2verts) == 0:
+        if skel.node2verts is not None and len(skel.node2verts) == 0:
             skel.node2verts = None  # guard skeliner to_npz np.concatenate([])
+            skel.vert2node = None
         skel.to_npz(path=skel_file)
 
     def make_compute(self, key, verbose=False, skel_file=None, mesh_file=None):
