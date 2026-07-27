@@ -1,7 +1,10 @@
 {
   "permissions": {
     "allow": [
-      "Bash(python -c \"import yaml; yaml.safe_load\\(open\\('eyewire2_datajoint/datajoint/schemas/morph_schema/morph_schema_config.yaml'\\)\\); print\\('YAML OK'\\)\")"
+      "Bash(python -c \"import yaml; yaml.safe_load\\(open\\('eyewire2_datajoint/datajoint/schemas/morph_schema/morph_schema_config.yaml'\\)\\); print\\('YAML OK'\\)\")",
+      "Bash(python -c \"import skeliner, inspect; print\\(skeliner.__file__\\); print\\(skeliner.__version__\\)\")",
+      "Bash(rm eyewire2_datajoint/scripts/0_fit_sac_surface/fit_SAC_surface_e2006.py eyewire2_datajoint/scripts/0_fit_sac_surface/fit_SAC_surface_ew2.py)",
+      "Bash(python -m py_compile eyewire2_datajoint/scripts/0_fit_sac_surface/fit_SAC_surface.py)"
     ]
   }
 }
