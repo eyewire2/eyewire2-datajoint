@@ -16,7 +16,9 @@ from tqdm import tqdm
 
 from eyewire2_datajoint.utils import plot_skel, load_mesh, load_skel
 from eyewire2_datajoint.paths import get_data_dir
-from eyewire2_datajoint.utils.postprocess import apply_manual_axon, finalize_skel, postprocess_axon
+from eyewire2_datajoint.utils.postprocess import (
+    apply_manual_axon, connect_skeleton_without_mesh, finalize_skel, postprocess_axon,
+)
 
 
 @contextmanager
@@ -336,6 +338,22 @@ class SkelFinalTemplate(dj.Computed):
     min_rescue_distal_nodes: int = 5
     max_subtree_eval_um: float = 250.0
 
+    # Mesh-free soma reconnection (ds==3 only, see connect_skeleton_without_mesh)
+    # — override in subclass to tune. connect_soma_radius_nm: fixed soma radius
+    #   in nm; None (default) estimates it per-cell from the data instead (the
+    #   largest soma-to-nearest-node gap across all disconnected components).
+    #   connect_soma_radius_margin: safety margin multiplied onto that estimate.
+    #   connect_near_factor/connect_fat_factor: forwarded to
+    #   merge_near_soma_nodes' near/fat test. connect_bridge_max_factor/
+    #   connect_bridge_recalc_after: forwarded to bridge_gaps; None uses its
+    #   adaptive heuristic.
+    connect_soma_radius_nm: float | None = None
+    connect_soma_radius_margin: float = 1.05
+    connect_near_factor: float = 1.2
+    connect_fat_factor: float = 0.20
+    connect_bridge_max_factor: float | None = None
+    connect_bridge_recalc_after: int | None = None
+
     @property
     def definition(self):
         definition = f"""
@@ -497,13 +515,28 @@ class SkelFinalTemplate(dj.Computed):
 
         skel = load_skel(skel_file, target_unit='nm')
 
-        # ds==3 has no real mesh (only a geometric stub -- see mesh.py); its soma was
-        # already established by the source skeleton, so the mesh-based soma-detection
-        # stage is skipped and the mesh is never loaded for it.
+        # ds==3 has no real mesh (only a geometric stub -- see mesh.py), so the
+        # mesh-based soma-detection stage is skipped and the mesh is never loaded
+        # for it. Its SWC-derived soma is often just a point (near-zero radius),
+        # which leaves primary neurites that weren't graph-linked to the soma in
+        # the source file disconnected -- reconnect those here with skeliner's own
+        # mesh-free merge/bridge routines before the mesh-based stage is skipped.
         run_stage_soma = key["ds"] != 3
         mesh = load_mesh(mesh_file) if run_stage_soma else None
         if key["ds"] == 1:
             mesh.vertices = mesh.vertices[:, [2, 1, 0]]
+        connect_info = None
+        if key["ds"] == 3:
+            skel, connect_info = connect_skeleton_without_mesh(
+                skel,
+                soma_radius_nm=self.connect_soma_radius_nm,
+                soma_radius_margin=self.connect_soma_radius_margin,
+                near_factor=self.connect_near_factor,
+                fat_factor=self.connect_fat_factor,
+                bridge_max_factor=self.connect_bridge_max_factor,
+                bridge_recalc_after=self.connect_bridge_recalc_after,
+                verbose=verbose,
+            )
 
         skel_final, modification_info = finalize_skel(
             skel=skel,
@@ -533,6 +566,8 @@ class SkelFinalTemplate(dj.Computed):
             run_stage_warp=True,
             run_stage_axon=True,
         )
+        if connect_info is not None:
+            modification_info['connect'] = connect_info
 
         return skel_final, modification_info
 

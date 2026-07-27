@@ -123,6 +123,86 @@ def detect_soma_and_connect_skeleton(
     return skel, post_info
 
 
+def _soma_radius_to_reconnect(skel: Skeleton) -> float:
+    """Smallest soma radius that brings every disconnected component's nearest
+    node within reach of merge_near_soma_nodes' `near_factor * r_soma` test."""
+    g = ig.Graph(n=len(skel.nodes), edges=[tuple(map(int, e)) for e in skel.edges], directed=False)
+    membership = np.asarray(g.components().membership)
+    soma_cid = membership[0]
+    other_cids = set(membership.tolist()) - {soma_cid}
+    if not other_cids:
+        return float(skel.soma.spherical_radius) or 1.0
+
+    d2c = np.linalg.norm(skel.nodes - np.asarray(skel.soma.center), axis=1)
+    return float(max(d2c[membership == cid].min() for cid in other_cids))
+
+
+def connect_skeleton_without_mesh(
+        skel: Skeleton,
+        *,
+        soma_radius_nm: float | None = None,
+        soma_radius_margin: float = 1.05,
+        near_factor: float = 1.2,
+        fat_factor: float = 0.20,
+        bridge_max_factor: float | None = None,
+        bridge_recalc_after: int | None = None,
+        verbose: bool = False,
+) -> tuple[Skeleton, dict]:
+    """Mesh-free counterpart to detect_soma_and_connect_skeleton(), for a
+    skeleton with no mesh at all (e.g. an externally supplied SWC skeleton).
+
+    An SWC-derived soma is often just a point (radius ~ 0, from a missing or
+    unreliable SWC radius column). merge_near_soma_nodes()'s near/fat test is
+    gated on `near_factor * r_soma`, so a ~0 soma radius means it never
+    triggers -- primary neurites that were traced as separate root branches
+    (not graph-linked to the soma node in the source file) stay disconnected.
+
+    This gives the soma a physically plausible radius first -- `soma_radius_nm`
+    if given, else the largest soma-to-nearest-node gap across all
+    currently-disconnected components (so every one of them is guaranteed to
+    fall inside the merge radius) -- then runs the same merge_near_soma_nodes /
+    bridge_gaps / rebuild_mst sequence the mesh-based pipeline uses, minus
+    detect_soma() and prune_neurites() (which need mesh vertices / node2verts
+    that don't exist here). A no-op if the skeleton is already connected.
+    """
+    post_info = {'ran': False}
+    if skel.check_connectivity():
+        return skel, post_info
+    post_info['ran'] = True
+
+    if soma_radius_nm is None:
+        soma_radius_nm = _soma_radius_to_reconnect(skel) * soma_radius_margin
+    post_info['soma_radius_nm'] = float(soma_radius_nm)
+    skel.soma = Soma.from_sphere(skel.soma.center, soma_radius_nm, verts=None)
+
+    n_nodes_prev = None
+    while n_nodes_prev != skel.nodes.shape[0]:
+        n_nodes_prev = skel.nodes.shape[0]
+        skel = skel.merge_near_soma_nodes(
+            mesh_vertices=None,
+            near_factor=near_factor,
+            fat_factor=fat_factor,
+            verbose=verbose,
+        )
+
+    skel.bridge_gaps(
+        bridge_max_factor=bridge_max_factor,
+        bridge_recalc_after=bridge_recalc_after,
+        rebuild_mst=False,
+        verbose=verbose,
+    )
+
+    if skel.nodes.shape[0] > 1:
+        skel = skel.rebuild_mst(verbose=verbose)
+
+    post_info['connected'] = bool(skel.check_connectivity())
+    if not post_info['connected']:
+        warn(f"connect_skeleton_without_mesh: skeleton still disconnected after "
+             f"merge+bridge (soma_radius_nm={soma_radius_nm:.1f})", stacklevel=2)
+
+    return skel, post_info
+
+
 def warp_skeleton(
         skel: Skeleton,
         surface_mapping: dict,
