@@ -14,8 +14,11 @@ Usage:
 
 import argparse
 import logging
+import warnings
 from datetime import datetime
 from pathlib import Path
+import pandas as pd
+
 
 from eyewire2_datajoint.paths import resolve_io_dir
 from eyewire2_datajoint.utils.dj_connect import connect
@@ -85,6 +88,16 @@ def build_dataframe(tabs, cfg, verbose=True):
     spsh_df = (spreadsheet_cell & 'cell IS NOT NULL').to_pandas()
     spsh_index_names = list(spsh_df.index.names)
     spsh_df = spsh_df.reset_index()
+
+    # to_pandas() upcasts `nuc` to float64 whenever any row is NULL, silently
+    # truncating the 18-digit segment IDs (float64 cannot represent integers that
+    # large exactly). Refetch it as raw Python objects and store it with pandas'
+    # nullable Int64 dtype, which keeps full int64 precision alongside NA values.
+    *key_arrays, nuc_array = (spreadsheet_cell & 'cell IS NOT NULL').fetch(*spsh_index_names, 'nuc')
+    nuc_lookup = pd.DataFrame(dict(zip(spsh_index_names, key_arrays)))
+    nuc_lookup['nuc'] = pd.array(nuc_array, dtype='Int64')
+    spsh_df = spsh_df.drop(columns='nuc').merge(nuc_lookup, on=spsh_index_names, how='left')
+
     spsh_base_cols = set(spsh_df.columns)
     # All spreadsheet `row` PKs that map to each cell, joined into one comma-separated string.
     rows_per_cell = spsh_df.groupby('cell')['row'].apply(lambda s: ','.join(map(str, s)))
@@ -189,6 +202,16 @@ def save_dataframe(df, cfg):
     out_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().replace(minute=0, second=0, microsecond=0).strftime('%Y-%m-%d-%Hh')
     out_path = out_dir / out_cfg['filename_template'].format(timestamp=timestamp)
+
+    # Convert all datajoint paths to strings
+    for col in df.columns:
+        if df[col].dtype == 'object' and df[col].notnull().any():
+            v0 = df.loc[df[col].notnull(), col].iloc[0]
+            if hasattr(v0, "full_path"):
+                df[col] = df[col].apply(lambda x: x.full_path if x is not None else None)
+            else:
+                warnings.warn(f"Column {col} has object type {type(v0)}, but is not a datajoint.objectref.ObjectRef. Leaving as-is.")
+
     df.to_pickle(out_path)
     logger.info(f"Saved {df.shape} dataframe to {out_path}")
     return out_path

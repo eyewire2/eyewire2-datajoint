@@ -154,8 +154,7 @@ def populate_supervoxel_lineages(ds=2, spsh_id=2, date=None, max_age_days=None):
     SupervoxelLineage().export_csv()
     SupervoxelLineage().prune_lineage(cutoff=cutoff, prompt=False, dry_run=False)
     SupervoxelLineage().populate_from_csv(cutoff=cutoff)
-    # This does not work and we don't need it. Should we make this a manual table?
-    #SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True, make_kwargs=dict(cutoff=cutoff))
+    SupervoxelLineage().sync_from_coords(cutoff=cutoff, suppress_errors=True, display_progress=True)
     SupervoxelLineage().update_lineage(f"fetched_at<'{date}'", cutoff=cutoff,
                                        verbose=1, display_progress=True)
 

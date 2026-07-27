@@ -63,6 +63,9 @@ Dataset()
 # ## DS2: main CSV spreadsheet
 
 # %%
+Spreadsheet().delete()
+
+# %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import MAIN_COL_DICT
 
 Spreadsheet().add1(ds=2, spsh_id=2,
@@ -97,32 +100,37 @@ plt.show()
 # ## JSON states
 
 # %%
-# restriction = "ds=2"
-# JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
-#                      display_progress=True, suppress_errors=True, max_calls=20)
-# JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
+restriction = "ds=2"
+JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
+                     display_progress=True, suppress_errors=True, max_calls=20)
+JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
 # ## Lineages
 
 # %%
-SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
+
+populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-05-08")
 
 # %%
-SupervoxelFromCoord().export_csv()
+# SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
 
 # %%
-SupervoxelFromCoord().sync_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
+# SupervoxelFromCoord().export_csv()
 
 # %%
-SupervoxelFromCoord().export_csv()
+# SupervoxelFromCoord().sync_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
 
 # %%
-SupervoxelLineage().populate_from_csv(verbose=True)
+# SupervoxelFromCoord().export_csv()
 
 # %%
-#SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True)
-SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
+# SupervoxelLineage().populate_from_csv(verbose=True)
+
+# %%
+# #SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True)
+# SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
 
 # %%
 SupervoxelLineage()
@@ -154,7 +162,7 @@ Mesh().download_batches(verbose=True, batch_size=10)
 
 # %%
 # Download new meshes
-Mesh().populate(make_kwargs=dict(verbose=False, download_missing=True), processes=1, display_progress=True, suppress_errors=True)
+Mesh().populate(make_kwargs=dict(verbose=False, download_missing=True), processes=1, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
 # # Raw skeletons
@@ -316,11 +324,5 @@ df_no_coords = (SpreadsheetCell() & "ds=2 AND (soma_annot_x_vox IS NULL) AND (st
 CellCoord().populate(df_no_coords, processes=1, make_kwargs=dict(verbose=True), display_progress=True, suppress_errors=True)
 
 # %%
-SupervoxelLineage()
-
-# %%
-from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
-
-populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-05-08")
 
 # %%

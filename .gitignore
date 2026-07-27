@@ -29,8 +29,3 @@ notebooks/dev-no-git
 *.mov
 *.avi
 *.pdf
-
-
-data
-!data/spreadsheets/*
-!data/README.md

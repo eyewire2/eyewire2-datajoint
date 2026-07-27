@@ -12,7 +12,7 @@ z_properties, sholl.
 CLI usage — run only a subset of steps, or run everything except a subset:
 
         
-    uv run populate_morph_schema.py --only mesh skel
+    uv run populate_morph_schema.py --only mesh json_annotations skel skel_final morphopy_stats polar_density sholl --verbose
     uv run populate_morph_schema.py --skip morphopy_stats polar_density sholl
 
 `--only` and `--skip` are mutually exclusive. With neither flag, all steps run.
@@ -155,8 +155,7 @@ def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None, max_age_days=None):
     SupervoxelLineage().export_csv()
     SupervoxelLineage().prune_lineage(cutoff=cutoff, prompt=False, dry_run=False)
     SupervoxelLineage().populate_from_csv(cutoff=cutoff)
-    SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True,
-                                 make_kwargs=dict(cutoff=cutoff))
+    SupervoxelLineage().sync_from_coords(cutoff=cutoff, suppress_errors=True, display_progress=True)
     SupervoxelLineage().update_lineage(f"fetched_at<'{date}'", cutoff=cutoff,
                                        verbose=1, display_progress=True)
 
