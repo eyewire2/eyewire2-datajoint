@@ -5,10 +5,21 @@ from collections import Counter
 
 import pandas as pd
 
+from eyewire2_datajoint.paths import DEFAULT_MORPHOLOGIES_ROOT
+
 logger = logging.getLogger(__name__)
 
 
-EW2_MAIN_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_cells/"
+def resolve_ew2_main_dir(subdir: str = "main_all_cells") -> str:
+    """Resolve a morphologies-ew2/csv/ subdirectory (e.g. 'main_all_cells', 'main_all_bcs')
+    against DEFAULT_MORPHOLOGIES_ROOT (config.yaml's data.morphologies_root, optionally
+    overridden by a workspace-level config.yaml, see paths.py), falling back to the
+    gpfs01 path if unset."""
+    root = DEFAULT_MORPHOLOGIES_ROOT or "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/"
+    return os.path.join(root, subdir)
+
+
+EW2_MAIN_DIR = resolve_ew2_main_dir("main_all_cells")
 MAIN_PREFIX = 'Eyewire II Proofread Cells Main List - All Cells'
 
 SEG_COLS_MAIN = ('Latest SegID', 'Proofread SegID')
@@ -16,6 +27,8 @@ NUC_COLS_MAIN = ('Latest NucID', 'Proofread NucID')
 
 
 def load_main(ew2_main_dir=EW2_MAIN_DIR, prefix=MAIN_PREFIX, verbose=True):
+    if not os.path.isdir(ew2_main_dir):
+        raise FileNotFoundError(f"Eyewire II main spreadsheet directory {ew2_main_dir} does not exist.")
     file_path = get_latest_csv(ew2_main_dir, prefix)
     if verbose:
         print(f"Loading main spreadsheet: {file_path}")

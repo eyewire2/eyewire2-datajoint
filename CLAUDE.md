@@ -59,7 +59,7 @@ Primary keys across all tables: `cell` (bigint unsigned — neuroglancer segment
 
 ### Key Source Modules
 
-- `eyewire2_datajoint/utils/paths.py` — resolves server vs. local paths; `get_data_path(ds=None)` is the main entry point
+- `eyewire2_datajoint/paths.py` — resolves server vs. local paths (`data.root`/`data.morphologies_root` in `config.yaml`, optionally overridden by a workspace-level `config.yaml` one directory above all `eyewire2-*` repos); `get_data_dir(ds, kind)` is the main entry point
 - `eyewire2_datajoint/utils/io.py` — load/save meshes and skeletons (NPZ format), CloudVolume I/O
 - `eyewire2_datajoint/utils/postprocess.py` — skeleton post-processing: axon detection, soma rooting, radii calibration
 - `eyewire2_datajoint/utils/finalize_skeleton.py` — full final-skeleton pipeline
@@ -94,7 +94,7 @@ python eyewire2_datajoint/datajoint/schemas/bc_schema/populate_bc_schema.py
 
 The codebase has been migrated to DataJoint 0.14.7 (v2). Key changes already applied:
 - `cell` field: `varchar` → `bigint unsigned`
-- Dataset field: `ew` → `ds` (renamed everywhere, including `utils/paths.py`)
+- Dataset field: `ew` → `ds` (renamed everywhere, including `paths.py`)
 - Blob attributes: `blob` → `<blob>` codec syntax
 - External files: `varchar(255)` paths → `<filepath@store>` attributes
 

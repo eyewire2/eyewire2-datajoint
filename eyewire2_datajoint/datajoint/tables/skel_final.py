@@ -15,7 +15,7 @@ from matplotlib import pyplot as plt
 from tqdm import tqdm
 
 from eyewire2_datajoint.utils import plot_skel, load_mesh, load_skel
-from eyewire2_datajoint.utils.paths import get_data_dir
+from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils.postprocess import apply_manual_axon, finalize_skel, postprocess_axon
 
 

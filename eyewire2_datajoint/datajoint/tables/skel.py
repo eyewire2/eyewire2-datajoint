@@ -5,7 +5,7 @@ import warnings
 from abc import abstractmethod
 
 import datajoint as dj
-from eyewire2_datajoint.utils.paths import get_data_dir
+from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils.postprocess import reanchor_soma
 import numpy as np
 import skeliner as sk

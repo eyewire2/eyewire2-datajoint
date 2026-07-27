@@ -17,9 +17,9 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
+from eyewire2_datajoint.paths import resolve_io_dir
 from eyewire2_datajoint.utils.dj_connect import connect
 from eyewire2_datajoint.utils.io import load_config
-from eyewire2_datajoint.utils.paths import resolve_io_dir
 from eyewire2_datajoint.utils.script_logging import setup_logging
 
 logger = logging.getLogger(__name__)

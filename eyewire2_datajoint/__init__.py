@@ -1,1 +1,0 @@
-from eyewire2_datajoint.path import PROJECT_ROOT

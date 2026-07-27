@@ -45,8 +45,10 @@ def load_spreadsheet(cfg):
     if input_csv:
         logger.info(f"Loading {input_csv}")
         return input_csv, pd.read_csv(input_csv, dtype=str)
+    ew2_main_dir = spsh_cfg.get('ew2_main_dir') or spsh_utils.resolve_ew2_main_dir(
+        spsh_cfg.get('main_all_dir', 'main_all_cells'))
     return spsh_utils.load_main(
-        spsh_cfg.get('ew2_main_dir', spsh_utils.EW2_MAIN_DIR),
+        ew2_main_dir,
         prefix=spsh_cfg.get('filename_prefix', spsh_utils.MAIN_PREFIX),
     )
 

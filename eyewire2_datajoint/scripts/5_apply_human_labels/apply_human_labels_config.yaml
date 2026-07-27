@@ -22,7 +22,11 @@ spreadsheet:
   # update_spreadsheet.py's own " with_updates.csv" output). Null falls back
   # to ew2_main_dir/filename_prefix below (the raw master spreadsheet).
   input_csv: null
-  ew2_main_dir: /gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_cells/
+  # Subdirectory of morphologies-ew2/csv/, resolved against data.morphologies_root in
+  # config.yaml (optionally overridden by a workspace-level config.yaml -- see
+  # paths.py / spreadsheet.resolve_ew2_main_dir()). Set ew2_main_dir instead to
+  # override with an absolute path directly.
+  main_all_dir: main_all_cells
   filename_prefix: "Eyewire II Proofread Cells Main List - All Cells"
   row_col: "Index"
 

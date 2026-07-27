@@ -3,7 +3,8 @@
 
 input:
   # `dir` resolves to `<data.root>/<dir>` (data.root comes from the project's
-  # config.yaml/config.local.yaml), or `root` here to override it for this section.
+  # config.yaml, optionally overridden by a workspace-level config.yaml), or
+  # `root` here to override it for this section.
   dir: all_neurons
   drop_prefixes: ["ALLemb_"]
 

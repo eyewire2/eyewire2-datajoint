@@ -2,7 +2,8 @@
 
 input:
   # `dir` keys resolve to `<data.root>/<dir>` (data.root comes from the project's
-  # config.yaml/config.local.yaml), or `root` here to override it for this section.
+  # config.yaml, optionally overridden by a workspace-level config.yaml), or
+  # `root` here to override it for this section.
   all_cells_dir: all_cells
   all_bcs_dir: all_bcs
 

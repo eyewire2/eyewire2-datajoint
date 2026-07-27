@@ -10,7 +10,7 @@ import skeliner as sk
 from matplotlib import pyplot as plt
 
 from eyewire2_datajoint.utils import load_skel
-from eyewire2_datajoint.utils.paths import get_data_dir
+from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils.augmentation import sample_from_2d_histogram, augment_skel
 
 

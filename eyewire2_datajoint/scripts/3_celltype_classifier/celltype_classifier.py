@@ -37,13 +37,13 @@ import numpy as np
 import pandas as pd
 from scipy.stats import gaussian_kde
 
+from eyewire2_datajoint.paths import resolve_io_dir, set_data_dir
 from eyewire2_datajoint.utils.classifier import make_basis, predict_top_classes, train_random_forest
 from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_predictions
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
 from eyewire2_datajoint.utils.dj_connect import connect
 from eyewire2_datajoint.utils.features import bimodality_coefficient_pdf
 from eyewire2_datajoint.utils.io import latest_pickle, load_config
-from eyewire2_datajoint.utils.paths import resolve_io_dir, set_data_dir
 from eyewire2_datajoint.utils.script_logging import setup_logging
 
 logger = logging.getLogger(__name__)

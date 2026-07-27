@@ -199,7 +199,8 @@ def main(config_path, clear_missing_predictions=None, verbose=False, log_file=No
     expect_nuc = cfg['dataset'].get('expect_nuc', True)
 
     spsh_cfg = cfg['spreadsheet']
-    ew2_main_dir = spsh_cfg.get('ew2_main_dir', spsh_utils.EW2_MAIN_DIR)
+    ew2_main_dir = spsh_cfg.get('ew2_main_dir') or spsh_utils.resolve_ew2_main_dir(
+        spsh_cfg.get('main_all_dir', 'main_all_cells'))
     filename_prefix = spsh_cfg.get('filename_prefix', spsh_utils.MAIN_PREFIX)
     row_col = spsh_cfg.get('row_col', 'Index')
 
