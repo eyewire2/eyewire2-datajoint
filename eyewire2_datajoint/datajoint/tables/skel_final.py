@@ -494,7 +494,12 @@ class SkelFinalTemplate(dj.Computed):
             global_map = dict(data)
 
         skel = load_skel(skel_file, target_unit='nm')
-        mesh = load_mesh(mesh_file)
+
+        # ds==3 has no real mesh (only a geometric stub -- see mesh.py); its soma was
+        # already established by the source skeleton, so the mesh-based soma-detection
+        # stage is skipped and the mesh is never loaded for it.
+        run_stage_soma = key["ds"] != 3
+        mesh = load_mesh(mesh_file) if run_stage_soma else None
         if key["ds"] == 1:
             mesh.vertices = mesh.vertices[:, [2, 1, 0]]
 
@@ -522,7 +527,7 @@ class SkelFinalTemplate(dj.Computed):
             min_rescue_distal_nodes=self.min_rescue_distal_nodes,
             max_subtree_eval_um=self.max_subtree_eval_um,
             verbose=verbose,
-            run_stage_soma=True,
+            run_stage_soma=run_stage_soma,
             run_stage_warp=True,
             run_stage_axon=True,
         )

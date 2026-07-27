@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c \"import yaml; yaml.safe_load\\(open\\('eyewire2_datajoint/datajoint/schemas/morph_schema/morph_schema_config.yaml'\\)\\); print\\('YAML OK'\\)\")"
+    ]
+  }
+}

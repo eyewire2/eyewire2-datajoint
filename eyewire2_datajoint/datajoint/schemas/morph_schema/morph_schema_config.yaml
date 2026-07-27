@@ -10,6 +10,9 @@ datasets:
   - ds: 2
     ds_name: "ew2"
     ds_description: "Eyewire 2 — mouse retina, 16x16x40 nm voxel size"
+  - ds: 3
+    ds_name: "ew3"
+    ds_description: "Mesh-less dataset — skeletons only (no cell meshes available)"
 
 skel_params:
   - skel_kws_id: 0
@@ -22,6 +25,9 @@ skel_params:
       soma_init_guess_axis: "z"
       soma_init_guess_mode: "max"
 
+# ds=3 needs its own sac_surfaces/warpers entry once its SAC surface has been fit
+# offline (pywarper, from ds=3's Skel rows for SAC-tagged cells) and the resulting
+# surface/global_map files exist on disk — see populate_external_dataset.py.
 sac_surfaces:
   - surface_id: 1
     ds: 1

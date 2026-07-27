@@ -116,10 +116,18 @@ def print_tree(startpath, prefix=""):
 
 def get_data_dir(ds, kind: str):
     """Build and validate the {kind} directory for the given dataset."""
-    _accepted_kinds = {'mesh', 'skel', 'json', 'skel_final', 'skel_aug'}
+    _accepted_kinds = {'mesh', 'skel', 'json', 'skel_final', 'skel_aug', 'skel_source'}
     if kind not in _accepted_kinds:
         raise ValueError(f"Invalid kind: {kind}. Must be one of {_accepted_kinds}.")
 
     data_root = dj.config.get_store_spec('data')['location']
-    data_dir = os.path.join(data_root, f'morphologies-ew{ds}', kind)
+
+    if ds in [1, 2]: 
+        subdir = f'morphologies-ew{ds}'
+    elif ds == 3:
+        subdir = 'morphologies-e2006'
+    else:
+        raise ValueError(f"Unsupported dataset: {ds}. Only ds=1,2,3 are supported.")
+
+    data_dir = os.path.join(data_root, subdir, kind)
     return data_dir

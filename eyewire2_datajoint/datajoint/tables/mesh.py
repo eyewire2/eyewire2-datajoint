@@ -6,8 +6,10 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from tqdm import tqdm
 
 import datajoint as dj
+import trimesh
 
 from eyewire2_datajoint.paths import get_data_dir
+from eyewire2_datajoint.utils import load_skel
 
 
 class MeshTemplate(dj.Computed):
@@ -98,6 +100,19 @@ class MeshTemplate(dj.Computed):
             if existing is None:
                 raise FileNotFoundError(f"Mesh file {mesh_file} does not exist for cell {cell} with ds {ds}")
             mesh_file = existing
+        elif ds == 3:  # mesh-less dataset: stub mesh built from the skeleton's own nodes
+            existing = self._resolve_existing(mesh_file)
+            if existing is not None:
+                if verbose:
+                    print(f"Skip: {existing}; already exists.")
+                mesh_file = existing
+            else:
+                swc_path = os.path.join(get_data_dir(ds, kind='skel_source'), f"{cell}.swc")
+                if verbose:
+                    print(f"Creating stub mesh from SWC: {swc_path}")
+
+                mesh_obj = _stub_mesh_obj_from_swc(swc_path)
+                mesh_file = self._save_mesh(mesh_obj, mesh_file)
         else:
             existing = self._resolve_existing(mesh_file)
             if existing is not None:
@@ -395,6 +410,20 @@ class MeshTemplate(dj.Computed):
             print(f"Removed {len(removed)} corrupted mesh(es)")
 
         return removed
+
+
+def _stub_mesh_obj_from_swc(swc_path):
+    """Build a placeholder mesh (convex hull of the skeleton's own nodes) for a
+    dataset that has no real mesh data.
+
+    This is NOT real cell geometry -- it exists only so that Skel's foreign key
+    to Mesh can be satisfied. Tables that need actual mesh geometry (SkelFinalCal,
+    CellCoord, contact_area, and SkelFinal's soma-detection stage) must not be run
+    for this dataset.
+    """
+    skel = load_skel(swc_path, target_unit='nm')
+    hull = trimesh.convex.convex_hull(skel.nodes)
+    return hull.export(file_type='obj').encode('utf-8')
 
 
 def _atomic_gzip_write(data, dest_path):

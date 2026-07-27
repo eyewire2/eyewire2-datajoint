@@ -228,45 +228,61 @@ class SkelTemplate(dj.Computed):
             elif exists == 'accept':
                 skel = load_skel(skel_file, target_unit='nm')
         else:
-            skel_kws, skeliner_version = (self.tab_skel_params & key).fetch1('skel_kws', 'skeliner_version')
-            if skeliner_version != sk.__version__:
+            if ds == 3:  # mesh-less dataset: load the pre-existing external skeleton directly
+                swc_path = os.path.join(get_data_dir(ds=ds, kind='skel_source'), f"{cell}.swc")
                 if verbose:
-                    warnings.warn(f"Skeliner version mismatch: expected {sk.__version__}, got {skeliner_version}.")
+                    print(f"Loading external skeleton for {cell} (ds{ds}) from {swc_path}")
+                skel = load_skel(swc_path, target_unit='nm')
 
-            mesh = load_mesh(mesh_file)
-
-            if ds == 1:
-                mesh.vertices = mesh.vertices[:, [2, 1, 0]]
-                skel_kws['soma_init_guess_mode'] = 'min'
-
-            if soma_seed_point_nm is not None:
-                skel_kws['soma_seed_point'] = soma_seed_point_nm
-                if verbose:
-                    mesh_vertices = mesh.vertices.view(np.ndarray)
-                    distance_to_seed = np.min(np.linalg.norm(mesh_vertices - np.asarray(soma_seed_point_nm), axis=1))
-                    print(f"Distance to soma seed point: {distance_to_seed/1e3} µm")
-            else:
-                if expect_soma:
+                if soma_seed_point_nm is not None:
+                    old_center = skel.soma.center
+                    skel = reanchor_soma(skel, soma_seed_point_nm, verbose=verbose)
+                    new_center = skel.soma.center
+                    if verbose:
+                        print(f"Reanchored soma from {old_center} to {new_center}. "
+                              f"d={1e-3*np.linalg.norm(np.asarray(new_center) - np.asarray(old_center)):.1f} µm")
+                elif expect_soma:
                     warnings.warn(f"No soma found for {key}. Using None.")
+            else:
+                skel_kws, skeliner_version = (self.tab_skel_params & key).fetch1('skel_kws', 'skeliner_version')
+                if skeliner_version != sk.__version__:
+                    if verbose:
+                        warnings.warn(f"Skeliner version mismatch: expected {sk.__version__}, got {skeliner_version}.")
 
-            if verbose:
-                print(f"Skeletonizing {cell} (ds{ds}) with parameters: {skel_kws}")
+                mesh = load_mesh(mesh_file)
 
-            skel = sk.skeletonize(
-                mesh,
-                unit="nm",
-                verbose=verbose,
-                postprocess=False,
-                **skel_kws
-            )
+                if ds == 1:
+                    mesh.vertices = mesh.vertices[:, [2, 1, 0]]
+                    skel_kws['soma_init_guess_mode'] = 'min'
 
-            if soma_seed_point_nm is not None:
-                old_center = skel.soma.center
-                skel = reanchor_soma(skel, soma_seed_point_nm, verbose=verbose)
-                new_center = skel.soma.center
+                if soma_seed_point_nm is not None:
+                    skel_kws['soma_seed_point'] = soma_seed_point_nm
+                    if verbose:
+                        mesh_vertices = mesh.vertices.view(np.ndarray)
+                        distance_to_seed = np.min(np.linalg.norm(mesh_vertices - np.asarray(soma_seed_point_nm), axis=1))
+                        print(f"Distance to soma seed point: {distance_to_seed/1e3} µm")
+                else:
+                    if expect_soma:
+                        warnings.warn(f"No soma found for {key}. Using None.")
+
                 if verbose:
-                    print(f"Reanchored soma from {old_center} to {new_center}. "
-                          f"d={1e-3*np.linalg.norm(np.asarray(new_center) - np.asarray(old_center)):.1f} µm")
+                    print(f"Skeletonizing {cell} (ds{ds}) with parameters: {skel_kws}")
+
+                skel = sk.skeletonize(
+                    mesh,
+                    unit="nm",
+                    verbose=verbose,
+                    postprocess=False,
+                    **skel_kws
+                )
+
+                if soma_seed_point_nm is not None:
+                    old_center = skel.soma.center
+                    skel = reanchor_soma(skel, soma_seed_point_nm, verbose=verbose)
+                    new_center = skel.soma.center
+                    if verbose:
+                        print(f"Reanchored soma from {old_center} to {new_center}. "
+                              f"d={1e-3*np.linalg.norm(np.asarray(new_center) - np.asarray(old_center)):.1f} µm")
 
             if os.path.exists(skel_file):
                 if verbose:
