@@ -514,6 +514,14 @@ class SkelFinalTemplate(dj.Computed):
             global_map = dict(data)
 
         skel = load_skel(skel_file, target_unit='nm')
+        if skel.node2verts is not None and len(skel.node2verts) == 0:
+            # skeliner's to_npz/load_npz round-trip turns an originally-None
+            # node2verts (e.g. an SWC-sourced skeleton, which never has mesh-vertex
+            # assignments) into an empty list rather than None -- merge_near_soma_nodes
+            # (and friends) only check `is not None`, so an empty-but-not-None list
+            # slips through and IndexErrors when indexing it per node. Same guard used
+            # elsewhere in this file (_rerun_axon_compute, _AxonCorrector.save).
+            skel.node2verts = None
 
         # ds==3 has no real mesh (only a geometric stub -- see mesh.py), so the
         # mesh-based soma-detection stage is skipped and the mesh is never loaded
