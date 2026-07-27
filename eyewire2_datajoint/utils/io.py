@@ -181,6 +181,10 @@ def load_skel(
         skel = sk.io.load_swc(path)
     else:
         skel = sk.io.load_npz(path)
+
+    if skel.meta.get("unit", None) is None:
+        skel.meta["unit"] = 'nm'  # default to nanometers if not specified
+
     skel.convert_unit(target_unit=target_unit)
 
     soma_candidates = np.where(skel.ntype == 1)[0]

@@ -48,9 +48,6 @@ diagram = dj.Diagram(
 diagram
 
 # %%
-(SpreadsheetCell() & "ds=2").to_arrays('nuc')[:100]
-
-# %%
 # morph_schema.drop()
 
 # %% [markdown]
@@ -69,7 +66,41 @@ Dataset()
 Spreadsheet()
 
 # %% [markdown]
-# ## DS1: EW1 RGCs
+# ## EW2 (ds=2): main CSV spreadsheet
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import MAIN_COL_DICT
+
+Spreadsheet().add1(ds=2,
+                   spsh_file='https://docs.google.com/spreadsheets/d/1o4i53h92oyzsBc8jEWKmF8ZnfyXKXtFCTaYSecs8tBk/edit?gid=1213375936#gid=1213375936',
+                   is_file=False, col_dict=MAIN_COL_DICT)
+
+# %%
+# Spreadsheet().sync_gsheet(
+#     ds=2, spsh_id=1, save_dir=EW2_MAIN_DIR, sheet_name="All Cells", confirm_deletions=False, local_browser=False)
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import EW2_MAIN_DIR
+
+files = [f for f in sorted(os.listdir(EW2_MAIN_DIR)) if f.startswith("Eyewire II Proofread Cells Main List - All Cells")]
+latest_spsh = files[-1]
+print(latest_spsh)
+
+# %%
+Spreadsheet().sync_csv(ds=2, spsh_id=1, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
+                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
+
+# %%
+SpreadsheetCell() & "ds=2"
+
+# %%
+fig, ax = plt.subplots(1, 1, figsize=(22, 3))
+sns.countplot(ax=ax, data=(SpreadsheetCell() & "ds=2").to_pandas(), x='celltype')
+ax.tick_params(axis='x', labelrotation=90, labelsize=8)
+plt.show()
+
+# %% [markdown]
+# ## EW1 (ds=1): RGCs only
 
 # %%
 from eyewire2_datajoint.utils import ew1
@@ -103,38 +134,26 @@ ax.tick_params(axis='x', labelrotation=90, labelsize=8)
 plt.show()
 
 # %% [markdown]
-# ## DS2: main CSV spreadsheet
+# ## e2006 (ds=3)
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import MAIN_COL_DICT
+COL_DICT = {
+    'row_col': 'cell_id',
+    'cell_col': 'cell_id',
+    'celltype_col': 'paper_type',
+    'celltype_alt_col': "cluster",
+    'cellclass_col': 'cellclass',
+    'cellclass_alt_col': 'displaced',
+    'status_col': 'status',
+}
 
-Spreadsheet().add1(ds=2,
-                   spsh_file='https://docs.google.com/spreadsheets/d/1o4i53h92oyzsBc8jEWKmF8ZnfyXKXtFCTaYSecs8tBk/edit?gid=1213375936#gid=1213375936',
-                   is_file=False, col_dict=MAIN_COL_DICT)
-
-# %%
-# Spreadsheet().sync_gsheet(
-#     ds=2, spsh_id=1, save_dir=EW2_MAIN_DIR, sheet_name="All Cells", confirm_deletions=False, local_browser=False)
-
-# %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import EW2_MAIN_DIR
-
-files = [f for f in sorted(os.listdir(EW2_MAIN_DIR)) if f.startswith("Eyewire II Proofread Cells Main List - All Cells")]
-latest_spsh = files[-1]
-print(latest_spsh)
+Spreadsheet().add1(ds=3,
+                   spsh_file="/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/e2006_mapping.csv",
+                   is_file=True, col_dict=COL_DICT)
 
 # %%
-Spreadsheet().sync_csv(ds=2, spsh_id=1, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
-                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
-
-# %%
-SpreadsheetCell() & "ds=2"
-
-# %%
-fig, ax = plt.subplots(1, 1, figsize=(22, 3))
-sns.countplot(ax=ax, data=(SpreadsheetCell() & "ds=2").to_pandas(), x='celltype')
-ax.tick_params(axis='x', labelrotation=90, labelsize=8)
-plt.show()
+Spreadsheet().sync_csv(ds=3, spsh_id=1, csv_path="/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/e2006_mapping.csv",
+                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell())
 
 # %% [markdown]
 # ## JSON states
@@ -187,6 +206,10 @@ if check_corrupted:
     Mesh().remove_corrupted_meshes(ds=2, restriction=Mesh.proj() - Skel.proj(), verbose=True)
 
 # %%
+# Dummy meshes
+Mesh().populate(dict(ds=3), make_kwargs=dict(verbose=False, download_missing=True), processes=10, display_progress=True, suppress_errors=True)
+
+# %%
 # Add already downloaded meshes
 Mesh().populate(make_kwargs=dict(verbose=False, download_missing=False), processes=30, display_progress=True)
 
@@ -219,7 +242,7 @@ SkelParams()
 (Skel() & "n_nodes>5000 AND ds=2").plot1();
 
 # %%
-for ds in [2, 1]:
+for ds in [3]:#, 2, 1]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     Skel().populate(
         f"ds={ds}",
@@ -228,7 +251,10 @@ for ds in [2, 1]:
         processes=5)
 
 # %%
-for ds in [2]:
+Skel & "ds=3"
+
+# %%
+for ds in [3]:
     (Skel() & f"{ds=} AND n_nodes>100").plot1()
 
 # %% [markdown]
@@ -264,12 +290,11 @@ populate_skel_final()
 # %%
 DEBUG = True
 
-for ds in [1]:
+for ds in [3]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     SkelFinal().populate(
         f"ds={ds}",
-        Skel & "n_nodes>1000",
-        "cell='10007'",
+        Skel & "n_nodes>10",
         display_progress=True, suppress_errors=False,
         make_kwargs=dict(exists='overwrite', verbose=False),
         processes=1 if DEBUG else 5,
@@ -291,9 +316,18 @@ SkelFinal()
 # (SkelFinal & "cell='720575940538363059'").plot1();
 
 # %%
+SkelFinal & "ds=3"
+
+# %%
+for cell in (SpreadsheetCell() & "ds=3 AND celltype='H9'").to_arrays('cell'):
+    tab = (SkelFinal() & f"ds=3 AND cell={cell}")
+    if len(tab) > 0:
+        tab.plot1()
+
+# %%
 for post_has_axon in [0, 1]:
     for post_has_soma in [0, 1]:
-        for ds in [2, 1]:
+        for ds in [3]:
             tab = SkelFinal() & f"{ds=} AND n_nodes>50 AND {post_has_soma=} AND {post_has_axon=}"
             if len(tab) > 0:
                 (tab).plot1()
@@ -322,14 +356,14 @@ SkelFinalCal()
 # %%
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", RuntimeWarning)
-    ConvexHullIPL().populate(processes=20, display_progress=True, suppress_errors=True)
+    ConvexHullIPL().populate("ds<>3", processes=20, display_progress=True, suppress_errors=True)
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", RuntimeWarning)
     ConvexHull().populate(processes=20, display_progress=True, suppress_errors=True)
 
 # %%
-ConvexHull().plot1()
+(ConvexHull() & "ds=3").plot1()
 
 # %% [markdown]
 # ## Stats

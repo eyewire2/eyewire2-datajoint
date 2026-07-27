@@ -35,7 +35,7 @@ class ConvexHullTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>1").proj()
+            return (self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>2").proj()
         except (AttributeError, TypeError):
             pass
 

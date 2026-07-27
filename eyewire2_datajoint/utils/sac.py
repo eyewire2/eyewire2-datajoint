@@ -7,7 +7,7 @@ from matplotlib import pyplot as plt
 from scipy.spatial import KDTree
 
 
-def read_sac_trace(swc_files):
+def read_sac_trace(swc_files, min_nodes=0):
     """
     Reads SWC files and extracts x, y, and z coordinate traces, returning them as
     NumPy arrays. Handles European decimal style by converting commas to dots.
@@ -22,6 +22,8 @@ def read_sac_trace(swc_files):
 
     for swc_file in swc_files:
         data = np.loadtxt(swc_file, comments="#", usecols=(2, 3, 4))
+        if data.shape[0] < min_nodes:
+            continue
         xs.append(data[:, 0] / 1000)
         ys.append(data[:, 1] / 1000)
         zs.append(data[:, 2] / 1000)

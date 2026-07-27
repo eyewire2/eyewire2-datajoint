@@ -112,6 +112,10 @@ class MeshTemplate(dj.Computed):
                     print(f"Creating stub mesh from SWC: {swc_path}")
 
                 mesh_obj = _stub_mesh_obj_from_swc(swc_path)
+                if mesh_obj is None:
+                    if verbose:
+                        print(f"Cannot create stub mesh for cell {cell} (ds={ds}); not enough nodes.")
+                    return
                 mesh_file = self._save_mesh(mesh_obj, mesh_file)
         else:
             existing = self._resolve_existing(mesh_file)
@@ -422,6 +426,8 @@ def _stub_mesh_obj_from_swc(swc_path):
     for this dataset.
     """
     skel = load_skel(swc_path, target_unit='nm')
+    if skel.nodes.shape[0] < 4:
+        return None  # convex hull requires at least 4 non-coplanar points
     hull = trimesh.convex.convex_hull(skel.nodes)
     return hull.export(file_type='obj').encode('utf-8')
 
