@@ -233,6 +233,12 @@ class MorphoPyStatCalibratedRadii(tables.MorphoPyStatRadiiTemplate):
 
 
 @morph_schema
+class BulbDetection(tables.BulbDetectionTemplate):
+    tab_skel_final = SkelFinal
+    tab_skel_final_cal = SkelFinalCal
+
+
+@morph_schema
 class DensityPolarParams(tables.DensityPolarParamsTemplate):
     pass
 

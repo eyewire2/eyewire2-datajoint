@@ -116,7 +116,7 @@ def print_tree(startpath, prefix=""):
 
 def get_data_dir(ds, kind: str):
     """Build and validate the {kind} directory for the given dataset."""
-    _accepted_kinds = {'mesh', 'skel', 'json', 'skel_final', 'skel_aug', 'skel_source'}
+    _accepted_kinds = {'mesh', 'skel', 'json', 'skel_final', 'skel_aug', 'skel_source', 'bulb'}
     if kind not in _accepted_kinds:
         raise ValueError(f"Invalid kind: {kind}. Must be one of {_accepted_kinds}.")
 
