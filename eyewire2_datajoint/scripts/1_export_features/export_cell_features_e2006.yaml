@@ -1,0 +1,31 @@
+# Export config for morph_schema (all cells).
+# See export_cell_features.py for how each section is used.
+
+connection:
+  schema: morph
+  schema_name: ageuler_eyewire_ii_morph_v2
+
+dataset:
+  ds: 3
+  spsh_ids: [1]
+
+joins:
+  json_annots: true
+  morph_stats: true
+  axon_stats: true
+  convex_hull: true
+  convex_hull_ipl: true
+  sholl: true
+  hits_edge: false
+  layer_name : true
+  ribbon_counts: false
+
+density:
+  polar_dens_ids: [1]
+  # polar_dens_id values to also pull PercentilesZmarg/LayerNameZmarg for
+  # (a subset of polar_dens_ids — only some density params have z-percentiles computed)
+  z_percentile_polar_dens_ids: [1]
+
+output:
+  dir: e2006
+  filename_template: "df_e2006_{timestamp}.pickle"

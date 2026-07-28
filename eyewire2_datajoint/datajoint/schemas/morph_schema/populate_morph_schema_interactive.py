@@ -377,7 +377,7 @@ populate_morphopy_stats()
 (MorphoPyStat() & "max_branch_order=0 AND branch_points>0" ).delete()
 
 # %%
-(MorphoPyStat() & "ds=2").plot1()
+(MorphoPyStat() & "ds=3").plot1()
 
 # %% [markdown]
 # ## Density
