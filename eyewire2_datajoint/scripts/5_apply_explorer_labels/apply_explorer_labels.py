@@ -20,7 +20,7 @@ table in the current schema, and adding one (with proper author/timestamp
 provenance) is separate, real work rather than something to bolt on here.
 
 Usage:
-    uv run eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels.py --config eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels_config.yaml
+    uv run eyewire2_datajoint/scripts/5_apply_explorer_labels/apply_explorer_labels.py --config eyewire2_datajoint/scripts/5_apply_explorer_labels/apply_explorer_labels_config.yaml
 """
 
 import argparse
@@ -145,7 +145,7 @@ if __name__ == '__main__':
     parser.add_argument(
         '--config',
         required=True,
-        help='Path to apply_human_labels config YAML file.',
+        help='Path to apply_explorer_labels config YAML file.',
     )
     parser.add_argument(
         '--verbose',
