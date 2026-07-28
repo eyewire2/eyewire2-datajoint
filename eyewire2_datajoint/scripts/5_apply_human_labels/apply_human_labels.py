@@ -28,6 +28,12 @@ Three write modes (--mode, or config's labels.mode):
                clobbered.
   - "inplace": write directly into "Cell Type"/"Cell Class", unconditionally.
 
+Whenever a row's celltype is written, its "Cell Typer Name" is updated too: blank ->
+set to `labels.typer_name` (e.g. "JO"); non-blank -> appended as "existing, JO", unless
+"JO" is already one of the comma-separated entries. In "new" mode this goes into a
+"NEW Cell Typer Name" column (also a full copy of the base column), placed immediately
+to the left of "NEW Cell Type (human)".
+
 Usage:
     uv run eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels.py --config eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels_config.yaml
 """
@@ -185,24 +191,47 @@ def apply_cluster(df_main, matched_rows, cluster_name, value, target_col, mode, 
     return len(matched_rows)
 
 
-def apply_clusters(df_main, row_cell, clusters, celltype_target, cellclass_target,
-                    mode, placeholder_values, note_col=None):
-    """Match every cluster's ids to spreadsheet rows and write celltype/cellclass (and,
-    if configured, a per-row note recording which cluster labeled it)."""
-    written = {celltype_target: 0, cellclass_target: 0}
+def update_typer_name(df_main, matched_rows, typer_target, typer_name):
+    """Record `typer_name` in `typer_target` for `matched_rows`: a blank/placeholder
+    existing value is replaced outright; a non-blank one gets `typer_name` appended as
+    "existing, typer_name", unless `typer_name` is already one of its comma-separated
+    entries (avoids "DB, JO, JO" on reruns). Returns the number of rows actually changed."""
+    n = 0
+    for r in matched_rows:
+        existing = df_main.at[r, typer_target]
+        if _is_placeholder(existing, ('', 'nan', 'none')):
+            df_main.at[r, typer_target] = typer_name
+            n += 1
+        elif typer_name not in (e.strip() for e in str(existing).split(',')):
+            df_main.at[r, typer_target] = f"{existing}, {typer_name}"
+            n += 1
+    return n
+
+
+def apply_clusters(df_main, row_cell, clusters, celltype_target, cellclass_target, typer_target,
+                    typer_name, mode, placeholder_values, note_col=None):
+    """Match every cluster's ids to spreadsheet rows and write celltype/cellclass, record
+    the typer name alongside any row whose celltype was written, and (if configured) a
+    per-row note recording which cluster labeled it."""
+    written = {celltype_target: 0, cellclass_target: 0, typer_target: 0}
     for name, spec in clusters.items():
         matched_rows = match_cluster_rows(row_cell, spec['ids'], name)
         if not matched_rows:
             logger.warning(f"Cluster {name!r}: no ids matched a spreadsheet row -- nothing written")
             continue
 
-        for target_col, value in (
-            (celltype_target, spec['celltype']),
-            (cellclass_target, spec['cellclass']),
-        ):
-            n = apply_cluster(df_main, matched_rows, name, value, target_col, mode, placeholder_values)
-            written[target_col] += n
-            logger.info(f"Cluster {name!r}: wrote {n} row(s) into {target_col!r}")
+        n_celltype = apply_cluster(df_main, matched_rows, name, spec['celltype'], celltype_target, mode, placeholder_values)
+        written[celltype_target] += n_celltype
+        logger.info(f"Cluster {name!r}: wrote {n_celltype} row(s) into {celltype_target!r}")
+
+        n_cellclass = apply_cluster(df_main, matched_rows, name, spec['cellclass'], cellclass_target, mode, placeholder_values)
+        written[cellclass_target] += n_cellclass
+        logger.info(f"Cluster {name!r}: wrote {n_cellclass} row(s) into {cellclass_target!r}")
+
+        if n_celltype:
+            n_typer = update_typer_name(df_main, matched_rows, typer_target, typer_name)
+            written[typer_target] += n_typer
+            logger.info(f"Cluster {name!r}: recorded typer {typer_name!r} for {n_typer} row(s) in {typer_target!r}")
 
         if note_col:
             df_main.loc[matched_rows, note_col] = name
@@ -228,6 +257,10 @@ def main(config_path, mode=None, verbose=False, log_file=None):
         raise ValueError(f"Unknown mode {mode!r}, expected 'new', 'fill', or 'inplace'")
     celltype_col = lbl_cfg.get('celltype_col', 'Cell Type')
     cellclass_col = lbl_cfg.get('cellclass_col', 'Cell Class')
+    typer_col = lbl_cfg.get('typer_col', 'Cell Typer Name')
+    typer_name = lbl_cfg.get('typer_name')
+    if not typer_name or not str(typer_name).strip():
+        raise ValueError("labels.typer_name must be set (e.g. your initials) to record who typed these cells")
     placeholder_values = {
         str(v).strip().casefold() for v in lbl_cfg.get('placeholder_values', DEFAULT_PLACEHOLDER_VALUES)
     }
@@ -241,17 +274,23 @@ def main(config_path, mode=None, verbose=False, log_file=None):
         df_main, tabs.SpreadsheetCell, spsh_id=spsh_id, ds=ds, expect_nuc=expect_nuc, row_col=row_col)
 
     if mode == 'new':
+        # Assignment order determines column order in the output CSV -- the typer-name
+        # column must be created first so it lands immediately to the left of the
+        # celltype column.
+        typer_target = f'NEW {typer_col}'
+        df_main[typer_target] = df_main[typer_col].copy()
         celltype_target = f'NEW {celltype_col} (human)'
-        cellclass_target = f'NEW {cellclass_col} (human)'
         df_main[celltype_target] = df_main[celltype_col].copy()
+        cellclass_target = f'NEW {cellclass_col} (human)'
         df_main[cellclass_target] = df_main[cellclass_col].copy()
     else:
+        typer_target = typer_col
         celltype_target = celltype_col
         cellclass_target = cellclass_col
 
     apply_clusters(
-        df_main, row_cell, clusters, celltype_target, cellclass_target,
-        mode, placeholder_values, note_col=lbl_cfg.get('note_col'),
+        df_main, row_cell, clusters, celltype_target, cellclass_target, typer_target,
+        typer_name, mode, placeholder_values, note_col=lbl_cfg.get('note_col'),
     )
 
     out_path = str(file_path).replace('.csv', ' with_human_labels.csv')

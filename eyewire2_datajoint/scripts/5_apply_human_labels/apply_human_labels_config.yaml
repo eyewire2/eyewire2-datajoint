@@ -35,6 +35,11 @@ labels:
   input_path: eyewire2_datajoint/scripts/5_apply_human_labels/new_cell_type_labels.yaml
   celltype_col: "Cell Type"
   cellclass_col: "Cell Class"
+  typer_col: "Cell Typer Name"
+  # Whoever is running this script -- recorded in typer_col for every row whose
+  # celltype gets written: blank -> set outright, non-blank -> appended as
+  # "existing, typer_name" (e.g. "DB, JO"), unless already present.
+  typer_name: "JO"
   # How to write matched rows (see apply_human_labels.py docstring):
   #   new     -- copy "Cell Type"/"Cell Class" into "NEW ... (human)" columns, then
   #              write matched rows there. Leaves authoritative columns untouched. (default)
