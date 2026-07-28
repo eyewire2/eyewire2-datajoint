@@ -1,13 +1,16 @@
 import copy
 import os
+import warnings
 from abc import abstractmethod
 
 import bulb_detection as bd
 import datajoint as dj
 import numpy as np
 import pandas as pd
+import pywarper
 import skeliner as sk
 from matplotlib import pyplot as plt
+from pywarper.unwarper import unwarp_nodes, unwarp_skeleton
 
 from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils import load_mesh, load_skel
@@ -36,6 +39,25 @@ def _local_annotation_source(voxelsize_m: np.ndarray) -> dict:
             }
         }
     }
+
+
+def _load_surface_mapping(tab_skel_final, key) -> tuple[dict, dict]:
+    """Fetch the pywarper surface mapping + warp kwargs used to flatten this
+    cell's skeleton, via tab_skel_final's own tab_warper/tab_surface foreign
+    keys -- the same chain SkelFinalTemplate.make_compute uses for the
+    forward warp. Needed to convert skeleton/annotation coordinates (stored
+    in flattened/warped space) back to raw space, matching the mesh and
+    segmentation neuroglancer displays."""
+    tab_warper = tab_skel_final.tab_warper
+    warper_kws, pywarper_version = (tab_warper & key).fetch1('warper_kws', 'pywarper_version')
+    if pywarper_version != pywarper.__version__:
+        warnings.warn(
+            f"Pywarper version mismatch: expected {pywarper.__version__}, got {pywarper_version}."
+        )
+    global_map_path = (tab_warper.tab_surface & key).fetch1('global_map_path')
+    with np.load(global_map_path, allow_pickle=True) as data:
+        global_map = dict(data)
+    return global_map, warper_kws
 
 
 def _pick_branch_zoom_center(skel, along_frac: float = 0.7) -> tuple[float, float]:
@@ -263,6 +285,12 @@ class SkelFinalCalTemplate(dj.Computed):
         radius is the calibrated radius interpolated at that point -- a
         visual sanity check that calibration tracks the mesh thickness.
 
+        The stored skeleton is in flattened/warped space, but neuroglancer's
+        mesh/segmentation is in raw (unwarped) space -- so the skeleton is
+        unwarped via pywarper before any coordinates are used, using the
+        same surface mapping and warp kwargs the forward warp used (fetched
+        via tab_skel_final's tab_warper/tab_surface).
+
         Requires `_client` to be set on the concrete table class (a
         CAVEclient instance, e.g. the schema's `cave_client` singleton).
 
@@ -286,6 +314,9 @@ class SkelFinalCalTemplate(dj.Computed):
             raise FileNotFoundError(f"Calibrated SWC file {swc_cal_file} does not exist.")
 
         skel = load_skel(swc_cal_file, target_unit='um')
+        global_map, warper_kws = _load_surface_mapping(self.tab_skel_final, key)
+        skel = unwarp_skeleton(skel=skel, surface_mapping=global_map, **warper_kws)
+
         geodesic_dists = bd.graph.compute_geodesic_distances(skel=skel)
         # SWC only stores one radius column, so the calibrated values written
         # by make() come back under 'median'/'mean'/'trim' (all identical),
@@ -496,6 +527,13 @@ class BulbDetectionTemplate(dj.Computed):
         neuroglancer template state (`_ng_state_id`) and adds the target cell
         plus the predicted-bulb annotations to it.
 
+        The stored bulb coordinates come from the calibrated skeleton, which
+        is in flattened/warped space, but neuroglancer's mesh/segmentation is
+        in raw (unwarped) space -- so the bulb start/end points are unwarped
+        via pywarper before building the annotation layer, using the same
+        surface mapping and warp kwargs the forward warp used (fetched via
+        tab_skel_final's tab_warper/tab_surface).
+
         Requires `_client` to be set on the concrete table class (a
         CAVEclient instance, e.g. the schema's `cave_client` singleton).
 
@@ -519,6 +557,11 @@ class BulbDetectionTemplate(dj.Computed):
             columns=self._CSV_COLS)
         starts_um = bulbs[['start_x_um', 'start_y_um', 'start_z_um']].to_numpy()
         ends_um = bulbs[['end_x_um', 'end_y_um', 'end_z_um']].to_numpy()
+
+        if len(starts_um):
+            global_map, warper_kws = _load_surface_mapping(self.tab_skel_final, key)
+            stacked_raw = unwarp_nodes(np.vstack([starts_um, ends_um]), global_map, **warper_kws)
+            starts_um, ends_um = np.split(stacked_raw, 2, axis=0)
 
         state = self._client.state.get_state_json(self._ng_state_id)
 
