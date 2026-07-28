@@ -236,6 +236,7 @@ class MorphoPyStatCalibratedRadii(tables.MorphoPyStatRadiiTemplate):
 class BulbDetection(tables.BulbDetectionTemplate):
     tab_skel_final = SkelFinal
     tab_skel_final_cal = SkelFinalCal
+    _client = cave_client
 
 
 @morph_schema

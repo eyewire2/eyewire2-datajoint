@@ -1,3 +1,4 @@
+import copy
 import os
 from abc import abstractmethod
 
@@ -11,6 +12,12 @@ from matplotlib import pyplot as plt
 from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils import load_mesh, load_skel
 from eyewire2_datajoint.utils.postprocess import calibrate_radii
+
+# Same neuroglancer link convention as _ContactSitesBase in contact_area.py.
+_NG_LINK_PREFIX = (
+    "https://spelunker.cave-explorer.org/#!"
+    "middleauth+https://global.daf-apis.com/nglstate/api/v1/"
+)
 
 
 def _pick_branch_zoom_center(skel, along_frac: float = 0.7) -> tuple[float, float]:
@@ -158,6 +165,13 @@ class BulbDetectionTemplate(dj.Computed):
     k: float = 2.0
     merge_threshold_um: float = 1.0
 
+    # CAVE client for neuroglancer state upload (set in the schema).
+    _client = None
+    # Neuroglancer template state ID and voxel size -- same convention as
+    # _ContactSitesBase in contact_area.py.
+    _ng_state_id: int = 5261085937500160
+    _voxel_size_nm: np.ndarray = np.array([16, 16, 40])
+
     _CSV_COLS = [
         'bulb_id',
         'start_x_um', 'start_y_um', 'start_z_um',
@@ -293,3 +307,62 @@ class BulbDetectionTemplate(dj.Computed):
             fig.savefig(png_file)
 
         return fig, axs
+
+    def spawn_neuroglancer_link(self, key=None, color: str = '#48b54c'):
+        """Build and upload a neuroglancer state showing this cell's predicted
+        bulbs as a line-annotation layer, mirroring bulb-detection's
+        02_bulb_detection.py section 3 (generate_pred_bulb_ann_layer + upload).
+
+        Instead of anchoring to an existing per-cell annotation state (which
+        only exists for cells with a curated JsonState row), this clones the
+        segmentation layer out of a fresh copy of the repo's shared
+        neuroglancer template state (`_ng_state_id`) and adds the target cell
+        plus the predicted-bulb annotations to it.
+
+        Requires `_client` to be set on the concrete table class (a
+        CAVEclient instance, e.g. the schema's `cave_client` singleton).
+
+        Returns
+        -------
+        str
+            Neuroglancer link URL.
+        """
+        if self._client is None:
+            raise RuntimeError(
+                f"{type(self).__name__}._client is not set. "
+                "Assign a CAVEclient instance to the class attribute `_client`."
+            )
+
+        if key is None:
+            key = np.random.choice(self.fetch('KEY'))
+        key = self.key_source & key
+        cell, bulb_csv_file = (self & key).fetch1('cell', 'bulb_csv_file')
+
+        bulbs = pd.read_csv(bulb_csv_file.full_path) if bulb_csv_file is not None else pd.DataFrame(
+            columns=self._CSV_COLS)
+        starts_um = bulbs[['start_x_um', 'start_y_um', 'start_z_um']].to_numpy()
+        ends_um = bulbs[['end_x_um', 'end_y_um', 'end_z_um']].to_numpy()
+
+        state = self._client.state.get_state_json(self._ng_state_id)
+
+        cell_layer = copy.deepcopy(state['layers'][1])
+        cell_layer['segments'] = [str(cell)]
+        cell_layer['segmentColors'] = {str(cell): '#E8E8E8'}
+        cell_layer['name'] = 'Target'
+        state['layers'].append(cell_layer)
+
+        # bulb_detection.neuroglancer_io expects voxel size in meters.
+        voxelsize_m = np.asarray(self._voxel_size_nm, dtype=float) * 1e-9
+        bulb_layer = bd.neuroglancer_io.generate_pred_bulb_ann_layer(
+            predicted_bulb_coords=list(zip(starts_um, ends_um)),
+            voxelsize=voxelsize_m,
+            source=cell_layer['source'],
+            color=color,
+        )
+        bulb_layer['name'] = f'Predicted bulbs ({len(bulbs)})'
+        state['layers'].append(bulb_layer)
+
+        new_id = self._client.state.upload_state_json(state)
+        link = f"{_NG_LINK_PREFIX}{new_id}"
+        print(link)
+        return link
