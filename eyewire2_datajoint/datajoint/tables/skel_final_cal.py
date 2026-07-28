@@ -5,10 +5,26 @@ import bulb_detection as bd
 import datajoint as dj
 import numpy as np
 import pandas as pd
+import skeliner as sk
+from matplotlib import pyplot as plt
 
 from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils import load_mesh, load_skel
 from eyewire2_datajoint.utils.postprocess import calibrate_radii
+
+
+def _pick_branch_zoom_center(skel, along_frac: float = 0.7) -> tuple[float, float]:
+    """Pick an (x, y) point on a long root-to-leaf branch, for a representative
+    single-branch zoom-in. Walks the topologically longest root-to-leaf path
+    and returns the point `along_frac` of the way along it, so the zoom lands
+    on a clean, mostly-unbranched stretch of dendrite rather than the crowded
+    soma region."""
+    leaf_nodes = skel.nodes_of_degree(k=1)
+    skel_graph = skel._igraph()
+    paths = skel_graph.get_shortest_paths(0, to=leaf_nodes)
+    longest_path = max(paths, key=len)
+    center_node = longest_path[int(along_frac * (len(longest_path) - 1))]
+    return float(skel.nodes[center_node, 0]), float(skel.nodes[center_node, 1])
 
 
 class SkelFinalCalTemplate(dj.Computed):
@@ -87,6 +103,38 @@ class SkelFinalCalTemplate(dj.Computed):
         skel.to_swc(swc_cal_file, radius_metric='calibrated')
 
         self.insert1({**key, 'swc_cal_file': swc_cal_file})
+
+    def plot1(self, key=None, zoom_window_um: float = 20.0, save=False):
+        if key is None:
+            key = np.random.choice(self.fetch('KEY'))
+        key = self.key_source & key
+        cell, swc_cal_file = (self & key).fetch1('cell', 'swc_cal_file')
+        swc_cal_file = swc_cal_file.full_path
+        if not os.path.exists(swc_cal_file):
+            raise FileNotFoundError(f"Calibrated SWC file {swc_cal_file} does not exist.")
+
+        skel = load_skel(swc_cal_file, target_unit='um')
+
+        fig, axs = plt.subplots(1, 2, figsize=(14, 7))
+
+        sk.plot2d(skel, ax=axs[0], unit='μm', color_by='ntype', skel_cmap="Set2")
+        axs[0].set_aspect('equal', adjustable='box')
+        axs[0].set_title("whole skeleton")
+
+        center_x, center_y = _pick_branch_zoom_center(skel)
+        sk.plot2d(skel, ax=axs[1], unit='μm', color_by='ntype', skel_cmap="Set2",
+                  circle_alpha=0, draw_cylinders=True, cylinder_alpha=0.3)
+        axs[1].set_xlim(center_x - zoom_window_um, center_x + zoom_window_um)
+        axs[1].set_ylim(center_y - zoom_window_um, center_y + zoom_window_um)
+        axs[1].set_aspect('equal', adjustable='box')
+        axs[1].set_title("zoomed branch (calibrated radii)")
+
+        fig.suptitle(f"cell {cell}")
+        if save:
+            png_file = str(swc_cal_file).replace('.swc', '.png')
+            fig.savefig(png_file)
+
+        return fig, axs
 
 
 class BulbDetectionTemplate(dj.Computed):
@@ -205,3 +253,43 @@ class BulbDetectionTemplate(dj.Computed):
             'span_length_um_std': float(np.std(span_lengths_um)) if n_bulbs else None,
         }
         self.insert1(row)
+
+    def plot1(self, key=None, zoom_window_um: float = 20.0, save=False):
+        if key is None:
+            key = np.random.choice(self.fetch('KEY'))
+        key = self.key_source & key
+        cell, n_bulbs, bulb_csv_file = (self & key).fetch1('cell', 'n_bulbs', 'bulb_csv_file')
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
+        if not os.path.exists(skel_file):
+            raise FileNotFoundError(f"Skeleton file {skel_file} does not exist.")
+
+        skel = load_skel(skel_file, target_unit='um')
+
+        bulbs = pd.read_csv(bulb_csv_file.full_path) if bulb_csv_file is not None else pd.DataFrame(
+            columns=self._CSV_COLS)
+        starts = bulbs[['start_x_um', 'start_y_um', 'start_z_um']].to_numpy()
+        ends = bulbs[['end_x_um', 'end_y_um', 'end_z_um']].to_numpy()
+
+        fig, axs = plt.subplots(1, 2, figsize=(14, 7))
+
+        bd.visualization.plot_anns_on_skeleton(
+            skel=skel, ann_starts=starts, ann_ends=ends, ax=axs[0],
+            label='predicted bulbs', title="whole skeleton",
+        )
+        axs[0].set_aspect('equal', adjustable='box')
+
+        center_x, center_y = _pick_branch_zoom_center(skel)
+        bd.visualization.plot_anns_on_skeleton(
+            skel=skel, ann_starts=starts, ann_ends=ends, ax=axs[1],
+            label='predicted bulbs', title="zoomed branch",
+        )
+        axs[1].set_xlim(center_x - zoom_window_um, center_x + zoom_window_um)
+        axs[1].set_ylim(center_y - zoom_window_um, center_y + zoom_window_um)
+        axs[1].set_aspect('equal', adjustable='box')
+
+        fig.suptitle(f"cell {cell} — {n_bulbs} predicted bulb(s)")
+        if save:
+            png_file = str(bulb_csv_file.full_path).replace('.csv', '.png')
+            fig.savefig(png_file)
+
+        return fig, axs
