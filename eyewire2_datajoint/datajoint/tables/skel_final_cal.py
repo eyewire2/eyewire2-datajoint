@@ -20,6 +20,24 @@ _NG_LINK_PREFIX = (
 )
 
 
+def _local_annotation_source(voxelsize_m: np.ndarray) -> dict:
+    """A `local://annotations` source with an explicit outputDimensions
+    transform, for annotation layers whose points are given in raw voxel
+    coordinates. This is what an annotation layer's `source` must be --
+    cloning a segmentation layer's `graphene://` source instead (an earlier
+    bug here) silently produces a state with no visible annotations."""
+    return {
+        'url': 'local://annotations',
+        'transform': {
+            'outputDimensions': {
+                'x': [float(voxelsize_m[0]), 'm'],
+                'y': [float(voxelsize_m[1]), 'm'],
+                'z': [float(voxelsize_m[2]), 'm'],
+            }
+        }
+    }
+
+
 def _pick_branch_zoom_center(skel, along_frac: float = 0.7) -> tuple[float, float]:
     """Pick an (x, y) point on a long root-to-leaf branch, for a representative
     single-branch zoom-in. Walks the topologically longest root-to-leaf path
@@ -34,6 +52,91 @@ def _pick_branch_zoom_center(skel, along_frac: float = 0.7) -> tuple[float, floa
     return float(skel.nodes[center_node, 0]), float(skel.nodes[center_node, 1])
 
 
+def _perp_basis(tangent: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Two orthonormal vectors spanning the plane perpendicular to `tangent`."""
+    t = tangent / (np.linalg.norm(tangent) + 1e-12)
+    arbitrary = np.array([0.0, 0.0, 1.0]) if abs(t[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    u = np.cross(t, arbitrary)
+    u /= np.linalg.norm(u) + 1e-12
+    v = np.cross(t, u)
+    return u, v
+
+
+def _generate_calibrated_radius_ring_layer(
+        skel, geodesic_dists: np.ndarray, radii: np.ndarray, voxelsize: np.ndarray, source,
+        step_um: float = 50.0, n_points: int = 12, color: str = '#0000ff',
+) -> dict:
+    """Neuroglancer line-annotation layer drawing a closed n_points-gon ring
+    (approximating a circle) every `step_um` of geodesic distance from the
+    soma, radius equal to the calibrated radius interpolated at that point --
+    a visual sanity check of the calibration.
+
+    Each skeleton edge is walked once and checked for the distance marks it
+    crosses, so branch points don't produce duplicate rings on their shared
+    proximal segment. Rings are oriented perpendicular to the local edge
+    direction, approximating the neurite's true cross-section.
+
+    Parameters
+    ----------
+    skel : sk.Skeleton
+    geodesic_dists : np.ndarray
+        Geodesic distance (μm) from the soma, one per skeleton node.
+    radii : np.ndarray
+        Radius (μm), one per skeleton node.
+    voxelsize : np.ndarray
+        (x, y, z) voxel size in meters.
+    source : dict or str
+        The Neuroglancer source the annotations are anchored to.
+    step_um : float, optional
+        Spacing between rings, in μm. Default 50.0.
+    n_points : int, optional
+        Number of points approximating each ring. Default 12.
+    color : str, optional
+        Hex color for the ring lines.
+    """
+    annotations = []
+    for n1, n2 in skel.edges:
+        d1, d2 = geodesic_dists[n1], geodesic_dists[n2]
+        if d1 == d2:
+            continue
+        lo, hi = (n1, n2) if d1 < d2 else (n2, n1)
+        d_lo, d_hi = geodesic_dists[lo], geodesic_dists[hi]
+        tangent = skel.nodes[hi] - skel.nodes[lo]
+
+        first_mark = np.ceil(d_lo / step_um) * step_um
+        for mark in np.arange(first_mark, d_hi, step_um):
+            if mark <= 0:
+                continue
+            t = (mark - d_lo) / (d_hi - d_lo)
+            center_um = skel.nodes[lo] + t * tangent
+            radius_um = radii[lo] + t * (radii[hi] - radii[lo])
+
+            u, v = _perp_basis(tangent)
+            angles = np.linspace(0, 2 * np.pi, n_points, endpoint=False)
+            ring_vox = np.array([
+                (center_um + radius_um * (np.cos(a) * u + np.sin(a) * v)) / (voxelsize * 1e6)
+                for a in angles
+            ])
+
+            for i in range(n_points):
+                annotations.append({
+                    'pointA': ring_vox[i].tolist(),
+                    'pointB': ring_vox[(i + 1) % n_points].tolist(),
+                    'type': 'line',
+                    'id': '',
+                })
+
+    return {
+        'type': 'annotation',
+        'source': source,
+        'tool': 'annotateLine',
+        'tab': 'annotations',
+        'annotationColor': color,
+        'annotations': annotations,
+        'name': f'calibrated radius rings (every {step_um:g} μm)',
+    }
+
+
 class SkelFinalCalTemplate(dj.Computed):
     """Calibrates skeleton radii against the mesh and writes a dedicated SWC.
 
@@ -46,6 +149,13 @@ class SkelFinalCalTemplate(dj.Computed):
     afterward; only the radii dict is changed.
     """
     database = ""
+
+    # CAVE client for neuroglancer state upload (set in the schema).
+    _client = None
+    # Neuroglancer template state ID and voxel size -- same convention as
+    # _ContactSitesBase in contact_area.py.
+    _ng_state_id: int = 5261085937500160
+    _voxel_size_nm: np.ndarray = np.array([16, 16, 40])
 
     @property
     def definition(self):
@@ -142,6 +252,73 @@ class SkelFinalCalTemplate(dj.Computed):
             fig.savefig(png_file)
 
         return fig, axs
+
+    def spawn_neuroglancer_link(
+            self, key=None, ring_step_um: float = 50.0, n_ring_points: int = 12,
+            skel_color: str = '#ff0000', ring_color: str = '#0000ff',
+    ):
+        """Build and upload a neuroglancer state showing this cell's calibrated
+        skeleton as two layers: the centerlines (one line per skeleton edge),
+        and a 12-point ring every `ring_step_um` of geodesic distance whose
+        radius is the calibrated radius interpolated at that point -- a
+        visual sanity check that calibration tracks the mesh thickness.
+
+        Requires `_client` to be set on the concrete table class (a
+        CAVEclient instance, e.g. the schema's `cave_client` singleton).
+
+        Returns
+        -------
+        str
+            Neuroglancer link URL.
+        """
+        if self._client is None:
+            raise RuntimeError(
+                f"{type(self).__name__}._client is not set. "
+                "Assign a CAVEclient instance to the class attribute `_client`."
+            )
+
+        if key is None:
+            key = np.random.choice(self.fetch('KEY'))
+        key = self.key_source & key
+        cell, swc_cal_file = (self & key).fetch1('cell', 'swc_cal_file')
+        swc_cal_file = swc_cal_file.full_path
+        if not os.path.exists(swc_cal_file):
+            raise FileNotFoundError(f"Calibrated SWC file {swc_cal_file} does not exist.")
+
+        skel = load_skel(swc_cal_file, target_unit='um')
+        geodesic_dists = bd.graph.compute_geodesic_distances(skel=skel)
+        # SWC only stores one radius column, so the calibrated values written
+        # by make() come back under 'median'/'mean'/'trim' (all identical),
+        # not 'calibrated' -- any of them is the calibrated radius here.
+        radii = skel.radii['median']
+
+        state = self._client.state.get_state_json(self._ng_state_id)
+
+        cell_layer = copy.deepcopy(state['layers'][1])
+        cell_layer['segments'] = [str(cell)]
+        cell_layer['segmentColors'] = {str(cell): '#E8E8E8'}
+        cell_layer['name'] = 'Target'
+        state['layers'].append(cell_layer)
+
+        voxelsize_m = np.asarray(self._voxel_size_nm, dtype=float) * 1e-9
+        ann_source = _local_annotation_source(voxelsize_m)
+
+        skel_layer = bd.neuroglancer_io.generate_skel_ann_layer(
+            skel=skel, voxelsize=voxelsize_m, source_url=ann_source, color=skel_color,
+        )
+        state['layers'].append(skel_layer)
+
+        ring_layer = _generate_calibrated_radius_ring_layer(
+            skel=skel, geodesic_dists=geodesic_dists, radii=radii, voxelsize=voxelsize_m,
+            source=ann_source, step_um=ring_step_um, n_points=n_ring_points,
+            color=ring_color,
+        )
+        state['layers'].append(ring_layer)
+
+        new_id = self._client.state.upload_state_json(state)
+        link = f"{_NG_LINK_PREFIX}{new_id}"
+        print(link)
+        return link
 
 
 class BulbDetectionTemplate(dj.Computed):
@@ -356,7 +533,7 @@ class BulbDetectionTemplate(dj.Computed):
         bulb_layer = bd.neuroglancer_io.generate_pred_bulb_ann_layer(
             predicted_bulb_coords=list(zip(starts_um, ends_um)),
             voxelsize=voxelsize_m,
-            source=cell_layer['source'],
+            source=_local_annotation_source(voxelsize_m),
             color=color,
         )
         bulb_layer['name'] = f'Predicted bulbs ({len(bulbs)})'

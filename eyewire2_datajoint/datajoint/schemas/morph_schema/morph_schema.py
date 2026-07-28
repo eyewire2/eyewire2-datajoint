@@ -150,6 +150,7 @@ class SkelFinal(tables.SkelFinalTemplate):
 class SkelFinalCal(tables.SkelFinalCalTemplate):
     tab_skel_final = SkelFinal
     tab_mesh = Mesh
+    _client = cave_client
 
 
 ##########################################################################
