@@ -6,7 +6,8 @@
       "Bash(rm eyewire2_datajoint/scripts/0_fit_sac_surface/fit_SAC_surface_e2006.py eyewire2_datajoint/scripts/0_fit_sac_surface/fit_SAC_surface_ew2.py)",
       "Bash(python -m py_compile eyewire2_datajoint/scripts/0_fit_sac_surface/fit_SAC_surface.py)",
       "Bash(python -m py_compile eyewire2_datajoint/utils/postprocess.py eyewire2_datajoint/datajoint/tables/skel_final.py)",
-      "Bash(python -m py_compile eyewire2_datajoint/datajoint/tables/skel_final.py)"
+      "Bash(python -m py_compile eyewire2_datajoint/datajoint/tables/skel_final.py)",
+      "Bash(python -m py_compile eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels.py)"
     ]
   }
 }
