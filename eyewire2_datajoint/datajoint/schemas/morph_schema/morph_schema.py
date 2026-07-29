@@ -246,6 +246,13 @@ class DensityPolarParams(tables.DensityPolarParamsTemplate):
 
 
 @morph_schema
+class BulbProfile(tables.BulbProfileTemplate):
+    tab_polar_dens_params = DensityPolarParams
+    tab_bulb_detection = BulbDetection
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
 class DensityPolarMarginals(tables.DensityPolarMarginalsTemplate):
     tab_polar_dens_params = DensityPolarParams
     tab_skel_final = SkelFinal

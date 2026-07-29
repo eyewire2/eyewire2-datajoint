@@ -18,7 +18,7 @@ from .morphopy_stats import MorphoPyStatTemplate, MorphoPyStatRadiiTemplate, Mor
 from .pairwise_dist import HullOverlapTemplate, CrossHullOverlapTemplate, CrossSkelHullOverlapTemplate
 from .skel import SkelParamsTemplate, SkelTemplate
 from .skel_final import SkelFinalTemplate
-from .skel_final_cal import SkelFinalCalTemplate, BulbDetectionTemplate
+from .skel_final_cal import SkelFinalCalTemplate, BulbDetectionTemplate, BulbProfileTemplate
 from .spline_z import SplineZTemplate
 from .spreadsheet import SpreadsheetTemplate, SpreadsheetRowTemplate
 from .surface import SACSurfaceTemplate

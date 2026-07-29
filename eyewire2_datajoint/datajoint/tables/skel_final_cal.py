@@ -12,9 +12,15 @@ import skeliner as sk
 from matplotlib import pyplot as plt
 from pywarper.unwarper import unwarp_nodes, unwarp_skeleton
 
+from eyewire2_datajoint.datajoint.tables.density_polar import (
+    DensityPolarMarginalsTemplate, _plot_r_marginal, _plot_theta_marginal, _plot_z_marginal,
+)
 from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils import load_mesh, load_skel
+from eyewire2_datajoint.utils.density_marginals import decompose_3d, reconstruct
 from eyewire2_datajoint.utils.postprocess import calibrate_radii
+from eyewire2_datajoint.utils.skel import get_skel_center
+from eyewire2_datajoint.utils.xyz import plot_polar_r_theta, plot_rz_density
 
 # Same neuroglancer link convention as _ContactSitesBase in contact_area.py.
 _NG_LINK_PREFIX = (
@@ -586,3 +592,312 @@ class BulbDetectionTemplate(dj.Computed):
         link = f"{_NG_LINK_PREFIX}{new_id}"
         print(link)
         return link
+
+
+class BulbProfileTemplate(dj.Computed):
+    """Bins BulbDetectionTemplate's detected bulbs into the same polar
+    (r, theta, z) grid as DensityPolarMarginalsTemplate, and decomposes the
+    resulting histogram into 1D marginals + 2D residuals the same way (via
+    eyewire2_datajoint.utils.density_marginals.decompose_3d).
+
+    Each bulb contributes a single point -- the midpoint of its start/end
+    span -- weighted by count (default) or by span_length_um, chosen via
+    the `bulb_measure` key in tab_polar_dens_params's polar_dens_kws
+    ('count' or 'span_length_um'). Bin edges and center convention come
+    from the same tab_polar_dens_params row DensityPolarMarginalsTemplate
+    uses, so the two profiles are directly comparable.
+    """
+    database = ""
+
+    @property
+    def definition(self):
+        definition = f"""
+        -> self.tab_polar_dens_params
+        -> self.tab_bulb_detection
+        ---
+        n_bulbs : int32  # Number of bulbs within the bounding box
+        total_bulb_mass : float32  # Total bulb mass (count, or span_length_um sum) within the bounding box
+        bulb_dens_r : <blob>  # 1d r-density (=normalized bulb mass per r-bin)
+        bulb_dens_t : <blob>  # 1d t-density (=normalized bulb mass per t-bin)
+        bulb_dens_z : <blob>  # 1d z-density (=normalized bulb mass per z-bin)
+        bulb_dens_rt_res : <blob>  # 2d (r, t) density, as residuals from 1d marginals
+        bulb_dens_rz_res : <blob>  # 2d (r, z) density, as residuals from 1d marginals
+        bulb_dens_tz_res : <blob>  # 2d (t, z) density, as residuals from 1d marginals
+        var_expl_z1d : float32  # R² of 3D histogram explained by z marginal alone (uniform in r, t)
+        var_expl_1d : float32  # R² of 3D histogram explained by 1D marginals alone
+        var_expl_2d : float32  # R² of 3D histogram explained by 1D + 2D marginals
+        polar_center_x_um : float32 # x coordinate of the center used for polar conversion
+        polar_center_y_um : float32 # y coordinate of the center used for polar conversion
+        """
+        return definition
+
+    @property
+    @abstractmethod
+    def tab_polar_dens_params(self):
+        pass
+
+    @property
+    @abstractmethod
+    def tab_bulb_detection(self):
+        pass
+
+    @property
+    @abstractmethod
+    def tab_skel_final(self):
+        pass
+
+    @property
+    def key_source(self):
+        try:
+            return (self.tab_bulb_detection & "bulb_csv_file IS NOT NULL").proj() * self.tab_polar_dens_params.proj()
+        except (AttributeError, TypeError):
+            pass
+
+    @staticmethod
+    def _fetch_bulb_midpoints(bulb_csv_file, bulb_measure: str = 'count') -> tuple[np.ndarray, np.ndarray]:
+        """Bulb midpoints (n, 3) in um and their weights (n,), per `bulb_measure`."""
+        bulbs = (
+            pd.read_csv(bulb_csv_file.full_path) if bulb_csv_file is not None
+            else pd.DataFrame(columns=BulbDetectionTemplate._CSV_COLS)
+        )
+        if not len(bulbs):
+            return np.zeros((0, 3)), np.zeros((0,))
+
+        starts_um = bulbs[['start_x_um', 'start_y_um', 'start_z_um']].to_numpy()
+        ends_um = bulbs[['end_x_um', 'end_y_um', 'end_z_um']].to_numpy()
+        points_um = (starts_um + ends_um) / 2
+        weights = (
+            np.ones(len(bulbs)) if bulb_measure == 'count'
+            else bulbs['span_length_um'].to_numpy()
+        )
+        return points_um, weights
+
+    def make(self, key, verbose: bool = False):
+        r_edges, t_edges, z_edges, polar_dens_kws = (self.tab_polar_dens_params & key).fetch1(
+            'r_edges', 't_edges', 'z_edges', 'polar_dens_kws')
+
+        polar_dens_kws = dict(polar_dens_kws) if polar_dens_kws else {}
+
+        bulb_measure = polar_dens_kws.pop('bulb_measure', 'count')
+        if bulb_measure not in ('count', 'span_length_um'):
+            raise ValueError("bulb_measure must be one of {'count', 'span_length_um'}")
+        center = polar_dens_kws.pop('center', 'soma')
+        auto_center_z = polar_dens_kws.pop('auto_center_z', False)
+        drop_axon = polar_dens_kws.pop('drop_axon', True)
+        drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
+
+        swc_file = (self.tab_skel_final & key).fetch1('swc_file').full_path
+        skel = load_skel(swc_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
+        center_x, center_y = get_skel_center(center, skel)
+
+        bulb_csv_file = (self.tab_bulb_detection & key).fetch1('bulb_csv_file')
+        points_um, weights = self._fetch_bulb_midpoints(bulb_csv_file, bulb_measure)
+
+        dxs = points_um[:, 0] - center_x
+        dys = points_um[:, 1] - center_y
+        zs = points_um[:, 2]
+        if auto_center_z and len(zs):
+            zs = zs - zs.mean()
+
+        rs = np.sqrt(dxs ** 2 + dys ** 2)
+        thetas = np.arctan2(dys, dxs)
+
+        in_bounds = (
+            (rs >= r_edges[0]) & (rs <= r_edges[-1]) &
+            (thetas >= t_edges[0]) & (thetas <= t_edges[-1]) &
+            (zs >= z_edges[0]) & (zs <= z_edges[-1])
+        )
+        rs, thetas, zs, weights = rs[in_bounds], thetas[in_bounds], zs[in_bounds], weights[in_bounds]
+
+        histogram, _ = np.histogramdd(
+            np.column_stack([rs, thetas, zs]), bins=[r_edges, t_edges, z_edges], weights=weights)
+
+        n_bulbs = int(in_bounds.sum())
+        total_bulb_mass = float(histogram.sum())
+
+        marginals, _ = decompose_3d(histogram[None, ...], res_3d=False)
+
+        mr = marginals['x'][0]
+        mt = marginals['y'][0]
+        mz = marginals['z'][0]
+        mrt_res = marginals['xy_res'][0]
+        mrz_res = marginals['xz_res'][0]
+        mtz_res = marginals['yz_res'][0]
+
+        ss_total = np.sum((histogram - histogram.mean()) ** 2)
+        nr, nt = histogram.shape[0], histogram.shape[1]
+        if ss_total > 0:
+            hist_z1d = total_bulb_mass * mz[None, None, :] / (nr * nt)
+            var_expl_z1d = float(1 - np.sum((histogram - hist_z1d) ** 2) / ss_total)
+            hist_1d = total_bulb_mass * mr[:, None, None] * mt[None, :, None] * mz[None, None, :]
+            var_expl_1d = float(1 - np.sum((histogram - hist_1d) ** 2) / ss_total)
+            hist_2d = reconstruct(total_bulb_mass, mr, mt, mz, mrt_res, mrz_res, mtz_res)
+            var_expl_2d = float(1 - np.sum((histogram - hist_2d) ** 2) / ss_total)
+        else:
+            var_expl_z1d = 0
+            var_expl_1d = 0
+            var_expl_2d = 0
+
+        row = dict(
+            **key,
+            n_bulbs=n_bulbs,
+            total_bulb_mass=total_bulb_mass,
+            bulb_dens_r=mr.astype(np.float32),
+            bulb_dens_t=mt.astype(np.float32),
+            bulb_dens_z=mz.astype(np.float32),
+            bulb_dens_rt_res=mrt_res.astype(np.float32),
+            bulb_dens_rz_res=mrz_res.astype(np.float32),
+            bulb_dens_tz_res=mtz_res.astype(np.float32),
+            var_expl_z1d=var_expl_z1d,
+            var_expl_1d=var_expl_1d,
+            var_expl_2d=var_expl_2d,
+            polar_center_x_um=float(center_x),
+            polar_center_y_um=float(center_y),
+        )
+        self.insert1(row)
+
+    def plot1(self, key=None, r_scale='auto'):
+        if key is None:
+            key = np.random.choice(self.fetch("KEY"))
+
+        swc_file = (self.tab_skel_final & key).fetch1("swc_file").full_path
+        bulb_csv_file = (self.tab_bulb_detection & key).fetch1("bulb_csv_file")
+
+        (n_bulbs, total_bulb_mass,
+         bulb_dens_r, bulb_dens_t, bulb_dens_z,
+         bulb_dens_rt_res, bulb_dens_rz_res, bulb_dens_tz_res,
+         polar_center_x_um, polar_center_y_um,
+         var_expl_z1d, var_expl_1d, var_expl_2d) = (self & key).fetch1(
+            "n_bulbs", "total_bulb_mass",
+            "bulb_dens_r", "bulb_dens_t", "bulb_dens_z",
+            "bulb_dens_rt_res", "bulb_dens_rz_res", "bulb_dens_tz_res",
+            "polar_center_x_um", "polar_center_y_um",
+            "var_expl_z1d", "var_expl_1d", "var_expl_2d")
+
+        r_edges, t_edges, z_edges, polar_dens_kws = (
+            self.tab_polar_dens_params & key
+        ).fetch1("r_edges", "t_edges", "z_edges", "polar_dens_kws")
+
+        skel = load_skel(swc_file, target_unit="um", drop_axon=True)
+        points_um, _weights = self._fetch_bulb_midpoints(bulb_csv_file)
+
+        if r_scale == "auto":
+            r_scale = DensityPolarMarginalsTemplate._infer_r_scale(r_edges)
+
+        # 4 columns: t | r | z | XZ+XY skel (with bulb overlay)
+        # 3 rows:    1D marginals | 2D reconstructions | 2D residuals
+        fig = plt.figure(figsize=(14, 8), layout='tight')
+        gs = fig.add_gridspec(3, 4, height_ratios=[1.5, 4, 4], width_ratios=[3, 3, 3, 3])
+
+        ax_xz = fig.add_subplot(gs[1, 3])
+        DensityPolarMarginalsTemplate._plot_skel_xz(ax_xz, skel, polar_center_x_um, z_edges, polar_dens_kws)
+        if len(points_um):
+            ax_xz.scatter(points_um[:, 0], points_um[:, 2], c="magenta", s=10, marker="o", label="bulbs")
+            ax_xz.legend()
+
+        ax_xy = fig.add_subplot(gs[2, 3])
+        DensityPolarMarginalsTemplate._plot_skel_xy(ax_xy, skel, polar_center_x_um, polar_center_y_um)
+        if len(points_um):
+            ax_xy.scatter(points_um[:, 0], points_um[:, 1], c="magenta", s=10, marker="o", label="bulbs")
+            ax_xy.legend()
+
+        fig.suptitle(
+            f"{n_bulbs} bulb(s), mass={total_bulb_mass:.3g}   "
+            f"R² z-1D={var_expl_z1d:.3f}   R² 1D={var_expl_1d:.3f}   R² 2D={var_expl_2d:.3f}",
+            fontsize=10, family='monospace')
+
+        if var_expl_z1d == 0 and var_expl_1d == 0 and var_expl_2d == 0:
+            for col in [0, 1, 2]:
+                for row in range(3):
+                    fig.add_subplot(gs[row, col]).axis('off')
+            plt.show()
+            return
+
+        r_centers = (r_edges[:-1] + r_edges[1:]) / 2
+        t_centers = (t_edges[:-1] + t_edges[1:]) / 2
+        t_xticks = [t_edges[0], 0, t_edges[-1]]
+        t_xticklabels = [f"{int(np.degrees(v))}°" for v in t_xticks]
+
+        # --- Row 0: 1D marginals ---
+        ax_z1d = fig.add_subplot(gs[0, 0])
+        _plot_z_marginal(ax_z1d, z_edges, bulb_dens_z)
+
+        ax_r1d = fig.add_subplot(gs[0, 1])
+        _plot_r_marginal(ax_r1d, r_edges, bulb_dens_r, r_scale=r_scale, linthresh=r_edges[1])
+
+        ax_t1d = fig.add_subplot(gs[0, 2])
+        _plot_theta_marginal(ax_t1d, t_edges, bulb_dens_t)
+
+        # --- Row 1: 2D reconstructions ---
+        mrt = bulb_dens_rt_res + bulb_dens_r[:, None] * bulb_dens_t[None, :]  # (Nr, Nt)
+        mrz = bulb_dens_rz_res + bulb_dens_r[:, None] * bulb_dens_z[None, :]  # (Nr, Nz)
+        mtz = bulb_dens_tz_res + bulb_dens_t[:, None] * bulb_dens_z[None, :]  # (Nt, Nz)
+
+        ax_rt_recon = fig.add_subplot(gs[1, 0], projection="polar")
+        pcm_rt = plot_polar_r_theta(
+            ax_rt_recon, mrt[:, :, None], r_edges, t_edges,
+            r_scale=r_scale, r_linthresh=r_edges[1])
+        ax_rt_recon.set_title("r-θ reconstruction")
+        plt.colorbar(pcm_rt, ax=ax_rt_recon)
+
+        ax_rz_recon = fig.add_subplot(gs[1, 1])
+        im_rz = plot_rz_density(
+            ax_rz_recon, mrz[:, None, :], r_edges, z_edges,
+            r_scale=r_scale, r_linthresh=r_edges[1])
+        ax_rz_recon.set_title("r-z reconstruction")
+        plt.colorbar(im_rz, ax=ax_rz_recon)
+
+        ax_tz_recon = fig.add_subplot(gs[1, 2])
+        im_tz = ax_tz_recon.pcolormesh(
+            t_edges, z_edges, mtz.T, shading="flat", cmap="viridis")
+        ax_tz_recon.set_xticks(t_xticks)
+        ax_tz_recon.set_xticklabels(t_xticklabels)
+        ax_tz_recon.set_xlabel("θ")
+        ax_tz_recon.set_ylabel("z [µm]")
+        ax_tz_recon.set_title("t-z reconstruction")
+        plt.colorbar(im_tz, ax=ax_tz_recon)
+
+        # --- Row 2: 2D residuals ---
+        ax_rt_res = fig.add_subplot(gs[2, 0], projection="polar")
+        vmax_rt = np.abs(bulb_dens_rt_res).max() or 1.0
+        Theta, R = np.meshgrid(t_centers, r_centers)
+        pcm_rt_res = ax_rt_res.pcolormesh(
+            Theta, R, bulb_dens_rt_res,
+            shading="nearest", cmap="RdBu_r", vmin=-vmax_rt, vmax=vmax_rt)
+        ax_rt_res.set_theta_zero_location("E")
+        ax_rt_res.set_theta_direction(1)
+        if r_scale == "symlog":
+            ax_rt_res.set_rscale("symlog", linthresh=r_edges[1])
+        elif r_scale is not None:
+            ax_rt_res.set_rscale(r_scale)
+        ax_rt_res.set_title("r-θ residual")
+        plt.colorbar(pcm_rt_res, ax=ax_rt_res)
+
+        ax_rz_res = fig.add_subplot(gs[2, 1])
+        vmax_rz = np.abs(bulb_dens_rz_res).max() or 1.0
+        im_rz_res = ax_rz_res.pcolormesh(
+            r_edges, z_edges, bulb_dens_rz_res.T,
+            shading="flat", cmap="RdBu_r", vmin=-vmax_rz, vmax=vmax_rz)
+        if r_scale == "symlog":
+            ax_rz_res.set_xscale("symlog", linthresh=r_edges[1])
+        elif r_scale == "log":
+            ax_rz_res.set_xscale("log")
+        ax_rz_res.set_xlabel("r [µm]")
+        ax_rz_res.set_ylabel("z [µm]")
+        ax_rz_res.set_title("r-z residual")
+        plt.colorbar(im_rz_res, ax=ax_rz_res)
+
+        ax_tz_res = fig.add_subplot(gs[2, 2])
+        vmax_tz = np.abs(bulb_dens_tz_res).max() or 1.0
+        im_tz_res = ax_tz_res.pcolormesh(
+            t_edges, z_edges, bulb_dens_tz_res.T,
+            shading="flat", cmap="RdBu_r", vmin=-vmax_tz, vmax=vmax_tz)
+        ax_tz_res.set_xticks(t_xticks)
+        ax_tz_res.set_xticklabels(t_xticklabels)
+        ax_tz_res.set_xlabel("θ")
+        ax_tz_res.set_ylabel("z [µm]")
+        ax_tz_res.set_title("t-z residual")
+        plt.colorbar(im_tz_res, ax=ax_tz_res)
+
+        plt.tight_layout()
+        return fig
