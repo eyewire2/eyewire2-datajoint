@@ -28,11 +28,14 @@ Three write modes (--mode, or config's labels.mode):
                clobbered.
   - "inplace": write directly into "Cell Type"/"Cell Class", unconditionally.
 
-Whenever a row's celltype is written, its "Cell Typer Name" is updated too: blank ->
+Whenever a row's celltype value actually changes -- i.e. differs from what was already
+there, blank/NaN treated as equal to '' -- its "Cell Typer Name" is updated too: blank ->
 set to `labels.typer_name` (e.g. "JO"); non-blank -> appended as "existing, JO", unless
-"JO" is already one of the comma-separated entries. In "new" mode this goes into a
+"JO" is already one of the comma-separated entries. Rewriting the same value is not a
+change and leaves "Cell Typer Name" untouched. In "new" mode this goes into a
 "NEW Cell Typer Name" column (also a full copy of the base column), placed immediately
-to the left of "NEW Cell Type (human)".
+to the left of "NEW Cell Type (human)" -- so it's only touched when "NEW Cell Type"
+ends up differing from the base "Cell Type" it was initialized from.
 
 Usage:
     uv run eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels.py --config eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels_config.yaml
@@ -167,12 +170,21 @@ def match_cluster_rows(row_cell, ids, cluster_name):
     return matched_rows
 
 
+def _normalize_for_compare(value):
+    """Blank/NaN all collapse to '' so e.g. NaN vs. '' vs. '  ' compare as equal."""
+    if pd.isna(value):
+        return ''
+    return str(value).strip()
+
+
 def apply_cluster(df_main, matched_rows, cluster_name, value, target_col, mode, placeholder_values):
     """Write `value` into `target_col` for `matched_rows`. In `fill` mode, raises if any
-    matched row already holds a non-placeholder value in `target_col`. Returns the number
-    of rows written."""
+    matched row already holds a non-placeholder value in `target_col`. Returns the subset of
+    `matched_rows` whose existing value in `target_col` actually differs from `value` (blank/NaN
+    normalized to '' before comparing) -- rows that already held an equivalent value are excluded,
+    since writing back the same value isn't a real change."""
     if value is None or not matched_rows:
-        return 0
+        return []
 
     if mode == 'fill':
         conflicts = [
@@ -187,8 +199,14 @@ def apply_cluster(df_main, matched_rows, cluster_name, value, target_col, mode, 
                 f"to overwrite, or mode='new' to write into a separate column."
             )
 
+    new_normalized = _normalize_for_compare(value)
+    changed_rows = [
+        r for r in matched_rows
+        if _normalize_for_compare(df_main.at[r, target_col]) != new_normalized
+    ]
+
     df_main.loc[matched_rows, target_col] = value
-    return len(matched_rows)
+    return changed_rows
 
 
 def update_typer_name(df_main, matched_rows, typer_target, typer_name):
@@ -211,8 +229,9 @@ def update_typer_name(df_main, matched_rows, typer_target, typer_name):
 def apply_clusters(df_main, row_cell, clusters, celltype_target, cellclass_target, typer_target,
                     typer_name, mode, placeholder_values, note_col=None):
     """Match every cluster's ids to spreadsheet rows and write celltype/cellclass, record
-    the typer name alongside any row whose celltype was written, and (if configured) a
-    per-row note recording which cluster labeled it."""
+    the typer name alongside any row whose celltype value actually changed (not merely
+    rewritten to the same value), and (if configured) a per-row note recording which
+    cluster labeled it."""
     written = {celltype_target: 0, cellclass_target: 0, typer_target: 0}
     for name, spec in clusters.items():
         matched_rows = match_cluster_rows(row_cell, spec['ids'], name)
@@ -220,16 +239,16 @@ def apply_clusters(df_main, row_cell, clusters, celltype_target, cellclass_targe
             logger.warning(f"Cluster {name!r}: no ids matched a spreadsheet row -- nothing written")
             continue
 
-        n_celltype = apply_cluster(df_main, matched_rows, name, spec['celltype'], celltype_target, mode, placeholder_values)
-        written[celltype_target] += n_celltype
-        logger.info(f"Cluster {name!r}: wrote {n_celltype} row(s) into {celltype_target!r}")
+        changed_celltype_rows = apply_cluster(df_main, matched_rows, name, spec['celltype'], celltype_target, mode, placeholder_values)
+        written[celltype_target] += len(changed_celltype_rows)
+        logger.info(f"Cluster {name!r}: wrote {len(changed_celltype_rows)} row(s) into {celltype_target!r}")
 
-        n_cellclass = apply_cluster(df_main, matched_rows, name, spec['cellclass'], cellclass_target, mode, placeholder_values)
-        written[cellclass_target] += n_cellclass
-        logger.info(f"Cluster {name!r}: wrote {n_cellclass} row(s) into {cellclass_target!r}")
+        changed_cellclass_rows = apply_cluster(df_main, matched_rows, name, spec['cellclass'], cellclass_target, mode, placeholder_values)
+        written[cellclass_target] += len(changed_cellclass_rows)
+        logger.info(f"Cluster {name!r}: wrote {len(changed_cellclass_rows)} row(s) into {cellclass_target!r}")
 
-        if n_celltype:
-            n_typer = update_typer_name(df_main, matched_rows, typer_target, typer_name)
+        if changed_celltype_rows:
+            n_typer = update_typer_name(df_main, changed_celltype_rows, typer_target, typer_name)
             written[typer_target] += n_typer
             logger.info(f"Cluster {name!r}: recorded typer {typer_name!r} for {n_typer} row(s) in {typer_target!r}")
 
