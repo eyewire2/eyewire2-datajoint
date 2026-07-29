@@ -19,6 +19,8 @@ joins:
   hits_edge: false
   layer_name : false
   ribbon_counts: true
+  bulb_stats: false
+  bulb_profile: false
 
 density:
   polar_dens_ids: [1]

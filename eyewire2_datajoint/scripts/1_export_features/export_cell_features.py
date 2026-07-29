@@ -48,6 +48,16 @@ AXON_KEYS = [
     'max_path_dist_to_soma',
 ]
 
+BULB_STATS_KEYS = ['n_bulbs', 'span_length_um_mean', 'span_length_um_median', 'span_length_um_std']
+
+BULB_PROFILE_KEYS = [
+    'n_bulbs', 'total_bulb_mass',
+    'bulb_dens_r', 'bulb_dens_t', 'bulb_dens_z',
+    'bulb_dens_rt_res', 'bulb_dens_rz_res', 'bulb_dens_tz_res',
+    'var_expl_z1d', 'var_expl_1d', 'var_expl_2d',
+    'polar_center_x_um', 'polar_center_y_um',
+]
+
 
 def _get_table(tabs, join_name, attr_name):
     table = getattr(tabs, attr_name, None)
@@ -191,6 +201,18 @@ def build_dataframe(tabs, cfg, verbose=True):
         logger.debug("Joining RibbonCounts")
         q = _get_table(tabs, 'ribbon_counts', 'RibbonCounts')
         df = left_join(df, q, index_names, base_cols, label="RibbonCounts")
+
+    if joins.get('bulb_stats'):
+        logger.debug("Left-joining BulbDetection")
+        q = _get_table(tabs, 'bulb_stats', 'BulbDetection').proj(
+            **{f"bulb_stats_{k}": k for k in BULB_STATS_KEYS})
+        df = left_join(df, q, index_names, base_cols, label="BulbDetection")
+
+    if joins.get('bulb_profile'):
+        logger.debug("Left-joining BulbProfile")
+        q = _get_table(tabs, 'bulb_profile', 'BulbProfile').proj(
+            **{f"bulb_profile_{k}": k for k in BULB_PROFILE_KEYS})
+        df = left_join(df, q, index_names, base_cols, label="BulbProfile")
 
     logger.info(f"Final dataframe shape: {df.shape}")
     return df
