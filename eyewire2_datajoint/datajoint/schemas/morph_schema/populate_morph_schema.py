@@ -279,6 +279,34 @@ def populate_sholl():
     MorphoPySholl().populate(processes=2, suppress_errors=True, display_progress=True)
 
 
+def populate_bulb_profiles():
+    for cfg in CONFIG['bulb_profile_params']:
+        pid = cfg['polar_dens_id']
+        if len(BulbProfileParams() & dict(polar_dens_id=pid)) == 0:
+            polar_dens_kws = dict(cfg['polar_dens_kws'])
+            if 'ntypes' in polar_dens_kws:
+                polar_dens_kws['ntypes'] = tuple(polar_dens_kws['ntypes'])
+            BulbProfileParams().add1(
+                polar_dens_id=pid,
+                r_edges=_parse_edge(cfg['r_edges']),
+                t_edges=_parse_edge(cfg['t_edges']),
+                z_edges=_parse_edge(cfg['z_edges']),
+                polar_dens_kws=polar_dens_kws,
+            )
+        pop_cfg = cfg.get('populate', {})
+        populate_args = [pop_cfg.get('restriction', f'polar_dens_id={pid}')]
+        if 'extra_restriction' in pop_cfg:
+            er = pop_cfg['extra_restriction']
+            populate_args.append(globals()[er['table']] & er['condition'])
+        kws = dict(
+            display_progress=True,
+            processes=pop_cfg.get('processes', 10),
+            suppress_errors=True,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            BulbProfile().populate(*populate_args, **kws)
+
 # ============================================================
 # Main
 # ============================================================

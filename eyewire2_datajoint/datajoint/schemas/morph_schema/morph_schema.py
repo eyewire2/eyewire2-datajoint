@@ -241,15 +241,20 @@ class BulbDetection(tables.BulbDetectionTemplate):
 
 
 @morph_schema
-class DensityPolarParams(tables.DensityPolarParamsTemplate):
+class BulbProfileParams(tables.DensityPolarParamsTemplate):
     pass
 
 
 @morph_schema
 class BulbProfile(tables.BulbProfileTemplate):
-    tab_polar_dens_params = DensityPolarParams
+    tab_polar_dens_params = BulbProfileParams
     tab_bulb_detection = BulbDetection
     tab_skel_final = SkelFinal
+
+
+@morph_schema
+class DensityPolarParams(tables.DensityPolarParamsTemplate):
+    pass
 
 
 @morph_schema

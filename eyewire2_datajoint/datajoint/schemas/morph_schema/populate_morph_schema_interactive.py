@@ -333,7 +333,7 @@ for post_has_axon in [0, 1]:
                 (tab).plot1()
 
 # %% [markdown]
-# # Radius calibration
+# # Radius calibration & Bulbs
 
 # %%
 len(SkelFinalCal())
@@ -346,7 +346,7 @@ for ds in [2]:
         SkelFinal & "n_nodes > 10",
         display_progress=True, suppress_errors=False,
         make_kwargs=dict(verbose=False),
-        processes=5,
+        processes=10,
     )
 
 # %%
@@ -367,10 +367,25 @@ BulbDetection().populate(
 BulbDetection()
 
 # %%
+(BulbDetection & "cell='720575940548230344'").plot1()
+
+# %%
 link = BulbDetection().spawn_neuroglancer_link()
 
 # %%
-BulbDetection().plot1();
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_bulb_profiles
+
+# %%
+populate_bulb_profiles()
+
+# %%
+BulbProfileParams()
+
+# %%
+BulbProfile()
+
+# %%
+(BulbProfile() & "n_bulbs>100").plot1()
 
 # %% [markdown]
 # # Features
