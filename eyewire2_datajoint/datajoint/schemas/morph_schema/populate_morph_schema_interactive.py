@@ -333,19 +333,44 @@ for post_has_axon in [0, 1]:
                 (tab).plot1()
 
 # %% [markdown]
-# ### Radius calibration
+# # Radius calibration
 
 # %%
-# for ds in [2]:
-#     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
-#     SkelFinalCal().populate(
-#         f"ds={ds}",
-#         display_progress=True, suppress_errors=False,
-#         make_kwargs=dict(verbose=False),
-#         processes=1)
+len(SkelFinalCal())
 
 # %%
-SkelFinalCal()
+for ds in [2]:
+    print('#'*60, f'\n{ds=}', '\n' + '#'*60)
+    SkelFinalCal().populate(
+        f"ds={ds}",
+        SkelFinal & "n_nodes > 10",
+        display_progress=True, suppress_errors=False,
+        make_kwargs=dict(verbose=False),
+        processes=5,
+    )
+
+# %%
+(SkelFinalCal() & (SkelFinal & "n_nodes>50")).plot1();
+
+# %%
+link = SkelFinalCal().spawn_neuroglancer_link()
+
+# %%
+BulbDetection().populate(
+    SkelFinal & "n_nodes > 10",
+    display_progress=True, suppress_errors=False,
+    make_kwargs=dict(verbose=False),
+    processes=20,
+)
+
+# %%
+BulbDetection()
+
+# %%
+link = BulbDetection().spawn_neuroglancer_link()
+
+# %%
+BulbDetection().plot1();
 
 # %% [markdown]
 # # Features
@@ -419,5 +444,3 @@ populate_hits_edge()
 
 # %%
 HitsEdge()
-
-# %%

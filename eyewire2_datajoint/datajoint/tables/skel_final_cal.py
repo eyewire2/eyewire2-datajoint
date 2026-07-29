@@ -86,7 +86,7 @@ def _perp_basis(tangent: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def _generate_calibrated_radius_ring_layer(
         skel, geodesic_dists: np.ndarray, radii: np.ndarray, voxelsize: np.ndarray, source,
-        step_um: float = 50.0, n_points: int = 12, color: str = '#0000ff',
+        step_um: float = 5.0, n_points: int = 12, color: str = '#0000ff',
 ) -> dict:
     """Neuroglancer line-annotation layer drawing a closed n_points-gon ring
     (approximating a circle) every `step_um` of geodesic distance from the
@@ -110,7 +110,7 @@ def _generate_calibrated_radius_ring_layer(
     source : dict or str
         The Neuroglancer source the annotations are anchored to.
     step_um : float, optional
-        Spacing between rings, in μm. Default 50.0.
+        Spacing between rings, in μm. Default 5.0.
     n_points : int, optional
         Number of points approximating each ring. Default 12.
     color : str, optional
@@ -176,7 +176,7 @@ class SkelFinalCalTemplate(dj.Computed):
     _client = None
     # Neuroglancer template state ID and voxel size -- same convention as
     # _ContactSitesBase in contact_area.py.
-    _ng_state_id: int = 5261085937500160
+    _ng_state_id: int = 5958481914888192
     _voxel_size_nm: np.ndarray = np.array([16, 16, 40])
 
     @property
@@ -243,7 +243,7 @@ class SkelFinalCalTemplate(dj.Computed):
 
         self.insert1({**key, 'swc_cal_file': swc_cal_file})
 
-    def plot1(self, key=None, zoom_window_um: float = 20.0, save=False):
+    def plot1(self, key=None, zoom_window_um: float = 5.0, save=False):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
         key = self.key_source & key
@@ -276,7 +276,7 @@ class SkelFinalCalTemplate(dj.Computed):
         return fig, axs
 
     def spawn_neuroglancer_link(
-            self, key=None, ring_step_um: float = 50.0, n_ring_points: int = 12,
+            self, key=None, ring_step_um: float = 5.0, n_ring_points: int = 12,
             skel_color: str = '#ff0000', ring_color: str = '#0000ff',
     ):
         """Build and upload a neuroglancer state showing this cell's calibrated
@@ -315,7 +315,7 @@ class SkelFinalCalTemplate(dj.Computed):
 
         skel = load_skel(swc_cal_file, target_unit='um')
         global_map, warper_kws = _load_surface_mapping(self.tab_skel_final, key)
-        skel = unwarp_skeleton(skel=skel, surface_mapping=global_map, **warper_kws)
+        skel = unwarp_skeleton(skel=skel, surface_mapping=global_map)
 
         geodesic_dists = bd.graph.compute_geodesic_distances(skel=skel)
         # SWC only stores one radius column, so the calibrated values written
@@ -377,7 +377,7 @@ class BulbDetectionTemplate(dj.Computed):
     _client = None
     # Neuroglancer template state ID and voxel size -- same convention as
     # _ContactSitesBase in contact_area.py.
-    _ng_state_id: int = 5261085937500160
+    _ng_state_id: int = 5958481914888192
     _voxel_size_nm: np.ndarray = np.array([16, 16, 40])
 
     _CSV_COLS = [
@@ -476,7 +476,7 @@ class BulbDetectionTemplate(dj.Computed):
         }
         self.insert1(row)
 
-    def plot1(self, key=None, zoom_window_um: float = 20.0, save=False):
+    def plot1(self, key=None, zoom_window_um: float = 5.0, save=False):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
         key = self.key_source & key
@@ -516,7 +516,7 @@ class BulbDetectionTemplate(dj.Computed):
 
         return fig, axs
 
-    def spawn_neuroglancer_link(self, key=None, color: str = '#48b54c'):
+    def spawn_neuroglancer_link(self, key=None, color: str = '#ff0000'):
         """Build and upload a neuroglancer state showing this cell's predicted
         bulbs as a line-annotation layer, mirroring bulb-detection's
         02_bulb_detection.py section 3 (generate_pred_bulb_ann_layer + upload).
@@ -560,7 +560,7 @@ class BulbDetectionTemplate(dj.Computed):
 
         if len(starts_um):
             global_map, warper_kws = _load_surface_mapping(self.tab_skel_final, key)
-            stacked_raw = unwarp_nodes(np.vstack([starts_um, ends_um]), global_map, **warper_kws)
+            stacked_raw = unwarp_nodes(np.vstack([starts_um, ends_um]), global_map)
             starts_um, ends_um = np.split(stacked_raw, 2, axis=0)
 
         state = self._client.state.get_state_json(self._ng_state_id)
