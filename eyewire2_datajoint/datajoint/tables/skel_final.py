@@ -1,11 +1,13 @@
 import multiprocessing as mp
 import os
 import signal
+import traceback
 import warnings
 from abc import abstractmethod
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import wraps
 
 import datajoint as dj
 import numpy as np
@@ -13,6 +15,7 @@ import pandas as pd
 import pywarper
 import skeliner as sk
 from matplotlib import pyplot as plt
+from matplotlib.collections import LineCollection
 from tqdm import tqdm
 
 from eyewire2_datajoint.utils import plot_skel, load_mesh, load_skel
@@ -110,16 +113,19 @@ class _AxonCorrector:
     """
 
     _COL = {"x": 0, "y": 1, "z": 2}
-    _PLOT_RTOL = 0.05  # downsampling tolerance for the *display* skeleton only
     # per-panel aspect: xy keeps true proportions; the side view is stretched (auto) so
     # the thin IPL slab is readable -- their scaling is decoupled.
     _ASPECT = {"xy": "equal", "xz": "auto", "yz": "auto"}
+    # fixed so a given ntype always maps to the same color across redraws/cells
+    # (tab10 has 10 slots; ntype codes are small ints: -1 root-drop, 0 unknown,
+    # 1 soma, 2 axon, 3/4 dendrite).
+    _NTYPE_CMAP = "tab10"
+    _NTYPE_VRANGE = (0, 9)
 
     def __init__(self, table, key, skel, real_npz, real_swc):
         self.table = table
         self.key = key
         self.skel = skel
-        self.skel_plot = None  # downsampled copy for fast plotting; rebuilt on redraw
         self.real_npz = real_npz
         self.real_swc = real_swc
         self.ais_list = self._current_ais_list()
@@ -137,13 +143,6 @@ class _AxonCorrector:
         x_span = float(np.ptp(self.skel.nodes[:, 0]))
         y_span = float(np.ptp(self.skel.nodes[:, 1]))
         return "xz" if x_span >= y_span else "yz"
-
-    def _update_plot_skel(self):
-        """Rebuild the reduced-node skeleton used *only* for plotting, from the
-        current full-resolution ``self.skel`` (so axon edits are reflected). The full
-        skeleton is what all computation/saving uses; downsampling here just keeps the
-        interactive view responsive."""
-        self.skel_plot = sk.post.downsample(self.skel, rtol=self._PLOT_RTOL)
 
     def _axon_components(self):
         """Connected components (as node-index arrays) of the current axon (ntype==2)
@@ -274,12 +273,17 @@ class _AxonCorrector:
     def _redraw(self):
         if self.fig is None:
             return
-        self._update_plot_skel()  # reflect the latest axon labels in the display skel
         for ax, plane in self._plane_of.items():
             ax.clear()
-            sk.plot2d(
-                self.skel_plot, plane=plane, ax=ax, color_by="ntype", skel_cmap="tab10",
-                draw_skel=True, draw_mesh=False, draw_edges=False, draw_cylinders=False)
+            ch, cv = self._COL[plane[0]], self._COL[plane[1]]
+            pts = self.skel.nodes[:, [ch, cv]]
+            # scatter first so it sets the axes' data limits; the edge collection
+            # added after doesn't have to (LineCollection alone wouldn't autoscale).
+            ax.scatter(pts[:, 0], pts[:, 1], c=self.skel.ntype, cmap=self._NTYPE_CMAP,
+                      vmin=self._NTYPE_VRANGE[0], vmax=self._NTYPE_VRANGE[1],
+                      s=3, linewidths=0, zorder=2)
+            segments = pts[self.skel.edges]  # (n_edges, 2, 2): xy of each edge's endpoints
+            ax.add_collection(LineCollection(segments, colors="0.6", linewidths=0.5, zorder=1))
             ax.set_aspect(self._ASPECT.get(plane, "auto"))
             ax.set_title(plane)
         has = bool(self.ais_list)
@@ -290,6 +294,31 @@ class _AxonCorrector:
         self.fig.suptitle(f"{self.progress_label}cell {self.key.get('cell')}  |  "
                           f"axon: {n_axon_txt if has else 'NO'}{ais_txt}")
         self.fig.canvas.draw_idle()
+
+
+def _safe(method):
+    """Decorator for widget callbacks.
+
+    Matplotlib button/key callbacks that raise can leave the widget looking dead --
+    the exception may end up on stderr (which most Jupyter frontends don't surface
+    near the widget) rather than failing loudly, so a bug on one particular cell
+    reads as "the widget is stuck" instead of "cell 47 errored". This prints the
+    full traceback, puts a short version on the figure itself so it's impossible to
+    miss, and importantly does *not* re-raise -- the session stays interactive
+    (Skip/Prev/Next) instead of wedging."""
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as e:
+            traceback.print_exc()
+            if self.fig is not None:
+                self.fig.suptitle(f"ERROR in {method.__name__}: {e}  "
+                                  f"(see traceback above -- Skip/Prev/Next to continue)",
+                                  color="crimson")
+                self.fig.canvas.draw_idle()
+            return self
+    return wrapper
 
 
 class _AxonReviewSession:
@@ -354,6 +383,7 @@ class _AxonReviewSession:
         return skel
 
     # --- navigation --------------------------------------------------------------
+    @_safe
     def goto(self, idx):
         idx = max(0, min(idx, len(self.rows) - 1))
         self.idx = idx
@@ -385,14 +415,17 @@ class _AxonReviewSession:
     def skip(self, _evt=None):
         return self.next()
 
+    @_safe
     def remove_axon(self, _evt=None):
         self.current.remove_axon()
         return self
 
+    @_safe
     def reload(self, _evt=None):
         self.current.reload()
         return self
 
+    @_safe
     def save(self, _evt=None):
         self.current.save()
         self._mark_saved()
@@ -454,10 +487,12 @@ class _AxonReviewSession:
             pass
         return self
 
+    @_safe
     def _on_click(self, event):
         if self.current is not None:
             self.current._on_click(event)
 
+    @_safe
     def _on_key(self, event):
         if event.key == "right":
             self.next()
