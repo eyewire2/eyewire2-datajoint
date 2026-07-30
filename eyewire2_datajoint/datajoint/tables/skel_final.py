@@ -16,6 +16,7 @@ import pywarper
 import skeliner as sk
 from matplotlib import pyplot as plt
 from matplotlib.collections import LineCollection
+from skeliner.plot.vis2d import _soma_ellipse2d
 from tqdm import tqdm
 
 from eyewire2_datajoint.utils import plot_skel, load_mesh, load_skel
@@ -284,6 +285,7 @@ class _AxonCorrector:
                       s=3, linewidths=0, zorder=2)
             segments = pts[self.skel.edges]  # (n_edges, 2, 2): xy of each edge's endpoints
             ax.add_collection(LineCollection(segments, colors="0.6", linewidths=0.5, zorder=1))
+            ax.add_patch(_soma_ellipse2d(self.skel.soma, plane))  # true ellipsoid outline
             ax.set_aspect(self._ASPECT.get(plane, "auto"))
             ax.set_title(plane)
         has = bool(self.ais_list)
