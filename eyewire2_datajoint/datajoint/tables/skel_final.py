@@ -3,6 +3,7 @@ import os
 import signal
 import warnings
 from abc import abstractmethod
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -58,7 +59,7 @@ def _rerun_axon_compute(args):
         skel = load_skel(real_npz, target_unit='um')
         old_is_axon = np.asarray(skel.ntype == 2)
         if manual is not None:
-            apply_manual_axon(skel, has_axon=manual['has_axon'], ais_um=manual['ais_um'])
+            apply_manual_axon(skel, has_axon=manual['has_axon'], ais_um_list=manual['ais_um_list'])
             post_info = {'manual': manual}
         else:
             _, post_info = postprocess_axon(skel=skel, ais_xyz_um=None, **axon_params)
@@ -91,27 +92,28 @@ def _rerun_axon_compute(args):
 
 
 class _AxonCorrector:
-    """Interactive manual axon correction for one final skeleton.
+    """Manual axon correction for one final skeleton (no GUI of its own).
 
-    Meant for a Jupyter notebook with ``%matplotlib widget``. Shows three orthogonal
-    projections with the current axon highlighted, and supports three actions:
+    Holds the per-cell state (skeleton, AIS list, dirty/disk-comparison) and the
+    action methods -- ``remove_axon``, ``remove_axon_at``, ``set_axon_at``, ``reload``,
+    ``save`` -- so they can be driven programmatically / from tests without any real
+    clicks. The GUI (figure, buttons, click routing, multi-cell navigation) lives in
+    ``_AxonReviewSession``, which reuses one figure across many ``_AxonCorrector``
+    instances (one per cell) instead of rebuilding widgets per cell.
 
-      * **Remove axon** button -- mark the cell as having no axon (fix an AC FP).
-      * **click a neurite**    -- the nearest node becomes the AIS and its subtree the
-        axon (fix an RGC FN).
-      * **Save** button        -- write the ``AxonManual`` row AND rewrite the skeleton
-        files + ``post_has_axon`` via the master's atomic commit.
-
-    The action methods (``remove_axon``, ``set_axon_at``, ``save``) are plain methods
-    so they can also be driven programmatically / from tests without real clicks.
+    A cell may have more than one axon (rare polyaxonal RGCs): every click on a new
+    neurite ADDS an axon subtree rather than replacing the existing one(s); the AIS
+    list is always *derived* from the current ntype==2 labelling (its connected
+    components), never accumulated from click history, so it can't drift out of sync
+    with the skeleton. Right-click removes just the axon subtree nearest the click;
+    the **Remove axon** action clears all of them at once.
     """
 
-    _PLANES = ("xy", "xz")
     _COL = {"x": 0, "y": 1, "z": 2}
     _PLOT_RTOL = 0.05  # downsampling tolerance for the *display* skeleton only
-    # per-panel aspect: xy keeps true proportions; xz is stretched in z (auto) so the
-    # thin IPL slab is readable -- their scaling is decoupled.
-    _ASPECT = {"xy": "equal", "xz": "auto"}
+    # per-panel aspect: xy keeps true proportions; the side view is stretched (auto) so
+    # the thin IPL slab is readable -- their scaling is decoupled.
+    _ASPECT = {"xy": "equal", "xz": "auto", "yz": "auto"}
 
     def __init__(self, table, key, skel, real_npz, real_swc):
         self.table = table
@@ -120,8 +122,21 @@ class _AxonCorrector:
         self.skel_plot = None  # downsampled copy for fast plotting; rebuilt on redraw
         self.real_npz = real_npz
         self.real_swc = real_swc
-        self.ais_um = self._current_ais()
+        self.ais_list = self._current_ais_list()
+        # side panel: whichever of x/y has the larger spread, so the axon (which
+        # usually runs off to one side) isn't foreshortened into a thin sliver.
+        self.planes = ("xy", self._pick_side_plane())
+        self.progress_label = ""
+        # set by the session before the first _redraw(): fig/axes are shared and
+        # reused across cells, _plane_of maps each Axes to this cell's plane string.
         self.fig = None
+        self.axes = None
+        self._plane_of = None
+
+    def _pick_side_plane(self):
+        x_span = float(np.ptp(self.skel.nodes[:, 0]))
+        y_span = float(np.ptp(self.skel.nodes[:, 1]))
+        return "xz" if x_span >= y_span else "yz"
 
     def _update_plot_skel(self):
         """Rebuild the reduced-node skeleton used *only* for plotting, from the
@@ -130,37 +145,65 @@ class _AxonCorrector:
         interactive view responsive."""
         self.skel_plot = sk.post.downsample(self.skel, rtol=self._PLOT_RTOL)
 
-    def _current_ais(self):
-        """AIS of the currently-labelled axon (its node nearest the soma), or None."""
+    def _axon_components(self):
+        """Connected components (as node-index arrays) of the current axon (ntype==2)
+        labelling. Distinct components are distinct axons (e.g. a two-axon RGC)."""
         axon = np.where(self.skel.ntype == 2)[0]
         if not axon.size:
-            return None
+            return []
+        g = self.skel._igraph()
+        sub = g.subgraph(axon.tolist())  # local index i <-> axon[i], order preserved
+        return [axon[list(comp)] for comp in sub.components()]
+
+    def _current_ais_list(self):
+        """AIS (node nearest the soma) of each currently-labelled axon component."""
         soma = np.asarray(self.skel.soma.center)
-        nearest = axon[np.argmin(np.linalg.norm(self.skel.nodes[axon] - soma, axis=1))]
-        return tuple(float(c) for c in self.skel.nodes[nearest])
+        ais_list = []
+        for comp_nodes in self._axon_components():
+            nearest = comp_nodes[np.argmin(np.linalg.norm(self.skel.nodes[comp_nodes] - soma, axis=1))]
+            ais_list.append(tuple(float(c) for c in self.skel.nodes[nearest]))
+        return ais_list
 
     # --- actions (usable without a GUI) ---------------------------------------
     def remove_axon(self):
-        """Unset the axon: all axon nodes become dendrite; the cell has no axon."""
+        """Unset all axon(s): every axon node becomes dendrite; the cell has no axon."""
         apply_manual_axon(self.skel, has_axon=False)
-        self.ais_um = None
+        self.ais_list = []
         self._redraw()
         return self
 
     def set_axon_at(self, x, y, plane):
-        """Set the axon to the subtree rooted at the node nearest (x, y) in ``plane``."""
+        """Add an axon: the subtree rooted at the node nearest (x, y) in ``plane``
+        becomes (an additional) axon. Existing axon labelling is left untouched, so
+        clicking a second, separate neurite gives the cell two axons."""
         ch, cv = self._COL[plane[0]], self._COL[plane[1]]
         pts = self.skel.nodes[:, [ch, cv]]
         node = int(np.argmin(np.hypot(pts[:, 0] - x, pts[:, 1] - y)))
-        self.ais_um = tuple(float(c) for c in self.skel.nodes[node])
-        apply_manual_axon(self.skel, has_axon=True, ais_um=self.ais_um)
+        sk.post.set_ntype(self.skel, root=node, code=2)
+        self.ais_list = self._current_ais_list()
         self._redraw()
         return node
+
+    def remove_axon_at(self, x, y, plane):
+        """Remove just the axon subtree nearest (x, y) in ``plane``, leaving any other
+        axon(s) on this cell intact. No-op if the cell currently has no axon."""
+        components = self._axon_components()
+        if not components:
+            return
+        ch, cv = self._COL[plane[0]], self._COL[plane[1]]
+        all_axon = np.concatenate(components)
+        pts = self.skel.nodes[all_axon][:, [ch, cv]]
+        nearest = all_axon[int(np.argmin(np.hypot(pts[:, 0] - x, pts[:, 1] - y)))]
+        comp = next(c for c in components if nearest in c)
+        dendrite_type = 3 if np.any(self.skel.ntype == 3) else 0
+        sk.post.set_ntype(self.skel, node_ids=comp, code=dendrite_type)
+        self.ais_list = self._current_ais_list()
+        self._redraw()
 
     def reload(self):
         """Reload the skeleton from disk and redraw, discarding any unsaved edits."""
         self.skel = load_skel(self.real_npz, target_unit='um')
-        self.ais_um = self._current_ais()
+        self.ais_list = self._current_ais_list()
         self._redraw()
         return self
 
@@ -176,23 +219,31 @@ class _AxonCorrector:
     def save(self):
         """Persist the correction.
 
-        Always records the manual decision in ``AxonManual``. Only when the axon
-        labelling actually differs from the skeleton on disk does it rewrite the
-        skeleton files and re-insert the row via the master's delete-cascade commit,
-        which drops the stale downstream tables so they are recomputed."""
+        Always records the manual decision in ``AxonManual`` (one row per axon, keyed
+        by ``axon_idx``; stale extra rows from a previous, larger annotation are
+        dropped first). Only when the axon labelling actually differs from the
+        skeleton on disk does it rewrite the skeleton files and re-insert the row via
+        the master's delete-cascade commit, which drops the stale downstream tables so
+        they are recomputed."""
         has_axon = bool(2 in self.skel.ntype)
-        # Record the manual decision first, so the delete-cascade commit preserves it.
-        row = {**self.key, 'manual_has_axon': int(has_axon),
-               'ais_x_um': None, 'ais_y_um': None, 'ais_z_um': None,
-               'note': None, 'annotated_at': datetime.now(tz=timezone.utc)}
-        if has_axon and self.ais_um is not None:
-            row['ais_x_um'], row['ais_y_um'], row['ais_z_um'] = (float(c) for c in self.ais_um)
-        self.table.AxonManual().insert1(row, replace=True, allow_direct_insert=True)
+        now = datetime.now(tz=timezone.utc)
+        (self.table.AxonManual() & self.key).delete_quick()
+        if has_axon and self.ais_list:
+            rows = [
+                {**self.key, 'axon_idx': i, 'manual_has_axon': 1,
+                 'ais_x_um': ais[0], 'ais_y_um': ais[1], 'ais_z_um': ais[2],
+                 'note': None, 'annotated_at': now}
+                for i, ais in enumerate(self.ais_list)
+            ]
+        else:
+            rows = [{**self.key, 'axon_idx': 0, 'manual_has_axon': int(has_axon),
+                     'ais_x_um': None, 'ais_y_um': None, 'ais_z_um': None,
+                     'note': None, 'annotated_at': now}]
+        self.table.AxonManual().insert(rows, allow_direct_insert=True)
 
         if not self._axon_changed_on_disk():
             print(f"[correct_axon] cell {self.key.get('cell')}: axon unchanged; "
                   f"annotation recorded, skeleton left as is")
-            self._mark_saved()
             return self
 
         skel = self.skel
@@ -207,23 +258,150 @@ class _AxonCorrector:
             key=self.key, real_npz=self.real_npz, real_swc=self.real_swc,
             tmp_npz=tmp_npz, tmp_swc=tmp_swc, new_has_axon=has_axon))
         print(f"[correct_axon] saved cell {self.key.get('cell')}: has_axon={has_axon} "
-              f"(downstream tables will be recomputed)")
-        self._mark_saved()
+              f"n_axons={len(self.ais_list)} (downstream tables will be recomputed)")
         return self
 
-    def _mark_saved(self):
-        """Turn the button strip green to confirm the save (window stays open)."""
+    # --- drawing (fig/axes/_plane_of are supplied by the session) --------------
+    def _on_click(self, event):
+        if self._plane_of is None or event.inaxes not in self._plane_of or event.xdata is None:
+            return
+        plane = self._plane_of[event.inaxes]
+        if event.button == 3:  # right-click: remove just the nearest axon subtree
+            self.remove_axon_at(event.xdata, event.ydata, plane)
+        else:
+            self.set_axon_at(event.xdata, event.ydata, plane)
+
+    def _redraw(self):
         if self.fig is None:
             return
-        for btn in (getattr(self, '_btn_remove', None), getattr(self, '_btn_save', None)):
-            if btn is not None:
-                btn.color = 'limegreen'
-                btn.hovercolor = 'limegreen'
-                btn.ax.set_facecolor('limegreen')
+        self._update_plot_skel()  # reflect the latest axon labels in the display skel
+        for ax, plane in self._plane_of.items():
+            ax.clear()
+            sk.plot2d(
+                self.skel_plot, plane=plane, ax=ax, color_by="ntype", skel_cmap="tab10",
+                draw_skel=True, draw_mesh=False, draw_edges=False, draw_cylinders=False)
+            ax.set_aspect(self._ASPECT.get(plane, "auto"))
+            ax.set_title(plane)
+        has = bool(self.ais_list)
+        ais_txt = ("  AIS≈" + ", ".join(
+            "(" + ", ".join(f"{c:.0f}" for c in ais) + ")" for ais in self.ais_list
+        )) if has else ""
+        n_axon_txt = f"{len(self.ais_list)}" if len(self.ais_list) != 1 else "YES"
+        self.fig.suptitle(f"{self.progress_label}cell {self.key.get('cell')}  |  "
+                          f"axon: {n_axon_txt if has else 'NO'}{ais_txt}")
         self.fig.canvas.draw_idle()
 
-    def _close(self):
-        """Close the interactive figure (removes the ipympl widget from the cell)."""
+
+class _AxonReviewSession:
+    """Interactive manual axon correction over a *list* of cells, in one figure.
+
+    Meant for a Jupyter notebook with ``%matplotlib widget``. Reuses a single
+    matplotlib/ipympl figure and button strip across every cell -- only the axes
+    contents and title change -- so moving between cells is fast: no widget
+    teardown/rebuild, which is the dominant per-cell cost of recreating the figure
+    from scratch. The next cell's skeleton is prefetched on a background thread while
+    the current one is on screen, so Next/Save rarely has to wait on disk I/O.
+
+    Buttons: Prev / Remove axon / Refresh / Save / Skip / Next.
+    Keyboard: Left/Right arrows = Prev/Next, Enter = Save, Backspace/Delete = Remove
+    axon. Left-click a neurite to add it as an axon (a cell can have more than one);
+    right-click removes just the axon nearest the click.
+
+    Save always advances to the next cell; Skip advances without recording anything.
+    """
+
+    def __init__(self, table, rows):
+        self.table = table
+        self.rows = rows
+        self.pk = table.heading.primary_key
+        self.idx = 0
+        self.current = None
+        self.fig = None
+        self.axes = None
+        self._buttons = {}
+        self._pool = ThreadPoolExecutor(max_workers=1)
+        self._prefetch_future = None
+        self._prefetch_gen = 0
+
+    # --- skeleton loading / background prefetch --------------------------------
+    def _start_prefetch(self, idx):
+        if not (0 <= idx < len(self.rows)):
+            self._prefetch_future = None
+            return
+        self._prefetch_gen += 1
+        gen = self._prefetch_gen
+        npz = self.rows[idx]['skel_file'].full_path
+
+        def _job(gen=gen, idx=idx, npz=npz):
+            try:
+                return gen, idx, load_skel(npz, target_unit='um')
+            except Exception:
+                return gen, idx, None
+
+        self._prefetch_future = self._pool.submit(_job)
+
+    def _load(self, idx):
+        row = self.rows[idx]
+        skel = None
+        fut = self._prefetch_future
+        if fut is not None and fut.done():
+            gen, pidx, pskel = fut.result()
+            if gen == self._prefetch_gen and pidx == idx and pskel is not None:
+                skel = pskel
+        if skel is None:
+            skel = load_skel(row['skel_file'].full_path, target_unit='um')
+        self._start_prefetch(idx + 1)
+        return skel
+
+    # --- navigation --------------------------------------------------------------
+    def goto(self, idx):
+        idx = max(0, min(idx, len(self.rows) - 1))
+        self.idx = idx
+        row = self.rows[idx]
+        key = {k: row[k] for k in self.pk}
+        skel = self._load(idx)
+        corr = _AxonCorrector(self.table, key, skel,
+                              row['skel_file'].full_path, row['swc_file'].full_path)
+        corr.fig = self.fig
+        corr.axes = self.axes
+        corr._plane_of = dict(zip(self.axes, corr.planes))
+        corr.progress_label = f"[{idx + 1}/{len(self.rows)}]  "
+        self.current = corr
+        self._reset_button_colors()
+        corr._redraw()
+        return self
+
+    def next(self, _evt=None):
+        if self.idx < len(self.rows) - 1:
+            self.goto(self.idx + 1)
+        else:
+            print("[correct_axon] already at the last cell")
+        return self
+
+    def prev(self, _evt=None):
+        self.goto(self.idx - 1)
+        return self
+
+    def skip(self, _evt=None):
+        return self.next()
+
+    def remove_axon(self, _evt=None):
+        self.current.remove_axon()
+        return self
+
+    def reload(self, _evt=None):
+        self.current.reload()
+        return self
+
+    def save(self, _evt=None):
+        self.current.save()
+        self._mark_saved()
+        self.next()
+        return self
+
+    def close(self):
+        """Close the interactive figure and stop the prefetch thread."""
+        self._pool.shutdown(wait=False, cancel_futures=True)
         if self.fig is None:
             return
         try:
@@ -249,21 +427,26 @@ class _AxonCorrector:
         finally:
             if was_interactive:
                 plt.ion()
-        self._plane_of = dict(zip(self.axes, self._PLANES))
         self.fig.subplots_adjust(bottom=0.2)
-        self._btn_remove = Button(self.fig.add_axes([0.15, 0.03, 0.18, 0.06]), "Remove axon")
-        self._btn_refresh = Button(self.fig.add_axes([0.41, 0.03, 0.18, 0.06]), "Refresh")
-        self._btn_save = Button(self.fig.add_axes([0.67, 0.03, 0.18, 0.06]), "Save")
-        self._btn_remove.on_clicked(lambda _evt: self.remove_axon())
-        self._btn_refresh.on_clicked(lambda _evt: self.reload())
-        self._btn_save.on_clicked(lambda _evt: self.save())
+
+        specs = [
+            ("Prev", 0.02, self.prev), ("Remove axon", 0.175, self.remove_axon),
+            ("Refresh", 0.33, self.reload), ("Save", 0.485, self.save),
+            ("Skip", 0.64, self.skip), ("Next", 0.795, self.next),
+        ]
+        for label, x, cb in specs:
+            btn = Button(self.fig.add_axes([x, 0.03, 0.14, 0.06]), label)
+            btn.on_clicked(cb)
+            self._buttons[label] = btn
+
         self.fig.canvas.mpl_connect("button_press_event", self._on_click)
-        # a stable header so successive tools don't collapse into one output cell
+        self.fig.canvas.mpl_connect("key_press_event", self._on_key)
         try:
             self.fig.canvas.header_visible = False
         except AttributeError:
             pass
-        self._redraw()
+
+        self.goto(0)
         try:
             from IPython.display import display
             display(self.fig.canvas)
@@ -272,32 +455,43 @@ class _AxonCorrector:
         return self
 
     def _on_click(self, event):
-        if getattr(self, '_plane_of', None) is None:
-            return
-        if event.inaxes not in self._plane_of or event.xdata is None:
-            return
-        self.set_axon_at(event.xdata, event.ydata, self._plane_of[event.inaxes])
+        if self.current is not None:
+            self.current._on_click(event)
 
-    def _redraw(self):
-        if self.fig is None:
-            return
-        self._update_plot_skel()  # reflect the latest axon labels in the display skel
-        for ax, plane in self._plane_of.items():
-            ax.clear()
-            sk.plot2d(
-                self.skel_plot, plane=plane, ax=ax, color_by="ntype", skel_cmap="tab10",
-                draw_skel=True, draw_mesh=False, draw_edges=False, draw_cylinders=False)
-            ax.set_aspect(self._ASPECT.get(plane, "auto"))
-            ax.set_title(plane)
-        has = 2 in self.skel.ntype
-        ais_txt = (f"  AIS≈({', '.join(f'{c:.0f}' for c in self.ais_um)})" if self.ais_um else "")
-        self.fig.suptitle(f"cell {self.key.get('cell')}  |  axon: {'YES' if has else 'NO'}{ais_txt}")
-        self.fig.canvas.draw_idle()
+    def _on_key(self, event):
+        if event.key == "right":
+            self.next()
+        elif event.key == "left":
+            self.prev()
+        elif event.key == "enter":
+            self.save()
+        elif event.key in ("backspace", "delete"):
+            self.remove_axon()
+
+    def _reset_button_colors(self):
+        for btn in self._buttons.values():
+            btn.color = "0.85"
+            btn.hovercolor = "0.95"
+            btn.ax.set_facecolor("0.85")
+        if self.fig is not None:
+            self.fig.canvas.draw_idle()
+
+    def _mark_saved(self):
+        """Flash the button strip green to confirm the save just before advancing."""
+        for name in ("Remove axon", "Save"):
+            btn = self._buttons.get(name)
+            if btn is not None:
+                btn.color = "limegreen"
+                btn.hovercolor = "limegreen"
+                btn.ax.set_facecolor("limegreen")
+        if self.fig is not None:
+            self.fig.canvas.draw_idle()
 
 
 class SkelFinalTemplate(dj.Computed):
     database = ""
     _voxel_size_nm = (16, 16, 40)  # nm per voxel — set in subclass if different
+    _axon_diagnostics_csv = None  # optional path to the axon_diagnostics() CSV cache
 
     # Axon direction filter — override in subclass to tune or disable.
     # vanishing_point_xy: (x, y) in µm toward which all axons converge (e.g. optic disc).
@@ -389,20 +583,24 @@ class SkelFinalTemplate(dj.Computed):
     class AxonManual(dj.Part):
         """Manual axon correction for cells the auto-detector gets wrong.
 
-        One row overrides axon detection for its cell: ``manual_has_axon=0`` forces
-        no axon (AC false positive), ``manual_has_axon=1`` forces the axon to be the
-        subtree rooted at the node nearest ``(ais_x/y/z)_um`` (RGC false negative).
-        ``rerun_axon_detection`` applies these instead of auto-detection. Supports
-        CSV save/restore (keyed on cell, ds) to survive table rebuilds."""
+        One row per axon overrides axon detection for its cell: ``manual_has_axon=0``
+        forces no axon (AC false positive, one row with ``axon_idx=0`` and no AIS);
+        ``manual_has_axon=1`` forces an axon to be the subtree rooted at the node
+        nearest ``(ais_x/y/z)_um`` (RGC false negative) -- most cells have a single
+        such row (``axon_idx=0``), but a polyaxonal/two-axon RGC has one row per axon
+        (``axon_idx=0, 1, ...``). ``rerun_axon_detection`` applies these instead of
+        auto-detection. Supports CSV save/restore (keyed on cell, ds, axon_idx) to
+        survive table rebuilds."""
 
         _axon_cache_csv = None  # optional path to a CSV cache
-        _CSV_COLS = ['cell', 'ds', 'manual_has_axon',
+        _CSV_COLS = ['cell', 'ds', 'axon_idx', 'manual_has_axon',
                      'ais_x_um', 'ais_y_um', 'ais_z_um', 'note', 'annotated_at']
 
         @property
         def definition(self):
             return """
             -> master
+            axon_idx = 0 : tinyint unsigned  # which axon on this cell (0-based; >0 only for multi-axon cells)
             ---
             manual_has_axon : tinyint  # 1 = has axon (AIS below), 0 = no axon
             ais_x_um = NULL : float32  # AIS location in the final (warped) µm space
@@ -417,13 +615,13 @@ class SkelFinalTemplate(dj.Computed):
             return master() if isinstance(master, type) else master
 
         def export_csv(self, path=None, restriction=None):
-            """Write all manual annotations (a full snapshot, keyed on cell/ds) to CSV.
-            Overwrites the file so the latest annotations always win."""
+            """Write all manual annotations (a full snapshot, keyed on cell/ds/axon_idx)
+            to CSV. Overwrites the file so the latest annotations always win."""
             if path is None:
                 path = self._axon_cache_csv
             if path is None:
                 raise ValueError('path must be set')
-            
+
             rel = self if restriction is None else (self & restriction)
             rows = rel.fetch(as_dict=True)
             if not rows:
@@ -436,12 +634,14 @@ class SkelFinalTemplate(dj.Computed):
         def populate_from_csv(self, path=None, restriction=None, verbose=True):
             """Restore manual annotations from CSV, resolving (cell, ds) to the current
             master rows (robust to warper/skel-hash rebuilds). Existing rows are
-            replaced. Returns the number of annotation rows written."""
+            replaced. CSVs written before multi-axon support (no ``axon_idx`` column)
+            are read as single-axon annotations (``axon_idx=0``). Returns the number
+            of annotation rows written."""
             if path is None:
                 path = self._axon_cache_csv
             if path is None:
                 raise ValueError('path must be set')
-                
+
             df = pd.read_csv(path)
             master = self._master()
             n = 0
@@ -453,6 +653,7 @@ class SkelFinalTemplate(dj.Computed):
                 for mkey in sel.fetch('KEY'):
                     row = {
                         **mkey,
+                        'axon_idx': int(r['axon_idx']) if 'axon_idx' in df.columns else 0,
                         'manual_has_axon': int(r['manual_has_axon']),
                         'ais_x_um': None if pd.isna(r['ais_x_um']) else float(r['ais_x_um']),
                         'ais_y_um': None if pd.isna(r['ais_y_um']) else float(r['ais_y_um']),
@@ -676,17 +877,91 @@ class SkelFinalTemplate(dj.Computed):
         )
 
     def _manual_axon_lookup(self, restriction=None):
-        """Map each manually-annotated cell's primary key -> {'has_axon', 'ais_um'}."""
+        """Map each manually-annotated cell's primary key -> {'has_axon', 'ais_um_list'}.
+        ``ais_um_list`` has one entry per axon (more than one for a polyaxonal RGC)."""
         pk = self.heading.primary_key
         rel = self.AxonManual if restriction is None else (self.AxonManual & restriction)
         lookup = {}
-        for r in rel.fetch(as_dict=True):
-            has_axon = bool(r['manual_has_axon'])
-            ais_um = None
-            if has_axon and r['ais_x_um'] is not None:
-                ais_um = (float(r['ais_x_um']), float(r['ais_y_um']), float(r['ais_z_um']))
-            lookup[tuple(r[k] for k in pk)] = {'has_axon': has_axon, 'ais_um': ais_um}
+        for r in sorted(rel.fetch(as_dict=True), key=lambda r: r.get('axon_idx', 0)):
+            key_t = tuple(r[k] for k in pk)
+            entry = lookup.setdefault(key_t, {'has_axon': bool(r['manual_has_axon']), 'ais_um_list': []})
+            if r['manual_has_axon'] and r['ais_x_um'] is not None:
+                entry['ais_um_list'].append((float(r['ais_x_um']), float(r['ais_y_um']), float(r['ais_z_um'])))
         return lookup
+
+    # Metrics recorded by postprocess_axon()/detect_axon() on every cell (see
+    # utils/postprocess.py), read back from skel.extra['postprocessing']['class'].
+    # These explain *why* a candidate axon was accepted/rejected, which is a much
+    # more direct signal for finding detection failures than shape heuristics.
+    _AXON_DIAGNOSTIC_KEYS = [
+        'detected_axon_status', 'axon_reject_reason',
+        'field_diameter_um', 'field_n_points',
+        'ais_dist_um', 'ais_dz_um',
+        'axon_cone_crowding', 'n_dend_in_cone', 'n_dend_total',
+        'axon_n_deep_nodes', 'axon_main_path_frac',
+        'axon_rescued', 'n_candidates_pre_ais_gate', 'n_candidates_post_ais_gate',
+    ]
+
+    def axon_diagnostics(self, restriction=None, cache_path=None, refresh=False, verbose=True):
+        """Per-cell axon-detection diagnostics: why ``postprocess_axon`` accepted or
+        rejected a candidate axon, and the metric values behind that decision.
+
+        Returns a DataFrame with one row per matched cell (primary-key columns plus
+        ``detected_axon_status``, ``axon_reject_reason`` and the gate metrics --
+        ``field_diameter_um``, ``axon_cone_crowding``, ``axon_main_path_frac``,
+        ``ais_dist_um``/``ais_dz_um``, ``axon_n_deep_nodes``, see
+        ``eyewire2_datajoint.utils.postprocess.detect_axon`` for what each one means).
+        Rows with ``axon_reject_reason`` in {'no candidate', 'too few nodes', 'no soma'}
+        have no gate metrics (the deep-z walk never found a subtree to evaluate) --
+        for those, a shape heuristic (e.g. convex-hull elongation) is the only signal.
+
+        Reading this requires loading every matched cell's stored skeleton (to reach
+        ``skel.extra['postprocessing']['class']``), so results are cached to
+        ``cache_path`` (or ``self._axon_diagnostics_csv``): only cells not already in
+        the cache are (re)loaded. Pass ``refresh=True`` to reload everything.
+        """
+        if cache_path is None:
+            cache_path = self._axon_diagnostics_csv
+        if restriction is None:
+            restriction = {}
+        pk = self.heading.primary_key
+        cache_cols = pk + self._AXON_DIAGNOSTIC_KEYS
+
+        rel = self & restriction & "skel_file IS NOT NULL"
+        keys, npz_files = rel.fetch('KEY', 'skel_file')
+        keys_df = pd.DataFrame([{k: key[k] for k in pk} for key in keys], columns=pk)
+
+        cache = pd.DataFrame(columns=cache_cols)
+        if cache_path and os.path.exists(cache_path) and not refresh:
+            cache = pd.read_csv(cache_path)
+
+        have = set(map(tuple, cache[pk].values)) if len(cache) else set()
+        todo = [(key, npz) for key, npz in zip(keys, npz_files)
+                if npz is not None and tuple(key[k] for k in pk) not in have]
+
+        rows = []
+        for key, npz in tqdm(todo, disable=not verbose, desc='axon_diagnostics'):
+            try:
+                skel = load_skel(npz.full_path, target_unit='um')
+            except Exception as e:
+                warnings.warn(f"axon_diagnostics: failed to load {key}: {e}")
+                continue
+            info = skel.extra.get('postprocessing', {}).get('class', {})
+            rows.append({**{k: key[k] for k in pk},
+                         **{k: info.get(k) for k in self._AXON_DIAGNOSTIC_KEYS}})
+
+        if rows:
+            cache = pd.concat([cache, pd.DataFrame(rows)], ignore_index=True)
+            cache = cache.drop_duplicates(subset=pk, keep='last')
+            if cache_path:
+                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                cache.to_csv(cache_path, index=False)
+
+        if verbose:
+            print(f"[axon_diagnostics] {len(todo)} skeleton(s) loaded"
+                  + (f", cached to {cache_path}" if cache_path and rows else ""))
+
+        return keys_df.merge(cache, on=pk, how='left')
 
     def _commit_rerun(self, res):
         """Apply one recomputed cell by DELETE + re-INSERT, so the changed skeleton
@@ -879,22 +1154,48 @@ class SkelFinalTemplate(dj.Computed):
                   + (" [DRY RUN - nothing written]" if dry_run else ""))
         return changed
 
-    def correct_axon(self, key):
-        """Open the interactive manual axon-correction tool for one cell.
+    def correct_axon(self, keys):
+        """Open the interactive manual axon-correction tool for one cell, or a whole
+        batch of cells to review one after another.
 
-        Intended for a Jupyter notebook with ``%matplotlib widget``. Shows three
-        orthogonal projections with the current axon highlighted; then:
-          * click **Remove axon** for an AC that was wrongly given an axon,
-          * click on a neurite to make its subtree the axon (setting the AIS),
-          * click **Save** to write the ``AxonManual`` annotation and rewrite the
-            skeleton files + ``post_has_axon``.
+        Intended for a Jupyter notebook with ``%matplotlib widget``. Shows two
+        projections (a top-down xy view and a side view auto-picked as whichever of
+        xz/yz has the larger spread, so the axon isn't foreshortened) with the current
+        axon(s) highlighted; then:
+          * left-click a neurite to add it as an axon (a cell can have more than one --
+            click a second, separate neurite for a two-axon RGC),
+          * right-click removes just the axon nearest the click,
+          * **Remove axon** clears all axons on the cell at once (an AC false positive),
+          * **Save** writes the ``AxonManual`` annotation(s) and rewrites the skeleton
+            files + ``post_has_axon``, then advances to the next cell,
+          * **Skip** advances without saving; **Prev**/**Next** navigate freely.
+          * Keyboard: Left/Right = Prev/Next, Enter = Save, Backspace/Delete = Remove axon.
 
-        Returns the ``_AxonCorrector`` (kept alive so its widgets stay responsive)."""
-        key = (self & key).fetch1('KEY')
-        npz = (self & key).fetch1('skel_file').full_path
-        swc = (self & key).fetch1('swc_file').full_path
-        skel = load_skel(npz, target_unit='um')
-        return _AxonCorrector(self, key, skel, npz, swc).show()
+        Parameters
+        ----------
+        keys
+            A single key (dict/KEY) for one cell, or a list of keys to review as a
+            batch (e.g. from :meth:`axon_diagnostics` or a restriction's ``.fetch('KEY')``).
+            The next cell's skeleton is prefetched in the background while the current
+            one is on screen, so navigating rarely waits on disk I/O.
+
+        Returns the ``_AxonReviewSession`` (kept alive so its widgets stay responsive)."""
+        key_list = [keys] if isinstance(keys, dict) else list(keys)
+        if not key_list:
+            raise ValueError("correct_axon: no keys given")
+        pk = self.heading.primary_key
+        rows_by_pk = {tuple(r[k] for k in pk): r
+                      for r in (self & key_list).fetch(as_dict=True)}
+        rows = []
+        for key in key_list:
+            row = rows_by_pk.get(tuple(key[k] for k in pk))
+            if row is None:
+                warnings.warn(f"correct_axon: key not found, skipping: {key}")
+                continue
+            rows.append(row)
+        if not rows:
+            raise ValueError("correct_axon: none of the given keys were found")
+        return _AxonReviewSession(self, rows).show()
 
     def remove_axons(self, restriction=None, *, note='batch remove', processes=1,
                      dry_run=False, verbose=True):
@@ -935,12 +1236,15 @@ class SkelFinalTemplate(dj.Computed):
             return []
 
         now = datetime.now(tz=timezone.utc)
-        for key in keys:
-            self.AxonManual().insert1(
-                {**key, 'manual_has_axon': 0, 'ais_x_um': None, 'ais_y_um': None,
-                 'ais_z_um': None, 'note': note, 'annotated_at': now},
-                replace=True, allow_direct_insert=True,
-            )
+        # delete first: a cell previously annotated with >1 axon (axon_idx>0) would
+        # otherwise keep its stale extra AxonManual row(s) alongside this one.
+        (self.AxonManual() & keys).delete_quick()
+        self.AxonManual().insert(
+            [{**key, 'axon_idx': 0, 'manual_has_axon': 0, 'ais_x_um': None,
+              'ais_y_um': None, 'ais_z_um': None, 'note': note, 'annotated_at': now}
+             for key in keys],
+            allow_direct_insert=True,
+        )
         return self.rerun_axon_detection(restriction, processes=processes,
                                          use_manual=True, verbose=verbose)
 
@@ -1008,12 +1312,15 @@ class SkelFinalTemplate(dj.Computed):
             return []
 
         now = datetime.now(tz=timezone.utc)
-        for key in confirm_keys:
-            self.AxonManual().insert1(
-                {**key, 'manual_has_axon': 0, 'ais_x_um': None, 'ais_y_um': None,
-                 'ais_z_um': None, 'note': note, 'annotated_at': now},
-                replace=True, allow_direct_insert=True,
-            )
+        # delete first: a cell previously annotated with >1 axon (axon_idx>0) would
+        # otherwise keep its stale extra AxonManual row(s) alongside this one.
+        (self.AxonManual() & confirm_keys).delete_quick()
+        self.AxonManual().insert(
+            [{**key, 'axon_idx': 0, 'manual_has_axon': 0, 'ais_x_um': None,
+              'ais_y_um': None, 'ais_z_um': None, 'note': note, 'annotated_at': now}
+             for key in confirm_keys],
+            allow_direct_insert=True,
+        )
         # Only cells that still have an axon need their files rewritten; the already
         # axonless cells are consistent, so skip the expensive skeleton reload for them.
         if include_with_axon and with_axon_keys:
