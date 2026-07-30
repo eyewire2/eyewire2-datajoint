@@ -150,7 +150,7 @@ def build_dataframe(tabs, cfg, verbose=True):
     for i in density_cfg.get('polar_dens_ids', []):
         logger.debug(f"Left-joining DensityPolarMarginals for polar_dens_id={i}")
         q = (tabs.DensityPolarMarginals & dict(polar_dens_id=i)).proj(
-            **{f"{k}_{i}": k for k in POLAR_DENS_KEYS})
+            **{f"{k}_{i}": k for k in POLAR_DENS_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"})
         df = left_join(df, q, index_names, base_cols, label=f"DensityPolarMarginals[polar_dens_id={i}]")
 
     for i in density_cfg.get('z_percentile_polar_dens_ids', []):
@@ -161,7 +161,7 @@ def build_dataframe(tabs, cfg, verbose=True):
         else:
             q = tabs.PercentilesZmarg & dict(polar_dens_id=i)
             
-        q = q.proj(**{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS})
+        q = q.proj(**{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"})
         df = left_join(df, q, index_names, base_cols, label=f"PercentilesZmarg*LayerNameZmarg[polar_dens_id={i}]")
 
     if joins.get('morph_stats'):
@@ -211,7 +211,7 @@ def build_dataframe(tabs, cfg, verbose=True):
     if joins.get('bulb_profile'):
         logger.debug("Left-joining BulbProfile")
         q = _get_table(tabs, 'bulb_profile', 'BulbProfile').proj(
-            **{f"bulb_profile_{k}": k for k in BULB_PROFILE_KEYS})
+            **{f"bulb_profile_{k}": k for k in BULB_PROFILE_KEYS}, bulb_profile_polar_dens_id="polar_dens_id")
         df = left_join(df, q, index_names, base_cols, label="BulbProfile")
 
     logger.info(f"Final dataframe shape: {df.shape}")

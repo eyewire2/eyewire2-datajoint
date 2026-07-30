@@ -39,6 +39,8 @@ ends up differing from the base "Cell Type" it was initialized from.
 
 Usage:
     uv run eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels.py --config eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels_config.yaml
+    uv run eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels.py --config eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels_config.yaml --labels ../eyewire2-morphological-clustering/notebooks/manuscripts_other/new_human_labels/2026-07-29.yaml --verbose
+
 """
 
 import argparse
@@ -258,10 +260,13 @@ def apply_clusters(df_main, row_cell, clusters, celltype_target, cellclass_targe
     return written
 
 
-def main(config_path, mode=None, verbose=False, log_file=None):
+def main(config_path, mode=None, labels_path=None, verbose=False, log_file=None):
     setup_logging(verbose=verbose, log_file=log_file)
     cfg = load_config(config_path)
     logger.debug(f"Config: {cfg}")
+
+    if labels_path is not None:
+        cfg['labels']['input_path'] = labels_path
 
     tabs = connect(cfg)
     ds = cfg['dataset']['ds']
@@ -336,6 +341,13 @@ if __name__ == '__main__':
              "Overrides the config file's labels.mode when passed.",
     )
     parser.add_argument(
+        '--labels',
+        default=None,
+        help='Path to a cluster-labels YAML (same format as new_cell_type_labels.yaml: '
+             'cluster name -> {is_new_type, celltype, cellclass, ids}). Overrides the config '
+             "file's labels.input_path when passed.",
+    )
+    parser.add_argument(
         '--verbose',
         action='store_true',
         help='Enable DEBUG-level logging.',
@@ -346,6 +358,6 @@ if __name__ == '__main__':
         help='Also write logs to this file, in addition to the console.',
     )
     args = parser.parse_args()
-    main(args.config, mode=args.mode, verbose=args.verbose, log_file=args.log_file)
+    main(args.config, mode=args.mode, labels_path=args.labels, verbose=args.verbose, log_file=args.log_file)
 
 
