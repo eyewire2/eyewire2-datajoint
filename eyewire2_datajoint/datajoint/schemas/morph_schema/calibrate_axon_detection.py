@@ -75,8 +75,29 @@ PK = SkelFinal.heading.primary_key
 manual = pd.DataFrame(SkelFinal().AxonManual().fetch(as_dict=True))
 manual = manual.groupby(PK, as_index=False)['manual_has_axon'].max()
 
+# detect_axon() can evaluate multiple candidate subtrees per cell; when it does, a few
+# metrics (e.g. ais_dist_um) are stored as a *list* rather than a scalar, which lands in
+# the CSV cache as a stringified list like "[12.3, 45.6]" and forces that whole column
+# to dtype=object. Coerce back to numeric so those (rare) rows become NaN -- dropped
+# like any other missing value -- instead of a str/float mix that blows up later
+# comparisons (used below on both the frozen `diag` snapshot and any live
+# axon_diagnostics() call, since both round-trip through the same CSV cache).
+_NUMERIC_DIAG_COLS = [
+    'field_diameter_um', 'field_n_points', 'ais_dist_um', 'ais_dz_um',
+    'axon_cone_crowding', 'n_dend_in_cone', 'n_dend_total',
+    'axon_n_deep_nodes', 'axon_main_path_frac',
+    'n_candidates_pre_ais_gate', 'n_candidates_post_ais_gate',
+]
+
+
+def coerce_numeric_diag_cols(df):
+    for col in _NUMERIC_DIAG_COLS:
+        df[col] = pd.to_numeric(df[col], errors='coerce')
+    return df
+
+
 diag_cache_path = SkelFinal._axon_diagnostics_csv
-diag = pd.read_csv(diag_cache_path)
+diag = coerce_numeric_diag_cols(pd.read_csv(diag_cache_path))
 
 merged = manual.merge(diag, on=PK, how='inner')
 print(f"{len(manual)} reviewed cell(s), {len(merged)} with a cached diagnostics row "
@@ -115,7 +136,7 @@ def _sample_diagnostics(pool, n, seed=0):
     keys = pool.fetch('KEY')
     if len(keys) > n:
         keys = list(np.random.default_rng(seed).choice(keys, size=n, replace=False))
-    return SkelFinal().axon_diagnostics(restriction=keys)
+    return coerce_numeric_diag_cols(SkelFinal().axon_diagnostics(restriction=keys))
 
 
 bg_accept_pool = (SkelFinal & "post_has_axon=1" & RGC_CELLS) - REVIEWED
