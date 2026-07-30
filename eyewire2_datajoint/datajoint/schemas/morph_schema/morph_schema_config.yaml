@@ -63,9 +63,15 @@ density_polar_params:
       measure: "length"
       blur_sigma: 0
       include_soma: false
-    populate:
-      processes: 10
-
+  - polar_dens_id: 2
+    r_edges: {arange: [0, 250.1, 10]}
+    t_edges: {linspace: [-3.141592653589793, 3.141592653589793, 17]}
+    z_edges: {arange: [-15.25, 25.001, 0.5]}
+    polar_dens_kws:
+      center: "soma"
+      measure: "tips"
+      blur_sigma: 0
+      include_soma: false
 
 bulb_profile_params:
   - polar_dens_id: 100

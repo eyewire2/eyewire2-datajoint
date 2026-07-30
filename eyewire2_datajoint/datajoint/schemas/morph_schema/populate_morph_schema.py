@@ -12,8 +12,9 @@ z_properties, sholl.
 CLI usage — run only a subset of steps, or run everything except a subset:
 
         
-    uv run populate_morph_schema.py --only mesh json_annotations skel skel_final morphopy_stats polar_density sholl --verbose
-    uv run populate_morph_schema.py --skip morphopy_stats polar_density sholl
+    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only mesh json_annotations skel skel_final morphopy_stats polar_density sholl --verbose
+    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only skel_cal bulbs bulb_profiles --verbose
+    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip morphopy_stats polar_density sholl
 
 `--only` and `--skip` are mutually exclusive. With neither flag, all steps run.
 
@@ -193,7 +194,7 @@ def populate_sac_surface_warper():
 
 
 def populate_skel_final(exists='overwrite'):
-    ds_list = Spreadsheet().fetch('ds')
+    ds_list = Spreadsheet().to_arrays('ds')
     for ds in ds_list:
         print('#'*60, f'\n{ds=}', '\n' + '#'*60)
         SkelFinal().populate(
@@ -279,6 +280,26 @@ def populate_sholl():
     MorphoPySholl().populate(processes=2, suppress_errors=True, display_progress=True)
 
 
+def populate_skel_cal(exists='accept', ds_list=(2, )):
+    for ds in ds_list:
+        print('#'*60, f'\n{ds=}', '\n' + '#'*60)
+        SkelFinalCal().populate(
+            f"ds={ds}",
+            SkelFinal & "n_nodes > 10",
+            display_progress=True, suppress_errors=True,
+            make_kwargs=dict(verbose=False),
+            processes=10,
+        )
+
+
+def populate_bulbs():
+    BulbDetection().populate(
+        display_progress=True, suppress_errors=True,
+        make_kwargs=dict(verbose=False),
+        processes=20,
+    )
+        
+        
 def populate_bulb_profiles():
     for cfg in CONFIG['bulb_profile_params']:
         pid = cfg['polar_dens_id']
@@ -327,6 +348,9 @@ STEPS = [
     'polar_density',
     'z_properties',
     'sholl',
+    'skel_cal',
+    'bulbs',
+    'bulb_profiles',
 ]
 
 _STEP_FN = {
@@ -345,6 +369,9 @@ _STEP_FN = {
     'polar_density':      populate_polar_density,
     'z_properties':       populate_z_properties,
     'sholl':              populate_sholl,
+    'skel_cal':           populate_skel_cal,
+    'bulbs':              populate_bulbs,
+    'bulb_profiles':      populate_bulb_profiles,
 }
 
 
@@ -364,6 +391,9 @@ def main(
     polar_density=True,
     z_properties=True,
     sholl=True,
+    skel_cal=False,
+    bulbs=False,
+    bulb_profiles=False,
     verbose=False,
 ):
     setup()
@@ -383,6 +413,9 @@ def main(
         polar_density=polar_density,
         z_properties=z_properties,
         sholl=sholl,
+        skel_cal=skel_cal,
+        bulbs=bulbs,
+        bulb_profiles=bulb_profiles,
     )
     steps_to_run = [s for s in STEPS if flags[s]]
     if verbose:

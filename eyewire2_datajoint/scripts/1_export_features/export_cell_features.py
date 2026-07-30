@@ -51,11 +51,10 @@ AXON_KEYS = [
 BULB_STATS_KEYS = ['n_bulbs', 'span_length_um_mean', 'span_length_um_median', 'span_length_um_std']
 
 BULB_PROFILE_KEYS = [
-    'n_bulbs', 'total_bulb_mass',
+    'total_bulb_mass',
     'bulb_dens_r', 'bulb_dens_t', 'bulb_dens_z',
     'bulb_dens_rt_res', 'bulb_dens_rz_res', 'bulb_dens_tz_res',
     'var_expl_z1d', 'var_expl_1d', 'var_expl_2d',
-    'polar_center_x_um', 'polar_center_y_um',
 ]
 
 
@@ -164,6 +163,18 @@ def build_dataframe(tabs, cfg, verbose=True):
         q = q.proj(**{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS})
         df = left_join(df, q, index_names, base_cols, label=f"PercentilesZmarg*LayerNameZmarg[polar_dens_id={i}]")
 
+    if joins.get('bulb_stats'):
+        logger.debug("Left-joining BulbDetection")
+        q = _get_table(tabs, 'bulb_stats', 'BulbDetection').proj(
+            **{f"bulb_stats_{k}": k for k in BULB_STATS_KEYS})
+        df = left_join(df, q, index_names, base_cols, label="BulbDetection")
+
+    if joins.get('bulb_profile'):
+        logger.debug("Left-joining BulbProfile")
+        q = _get_table(tabs, 'bulb_profile', 'BulbProfile').proj(
+            **{f"bulb_profile_{k}": k for k in BULB_PROFILE_KEYS})
+        df = left_join(df, q, index_names, base_cols, label="BulbProfile")
+    
     if joins.get('morph_stats'):
         logger.debug("Left-joining MorphoPyStat")
         q = _get_table(tabs, 'morph_stats', 'MorphoPyStat')
@@ -202,18 +213,6 @@ def build_dataframe(tabs, cfg, verbose=True):
         q = _get_table(tabs, 'ribbon_counts', 'RibbonCounts')
         df = left_join(df, q, index_names, base_cols, label="RibbonCounts")
 
-    if joins.get('bulb_stats'):
-        logger.debug("Left-joining BulbDetection")
-        q = _get_table(tabs, 'bulb_stats', 'BulbDetection').proj(
-            **{f"bulb_stats_{k}": k for k in BULB_STATS_KEYS})
-        df = left_join(df, q, index_names, base_cols, label="BulbDetection")
-
-    if joins.get('bulb_profile'):
-        logger.debug("Left-joining BulbProfile")
-        q = _get_table(tabs, 'bulb_profile', 'BulbProfile').proj(
-            **{f"bulb_profile_{k}": k for k in BULB_PROFILE_KEYS})
-        df = left_join(df, q, index_names, base_cols, label="BulbProfile")
-
     logger.info(f"Final dataframe shape: {df.shape}")
     return df
 
@@ -231,6 +230,8 @@ def save_dataframe(df, cfg):
             v0 = df.loc[df[col].notnull(), col].iloc[0]
             if hasattr(v0, "full_path"):
                 df[col] = df[col].apply(lambda x: x.full_path if x is not None else None)
+            elif isinstance(v0, (str, np.ndarray, list, tuple, dict)):
+                pass
             else:
                 warnings.warn(f"Column {col} has object type {type(v0)}, but is not a datajoint.objectref.ObjectRef. Leaving as-is.")
 
