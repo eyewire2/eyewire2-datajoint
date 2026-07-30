@@ -73,7 +73,6 @@ density_polar_params:
       blur_sigma: 0
       include_soma: false
 
-
 bulb_profile_params:
   - polar_dens_id: 100
     r_edges: {arange: [0, 200.1, 100]}

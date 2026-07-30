@@ -64,11 +64,13 @@ diagram
 # %%
 SkelFinal().AxonManual().populate_from_csv()
 
+print(len(SkelFinal().AxonManual()))
+
 # %%
 PK = SkelFinal.heading.primary_key
 # cells that already have a manual annotation (any axon_idx) -- excluded from both
 # candidate lists below by default, so already-reviewed cells aren't re-flagged.
-REVIEWED = dj.U(*PK) & SkelFinal.AxonManual()
+REVIEWED = (dj.U(*PK) & SkelFinal.AxonManual()).proj().to_pandas()
 
 RGC_CELLS = pd.DataFrame(dict(cell=(SpreadsheetCell & "cellclass='RGC'").to_arrays('cell')))
 NON_RGC_CELLS = pd.DataFrame(dict(cell=(SpreadsheetCell & "cellclass!='RGC'").to_arrays('cell')))
@@ -90,7 +92,7 @@ NON_RGC_CELLS = pd.DataFrame(dict(cell=(SpreadsheetCell & "cellclass!='RGC'").to
 rgc_no_axon = (SkelFinal & "post_has_axon=0" & RGC_CELLS) - REVIEWED
 print(f"{len(rgc_no_axon)} RGC(s) without an axon, {len(rgc_no_axon - REVIEWED)} not yet reviewed")
 
-diag = SkelFinal().axon_diagnostics(restriction=rgc_no_axon)
+diag = SkelFinal().axon_diagnostics(restriction=rgc_no_axon.keys())
 print(diag['axon_reject_reason'].value_counts(dropna=False))
 
 # %%
@@ -152,7 +154,7 @@ no_candidate = diag[diag['axon_reject_reason'].isin(NO_CANDIDATE_REASONS)].copy(
 # a stray axon shaft sticking out is long and thin, i.e. `shape_odd` is large.
 
 # %%
-df_hull = ConvexHull().to_pandas()
+df_hull = ConvexHull().to_pandas().reset_index()
 df_hull['shape_odd'] = df_hull['hull_perimeter'] / df_hull['hull_diameter'] - np.pi
 
 no_candidate = no_candidate.merge(df_hull[PK + ['shape_odd', 'hull_perimeter']], on=PK, how='left')
@@ -180,10 +182,11 @@ rgc_miss_ranked.head(20)
 non_rgc_with_axon = (SkelFinal & "post_has_axon=1" & NON_RGC_CELLS) - REVIEWED
 print(f"{len(non_rgc_with_axon)} non-RGC(s) with an axon, not yet reviewed")
 
-fp_diag = SkelFinal().axon_diagnostics(restriction=non_rgc_with_axon)
+fp_diag = SkelFinal().axon_diagnostics(restriction=non_rgc_with_axon.proj())
 fp_diag = fp_diag.sort_values(['axon_cone_crowding', 'axon_main_path_frac'],
                               ascending=[True, False])
 
+# %%
 # cells whose "FP" axon looks suspiciously like a real one -- review these by hand.
 REVIEW_CROWDING_MULT = 2.0
 looks_real = fp_diag['axon_cone_crowding'] <= REVIEW_CROWDING_MULT * SkelFinal.max_axon_cone_crowding

@@ -23,7 +23,7 @@ joins:
   bulb_profile: false
 
 density:
-  polar_dens_ids: [1]
+  polar_dens_ids: [1, 2]
   # polar_dens_id values to also pull PercentilesZmarg/LayerNameZmarg for
   # (a subset of polar_dens_ids — only some density params have z-percentiles computed)
   z_percentile_polar_dens_ids: [1]
