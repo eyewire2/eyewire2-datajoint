@@ -274,13 +274,34 @@ plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# ## 6) Validate before committing
+# ## 6) Validate before committing -- at the node level
 #
-# The suggestions above are univariate -- they don't account for gates interacting
-# (a candidate must pass *all* of them). Before changing defaults in
-# `morph_schema.py`, edit the class attributes here and dry-run detection over the
-# full labeled set plus a broader sample, then check it now agrees with `manual`
-# and hasn't flipped any previously-correct background cell.
+# The suggestions above are univariate and whole-cell -- they don't account for
+# gates interacting (a candidate must pass *all* of them), and an accept/reject
+# flag can't see *how much* of a cell got relabelled. That blind spot is exactly
+# how a previous calibration attempt degenerated into labelling almost everything
+# as axon: every reviewed cell still "had an axon" (recall looked fine), it just
+# also included a lot of what should have stayed dendrite.
+#
+# Now that every candidate this notebook flags for review ends up in `AxonManual`,
+# we can hold the auto-detector to a much stronger standard: for each reviewed
+# cell, recompute the axon *node set* with the current class-attribute parameters
+# and compare it against the node set already committed to disk (the human-
+# corrected database state, via `apply_manual_axon`). It doesn't have to be a
+# node-for-node match, but it does have to be close:
+#
+# - **recall** -- fraction of the database axon's nodes the detector also picked.
+# - **precision** -- fraction of the detector's picked nodes that are really axon.
+#   This is the guard against the "everything is axon" failure: that collapse gets
+#   recall≈1 but precision→0, which the checks below call out explicitly.
+# - **branchiness** (`main_path_frac`, see `_axon_shape_stats`) -- the detected
+#   axon shouldn't be meaningfully more branching (i.e. lower main-path fraction)
+#   than the database axon.
+# - **mean z** -- the detected axon shouldn't sit much shallower (higher z; z is
+#   IPL depth, more negative = deeper) than the database axon on average.
+#
+# Background (unreviewed) cells are included too, at the coarser node-count level
+# only, to catch previously-correct cells that would flip.
 
 # %%
 # example -- edit and re-run:
@@ -289,19 +310,111 @@ plt.show()
 validation_keys = (pd.concat([merged, good_accept, bad_reject], ignore_index=True)[PK]
                    .drop_duplicates().to_dict('records'))
 
-changed = SkelFinal().rerun_axon_detection(restriction=validation_keys, dry_run=True, use_manual=False)
-changed_df = pd.DataFrame(changed) if changed else pd.DataFrame(columns=PK + ['old_has_axon', 'new_has_axon'])
+# %%
+from tqdm import tqdm
 
-check = merged[PK + ['manual_has_axon', 'detector_had_axon']].merge(
-    changed_df[PK + ['new_has_axon']], on=PK, how='left')
-check['new_has_axon'] = check['new_has_axon'].fillna(check['detector_had_axon'])
-check['now_agrees_with_manual'] = check['new_has_axon'] == check['manual_has_axon'].astype(bool)
+from eyewire2_datajoint.utils import load_skel
+from eyewire2_datajoint.utils.postprocess import postprocess_axon, apply_manual_axon, _axon_shape_stats
 
-print(f"with the new parameters: {check['now_agrees_with_manual'].sum()}/{len(check)} "
-      f"reviewed cells now agree with the manual label "
-      f"(was {check['detector_had_axon'].eq(check['manual_has_axon'].astype(bool)).sum()}/{len(check)} before)")
 
-flipped_background = changed_df[changed_df[PK].apply(tuple, axis=1).isin(
-    set(map(tuple, pd.concat([good_accept, bad_reject])[PK].values)))]
-print(f"{len(flipped_background)} previously-correct background cell(s) flipped -- inspect before committing")
-flipped_background.head(20)
+def node_level_validation(keys, verbose=True):
+    """For each key: load the stored skeleton, get the database axon node set
+    (from `AxonManual` where reviewed, else the file's own stored labelling for
+    background cells), rerun detection with SkelFinal's current class-attribute
+    parameters, and compare node sets. Returns one row per cell."""
+    manual_lookup = SkelFinal()._manual_axon_lookup()
+    axon_params = SkelFinal()._axon_params()
+    axon_deep_z = SkelFinal.axon_deep_z if SkelFinal.axon_deep_z is not None else -np.inf
+
+    fetch_keys, npz_files = (SkelFinal & keys).fetch('KEY', 'skel_file')
+    rows = []
+    for key, npz in tqdm(list(zip(fetch_keys, npz_files)), disable=not verbose,
+                         desc='node-level validation'):
+        if npz is None:
+            continue
+        manual = manual_lookup.get(tuple(key[k] for k in PK))
+
+        skel_true = load_skel(npz.full_path, target_unit='um')
+        true_ais = (apply_manual_axon(skel_true, has_axon=manual['has_axon'],
+                                      ais_um_list=manual['ais_um_list'])
+                   if manual is not None else [])
+        true_mask = skel_true.ntype == 2
+
+        skel_det = load_skel(npz.full_path, target_unit='um')
+        _, post_info = postprocess_axon(skel=skel_det, ais_xyz_um=None, **axon_params)
+        det_mask = skel_det.ntype == 2
+        det_ais = post_info.get('detected_axon_ais') or []
+
+        n_true, n_det = int(true_mask.sum()), int(det_mask.sum())
+        n_overlap, n_union = int((true_mask & det_mask).sum()), int((true_mask | det_mask).sum())
+
+        true_main_path_frac = det_main_path_frac = np.nan
+        if n_true and true_ais:
+            _, true_main_path_frac = _axon_shape_stats(
+                skel_true, np.where(true_mask)[0], true_ais[0], axon_deep_z=axon_deep_z)
+        if n_det and det_ais:
+            _, det_main_path_frac = _axon_shape_stats(
+                skel_det, np.where(det_mask)[0], det_ais[0], axon_deep_z=axon_deep_z)
+
+        rows.append({
+            **{k: key[k] for k in PK},
+            'reviewed': manual is not None,
+            'n_true': n_true, 'n_det': n_det, 'n_overlap': n_overlap,
+            'jaccard': (n_overlap / n_union) if n_union else 1.0,
+            'recall': (n_overlap / n_true) if n_true else np.nan,
+            'precision': (n_overlap / n_det) if n_det else np.nan,
+            'true_main_path_frac': true_main_path_frac, 'det_main_path_frac': det_main_path_frac,
+            'true_mean_z': float(skel_true.nodes[true_mask, 2].mean()) if n_true else np.nan,
+            'det_mean_z': float(skel_det.nodes[det_mask, 2].mean()) if n_det else np.nan,
+        })
+    df = pd.DataFrame(rows)
+    df['main_path_frac_delta'] = df['det_main_path_frac'] - df['true_main_path_frac']
+    df['z_delta'] = df['det_mean_z'] - df['true_mean_z']
+    return df
+
+
+validation = node_level_validation(validation_keys)
+reviewed = validation[validation['reviewed']]
+
+# %%
+n_true_total, n_det_total = reviewed['n_true'].sum(), reviewed['n_det'].sum()
+print(f"reviewed cells: {len(reviewed)}  "
+      f"mean jaccard={reviewed['jaccard'].mean():.2f}  "
+      f"mean recall={reviewed['recall'].mean():.2f}  "
+      f"mean precision={reviewed['precision'].mean():.2f}")
+print(f"total axon nodes: {n_det_total}/{n_true_total} detected/database "
+      f"(ratio={n_det_total / n_true_total:.2f}x)"
+      if n_true_total else "no axon nodes in the reviewed set")
+print(f"mean main_path_frac delta (detected - database): "
+      f"{reviewed['main_path_frac_delta'].mean():.3f}  "
+      f"mean z delta (detected - database): {reviewed['z_delta'].mean():.2f}")
+
+if n_true_total and n_det_total / n_true_total > 1.5 and reviewed['recall'].mean() > 0.9:
+    print("WARNING: high recall but a much larger detected node count than the "
+          "database -- this is the 'everything is axon' failure mode, check "
+          "precision per-cell below before trusting this parameter set.")
+
+flagged_reviewed = reviewed.sort_values('jaccard').head(20)
+print(f"\n{len(reviewed[reviewed['jaccard'] < 0.8])} reviewed cell(s) with jaccard < 0.8 -- worst 20:")
+flagged_reviewed[PK + ['n_true', 'n_det', 'jaccard', 'recall', 'precision',
+                       'main_path_frac_delta', 'z_delta']]
+
+# %%
+background = validation[~validation['reviewed']]
+flipped_background = background[background['jaccard'] < 1.0]
+print(f"{len(flipped_background)}/{len(background)} previously-correct background "
+      f"cell(s) flipped (jaccard<1) -- inspect before committing")
+flipped_background.sort_values('jaccard')[PK + ['n_true', 'n_det', 'jaccard']].head(20)
+
+# %%
+fig, axs = plt.subplots(1, 3, figsize=(15, 4))
+for ax, col in zip(axs, ['jaccard', 'recall', 'precision']):
+    ax.hist(reviewed[col].dropna(), bins=20, color='tab:blue', alpha=0.7)
+    ax.set_title(col)
+plt.tight_layout()
+plt.show()
+
+# %% [markdown]
+# Once `reviewed` looks good (high jaccard/recall/precision, no systematic branchiness
+# or z bias) and `flipped_background` is small and inspected, commit for real:
+# `SkelFinal().rerun_axon_detection(dry_run=False)`.
