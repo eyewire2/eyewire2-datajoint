@@ -18,6 +18,7 @@ import warnings
 from datetime import datetime
 from pathlib import Path
 import pandas as pd
+import numpy as np
 
 
 from eyewire2_datajoint.paths import resolve_io_dir
@@ -102,7 +103,7 @@ def build_dataframe(tabs, cfg, verbose=True):
     # truncating the 18-digit segment IDs (float64 cannot represent integers that
     # large exactly). Refetch it as raw Python objects and store it with pandas'
     # nullable Int64 dtype, which keeps full int64 precision alongside NA values.
-    *key_arrays, nuc_array = (spreadsheet_cell & 'cell IS NOT NULL').fetch(*spsh_index_names, 'nuc')
+    *key_arrays, nuc_array = (spreadsheet_cell & 'cell IS NOT NULL').to_arrays(*spsh_index_names, 'nuc')
     nuc_lookup = pd.DataFrame(dict(zip(spsh_index_names, key_arrays)))
     nuc_lookup['nuc'] = pd.array(nuc_array, dtype='Int64')
     spsh_df = spsh_df.drop(columns='nuc').merge(nuc_lookup, on=spsh_index_names, how='left')
