@@ -43,6 +43,7 @@ Run as a script:
 import argparse
 import logging
 from pathlib import Path
+from collections import Counter
 
 import numpy as np
 import pandas as pd
@@ -52,6 +53,7 @@ from eyewire2_datajoint.utils import spreadsheet as spsh_utils
 from eyewire2_datajoint.utils.dj_connect import connect
 from eyewire2_datajoint.utils.io import load_config
 from eyewire2_datajoint.utils.script_logging import setup_logging
+
 
 logger = logging.getLogger(__name__)
 
