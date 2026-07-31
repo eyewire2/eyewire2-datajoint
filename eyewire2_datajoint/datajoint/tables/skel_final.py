@@ -288,6 +288,9 @@ class _AxonCorrector:
             ax.add_patch(_soma_ellipse2d(self.skel.soma, plane))  # true ellipsoid outline
             ax.set_aspect(self._ASPECT.get(plane, "auto"))
             ax.set_title(plane)
+            if plane[-1] == 'z':
+                zmin, zmax = np.min(pts[:, 1]), np.max(pts[:, 1])
+                ax.set_ylim(np.minimum(zmin, -15), np.maximum(zmax, + 25))
         has = bool(self.ais_list)
         ais_txt = ("  AIS≈" + ", ".join(
             "(" + ", ".join(f"{c:.0f}" for c in ais) + ")" for ais in self.ais_list
