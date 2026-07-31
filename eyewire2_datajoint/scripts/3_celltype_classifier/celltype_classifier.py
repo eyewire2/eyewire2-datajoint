@@ -15,9 +15,6 @@ rgc_ac_classifier.py) into one, driven entirely by the config file:
 - `weights` (optional) recomputes a depth-stratified `fda_weight` column via
   KDE; if omitted, the `fda_weight` column already present in the input
   pickle (from cellclass_classifier.py) is used as-is.
-- `features.add_bimodality_features` (optional) computes bimodality
-  coefficient/skew/kurtosis features from the z/t polar density marginals
-  before the combined-feature step.
 
 Ported from the original BC- and RGC-and-AC-classifier notebooks (which
 targeted a sibling project's database module and utils). All interactive
@@ -123,12 +120,6 @@ def compute_depth_weights(df, cfg):
 def engineer_features(df, cfg):
     feat_cfg = cfg['features']
     polar_dens_id = feat_cfg['polar_dens_id']
-
-    if feat_cfg.get('add_bimodality_features', False):
-        df[['z_bc', 'z_skew', 'z_kurt']] = pd.DataFrame(
-            df[f'polar_dens_z_{polar_dens_id}'].apply(bimodality_coefficient_pdf).tolist(), index=df.index)
-        df[['t_bc', 't_skew', 't_kurt']] = pd.DataFrame(
-            df[f'polar_dens_t_{polar_dens_id}'].apply(bimodality_coefficient_pdf).tolist(), index=df.index)
 
     df, feat_cols_raw, feat_cols_norm = compute_combined_features(
         df,

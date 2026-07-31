@@ -101,7 +101,6 @@ filters:
   fillna_zero: ["n_true_end", "n_cant_fix", "n_hits_edge", "axon_total_length", "axon_branch_points"]
 
 features:
-  add_bimodality_features: true
   polar_dens_id: 1
   rad_basis: {type: bspline, n_basis: 7}
   theta_basis: {type: fourier, n_basis: 6}
@@ -141,10 +140,6 @@ features:
     - log_median_intermediate_segment_pl
     - log_median_terminal_segment_pl
     - log_tortuosity_median
-    - z_bc
-    - z_kurt
-    - z_skew
-    - t_bc
     - branch_angle_median
     - branch_angle_mean
     - branch_angle_std

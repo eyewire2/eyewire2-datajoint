@@ -69,6 +69,9 @@ Spreadsheet()
 # ## EW2 (ds=2): main CSV spreadsheet
 
 # %%
+MAIN_COL_DICT
+
+# %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import MAIN_COL_DICT
 
 Spreadsheet().add1(ds=2,
@@ -242,7 +245,7 @@ SkelParams()
 (Skel() & "n_nodes>5000 AND ds=2").plot1();
 
 # %%
-for ds in [3]:#, 2, 1]:
+for ds in [3, 2, 1]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     Skel().populate(
         f"ds={ds}",
@@ -385,7 +388,10 @@ BulbDetection()
 (BulbDetection & "cell='720575940548230344'").plot1();
 
 # %%
-link = BulbDetection().spawn_neuroglancer_link()
+SpreadsheetCell & "celltype='H18'"
+
+# %%
+link = BulbDetection().spawn_neuroglancer_link("cell=720575940565021172")
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_bulb_profiles
@@ -460,6 +466,9 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema imp
 
 populate_sholl()
 
+# %%
+SpreadsheetCell & "cell=720575940588250621"
+
 # %% [markdown]
 # # Hits edge
 
@@ -470,3 +479,5 @@ populate_hits_edge()
 
 # %%
 HitsEdge()
+
+# %%
