@@ -1,0 +1,33 @@
+# Windows drive letter the server data share is mounted at. Override with --server-root
+# if it's mounted elsewhere (e.g. a different drive letter).
+server_root: "Y:/data/Eyewire2"
+
+# Each group maps one server subtree to one local subtree. Only the `subfolders` listed
+# are touched -- e.g. database-exports/all_bcs and morphologies-ew2/csv/axons exist on
+# the server but aren't listed below, so sync_server_data.py leaves them alone. Add a
+# subfolder here once you actually want it synced going forward.
+#
+# `local_root_default` picks which eyewire2_datajoint.paths default to fall back on when
+# `local_root` isn't set explicitly below: 'data_root' -> paths.DEFAULT_DATA_ROOT (from
+# config.yaml's data.root), 'morphologies_root' -> paths.DEFAULT_MORPHOLOGIES_ROOT (from
+# data.morphologies_root). That's the same workspace-level config.yaml every other script
+# in this repo reads its local data paths from.
+groups:
+  - name: database-exports
+    server_subdir: "database-exports"
+    local_root_default: data_root
+    subfolders:
+      - all_neurons
+      - clf_bcs
+      - clf_rgcs_and_acs
+      - e2006
+      - ew1
+
+  - name: morphologies-ew2-csv
+    server_subdir: "morphologies-ew2/csv"
+    local_root_default: morphologies_root
+    subfolders:
+      - main_all_bcs
+      - main_all_cells
+      - main_all_glia
+      - Types

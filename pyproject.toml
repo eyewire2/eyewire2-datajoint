@@ -46,3 +46,4 @@ dev = [
 
 [tool.uv.sources]
 bulb-detection = { path = "../bulb-detection", editable = true }
+pywarper = { path = "../pywarper", editable = true }

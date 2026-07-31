@@ -1319,7 +1319,7 @@ requires-dist = [
     { name = "multimethod", specifier = ">=2.0.2" },
     { name = "pandas" },
     { name = "plotly" },
-    { name = "pywarper", specifier = ">=0.2.6" },
+    { name = "pywarper", editable = "../pywarper" },
     { name = "scikit-learn", specifier = ">=1.9.0" },
     { name = "scipy", specifier = ">=1.18.0" },
     { name = "seaborn" },
@@ -4073,7 +4073,7 @@ wheels = [
 [[package]]
 name = "pywarper"
 version = "0.2.6"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "../pywarper" }
 dependencies = [
     { name = "alphashape" },
     { name = "numpy" },
@@ -4082,10 +4082,24 @@ dependencies = [
     { name = "skeliner" },
     { name = "watermark" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7c/b9/4066c4702380d3773fd6b444af6286eedce70e748cab49dcd3a74441d74a/pywarper-0.2.6.tar.gz", hash = "sha256:90136e2d5dfd8a8b9fb0c0dc34f9936318efb207e5e55af8a1c0e203c5d041e1", size = 1659577, upload-time = "2026-04-24T09:58:06.256Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a2/6b/016620b43fddd766d9b51b6b0d0f8d8ea0b5dc2cdace3d7c3d7c4c695450/pywarper-0.2.6-py3-none-any.whl", hash = "sha256:fc234ff7ff3471bd19cb33d63b0d73986b45560d12a00948cecfd26134b3f7ff", size = 45549, upload-time = "2026-04-24T09:58:04.863Z" },
+
+[package.metadata]
+requires-dist = [
+    { name = "alphashape", specifier = ">=1.3.1" },
+    { name = "ipykernel", marker = "extra == 'dev'" },
+    { name = "maturin", marker = "extra == 'dev'" },
+    { name = "numpy", specifier = ">=2.2.0" },
+    { name = "pygridfit", specifier = ">=0.1.5" },
+    { name = "pygridfit", extras = ["scikit-sparse"], marker = "extra == 'scikit-sparse'", specifier = ">=0.1.7" },
+    { name = "pytest", marker = "extra == 'dev'" },
+    { name = "ruff", marker = "extra == 'dev'" },
+    { name = "scikit-sparse", marker = "extra == 'scikit-sparse'", specifier = ">=0.5.0" },
+    { name = "scipy", specifier = ">=1.15.0" },
+    { name = "skeliner", specifier = ">=0.2.3" },
+    { name = "twine", marker = "extra == 'dev'" },
+    { name = "watermark", specifier = ">=2.5.0" },
 ]
+provides-extras = ["dev", "scikit-sparse"]
 
 [[package]]
 name = "pywinpty"
