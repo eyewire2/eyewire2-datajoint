@@ -163,18 +163,6 @@ def build_dataframe(tabs, cfg, verbose=True):
             
         q = q.proj(**{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"})
         df = left_join(df, q, index_names, base_cols, label=f"PercentilesZmarg*LayerNameZmarg[polar_dens_id={i}]")
-
-    if joins.get('bulb_stats'):
-        logger.debug("Left-joining BulbDetection")
-        q = _get_table(tabs, 'bulb_stats', 'BulbDetection').proj(
-            **{f"bulb_stats_{k}": k for k in BULB_STATS_KEYS})
-        df = left_join(df, q, index_names, base_cols, label="BulbDetection")
-
-    if joins.get('bulb_profile'):
-        logger.debug("Left-joining BulbProfile")
-        q = _get_table(tabs, 'bulb_profile', 'BulbProfile').proj(
-            **{f"bulb_profile_{k}": k for k in BULB_PROFILE_KEYS})
-        df = left_join(df, q, index_names, base_cols, label="BulbProfile")
     
     if joins.get('morph_stats'):
         logger.debug("Left-joining MorphoPyStat")
