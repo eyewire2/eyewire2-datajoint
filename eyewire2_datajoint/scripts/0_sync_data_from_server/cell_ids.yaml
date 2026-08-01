@@ -1,10 +1,10 @@
 # Cell (segment) IDs whose skel/skel_final (EW2) and skel_final (e2006) files should be
 # synced from the server by sync_server_data.py -- one flat list shared across every
 # id_list-mode group in sync_server_data_config.yaml (morphologies-ew2-skels and
-# morphologies-e2006-skels), matched by prefix against whichever group's files actually
-# start with that id, so mixing EW2's 18-digit segment ids and e2006's small integer ids
-# here is safe (see id_glob_files' docstring). Other scripts are expected to append IDs
-# here as they identify cells worth having local skeleton data for.
+# morphologies-e2006-skels); mixing EW2's 18-digit segment ids and e2006's small integer
+# ids here is safe since matching is per-group anyway (see id_direct_files in
+# sync_server_data.py). Other scripts are expected to append IDs here as they identify
+# cells worth having local skeleton data for.
 ids:
   - 720575940548230344
 
@@ -23,6 +23,8 @@ ids:
 
   # e2006 cells for the same test -- 3 smallest + 3 largest by total_length within each
   # of two common celltype types (H23, H13), spanning likely-fragment to clearly-complete.
+  # Superseded by the full e2006 AC/RGC id list below (these 12 are a subset of it), kept
+  # only for the historical comment on which ids were the original fragment/complete probes.
   - 369  # H23, total_length=19 (smallest -- likely fragment)
   - 443  # H23, total_length=70
   - 390  # H23, total_length=122
@@ -35,3 +37,390 @@ ids:
   - 546  # H13, total_length=440
   - 440  # H13, total_length=618
   - 323  # H13, total_length=825 (largest)
+
+  # Skeleton-plot cells for notebooks/cross_dataset_embedding/ew2_e2006_type_mapping.py's
+  # "Per-type z-profile + skeleton figures" section: exactly the single most-representative
+  # cell (highest z-profile correlation to its type's mean, cdc.most_representative_cells)
+  # per type, for every EW2 type (89) and every e2006 type (34) -- 123 total, no overlap
+  # with the ids above. This covers both directions (EW2->e2006 and e2006->EW2 candidate
+  # figures): a type's representative cell is the same regardless of whether it's plotted
+  # as "own" or as a top-3 "candidate", so one cell per type suffices for the whole section.
+  # e2006_type_confusion.py needs no skeletons (no skeleton-plotting section there).
+
+  # EW2 (89 types' representative cells)
+  - 720575940546395020
+  - 720575940547949955
+  - 720575940550414688
+  - 720575940550683305
+  - 720575940550707113
+  - 720575940550781499
+  - 720575940550970944
+  - 720575940551275488
+  - 720575940552547779
+  - 720575940552937997
+  - 720575940554840576
+  - 720575940554850790
+  - 720575940555414642
+  - 720575940555672514
+  - 720575940555788666
+  - 720575940556355047
+  - 720575940556826614
+  - 720575940557788393
+  - 720575940557999350
+  - 720575940558263819
+  - 720575940558398818
+  - 720575940558415630
+  - 720575940559010362
+  - 720575940559120038
+  - 720575940559162517
+  - 720575940559347036
+  - 720575940559847627
+  - 720575940560363697
+  - 720575940560750672
+  - 720575940560967915
+  - 720575940561109406
+  - 720575940561397662
+  - 720575940561424732
+  - 720575940561817379
+  - 720575940562321839
+  - 720575940562547629
+  - 720575940562587854
+  - 720575940563369495
+  - 720575940563770687
+  - 720575940564169791
+  - 720575940564296941
+  - 720575940564313701
+  - 720575940564439141
+  - 720575940564962525
+  - 720575940564977889
+  - 720575940565657858
+  - 720575940565726978
+  - 720575940566048002
+  - 720575940566130927
+  - 720575940566319780
+  - 720575940566810909
+  - 720575940567010145
+  - 720575940567133436
+  - 720575940567400716
+  - 720575940567829745
+  - 720575940568199440
+  - 720575940568389197
+  - 720575940568436306
+  - 720575940568469745
+  - 720575940568837709
+  - 720575940569120196
+  - 720575940569554104
+  - 720575940569670430
+  - 720575940569720909
+  - 720575940569969832
+  - 720575940570077371
+  - 720575940570490292
+  - 720575940570755865
+  - 720575940571046331
+  - 720575940571191841
+  - 720575940571332917
+  - 720575940571826964
+  - 720575940572119572
+  - 720575940574274239
+  - 720575940575370877
+  - 720575940575580921
+  - 720575940576092590
+  - 720575940576344591
+  - 720575940576386627
+  - 720575940576421550
+  - 720575940577649349
+  - 720575940577833887
+  - 720575940578281170
+  - 720575940579012042
+  - 720575940579934645
+  - 720575940580443536
+  - 720575940582340551
+  - 720575940582979198
+  - 720575940583355847
+
+  # e2006 (89 EW2 types' representative cells): SUPERSEDED, see below -- kept this
+  # comment only as history of why the ids just above (fragment/complete probes,
+  # per-type representative picks) were originally added one at a time.
+
+  # All 261 e2006 AC/RGC cells (cellclass in {AC, RGC}), replacing the earlier
+  # hand-picked ~46-id e2006 subset above. Needed because
+  # cross_dataset_compare.filter_fragments_by_type computes each type's median
+  # node count only from cells with a *known* (i.e. locally-synced) node count --
+  # with just 1 synced cell per e2006 type (that type's representative pick,
+  # chosen by z-profile correlation *before* any fragment info existed), the
+  # median degenerates to that single cell's own count, so it can never be
+  # flagged as a fragment relative to itself. Concretely: e2006 type H22's
+  # representative cell (id 232) turned out to be a bare-stub fragment (253
+  # nodes) that the filter silently let through, visible in
+  # figures/ew2_e2006_type_mapping/per_type/e2006_to_ew2/H22/skeletons.png vs.
+  # the real H22 gallery in retinal_neuron_data_collection's gallery_check.py
+  # (11 richly-branched cells). Syncing all 261 e2006 AC/RGC cells (this
+  # dataset's entire AC/RGC population -- "only ~260 cells, cheap enough to
+  # load directly" per ew2_e2006_type_mapping.py's own comment) gives every
+  # type a real node-count distribution to filter against. EW2 is NOT extended
+  # the same way: ~16.5k cells is far past the "under 2000" sync budget, and
+  # EW2 already has a real upstream QC filter (n_cant_fix/ends_frac_true/
+  # hull_diameter, computed server-side, no skeleton load needed) that e2006
+  # has no equivalent of -- so EW2's per-type skeleton-count filter is a
+  # secondary check on top of that, not the only line of defense e2006 relies on.
+  - 1
+  - 4
+  - 5
+  - 6
+  - 14
+  - 16
+  - 18
+  - 20
+  - 21
+  - 23
+  - 29
+  - 30
+  - 31
+  - 32
+  - 34
+  - 36
+  - 37
+  - 40
+  - 47
+  - 48
+  - 53
+  - 55
+  - 56
+  - 57
+  - 58
+  - 60
+  - 61
+  - 62
+  - 65
+  - 68
+  - 69
+  - 71
+  - 72
+  - 74
+  - 75
+  - 78
+  - 80
+  - 84
+  - 85
+  - 86
+  - 87
+  - 88
+  - 89
+  - 90
+  - 91
+  - 201
+  - 204
+  - 207
+  - 208
+  - 209
+  - 210
+  - 212
+  - 214
+  - 215
+  - 216
+  - 217
+  - 218
+  - 219
+  - 220
+  - 221
+  - 222
+  - 224
+  - 225
+  - 226
+  - 227
+  - 228
+  - 229
+  - 232
+  - 234
+  - 236
+  - 237
+  - 238
+  - 239
+  - 242
+  - 243
+  - 244
+  - 245
+  - 247
+  - 249
+  - 251
+  - 252
+  - 253
+  - 256
+  - 259
+  - 262
+  - 265
+  - 266
+  - 267
+  - 268
+  - 269
+  - 271
+  - 272
+  - 276
+  - 279
+  - 281
+  - 282
+  - 283
+  - 286
+  - 287
+  - 288
+  - 289
+  - 290
+  - 291
+  - 292
+  - 295
+  - 300
+  - 306
+  - 308
+  - 309
+  - 310
+  - 311
+  - 312
+  - 316
+  - 318
+  - 319
+  - 320
+  - 322
+  - 323
+  - 325
+  - 326
+  - 327
+  - 329
+  - 331
+  - 336
+  - 338
+  - 339
+  - 341
+  - 342
+  - 345
+  - 346
+  - 347
+  - 348
+  - 350
+  - 352
+  - 354
+  - 355
+  - 358
+  - 359
+  - 360
+  - 362
+  - 363
+  - 364
+  - 366
+  - 368
+  - 369
+  - 370
+  - 372
+  - 373
+  - 374
+  - 376
+  - 377
+  - 379
+  - 380
+  - 381
+  - 385
+  - 387
+  - 390
+  - 391
+  - 392
+  - 393
+  - 397
+  - 398
+  - 399
+  - 400
+  - 401
+  - 402
+  - 407
+  - 408
+  - 410
+  - 411
+  - 414
+  - 415
+  - 417
+  - 418
+  - 420
+  - 422
+  - 423
+  - 426
+  - 427
+  - 428
+  - 429
+  - 431
+  - 432
+  - 433
+  - 434
+  - 435
+  - 440
+  - 442
+  - 443
+  - 444
+  - 445
+  - 449
+  - 451
+  - 452
+  - 453
+  - 454
+  - 455
+  - 456
+  - 457
+  - 459
+  - 465
+  - 466
+  - 468
+  - 469
+  - 470
+  - 471
+  - 473
+  - 476
+  - 479
+  - 480
+  - 482
+  - 483
+  - 485
+  - 486
+  - 487
+  - 489
+  - 490
+  - 493
+  - 494
+  - 496
+  - 497
+  - 499
+  - 500
+  - 501
+  - 505
+  - 506
+  - 508
+  - 512
+  - 513
+  - 514
+  - 515
+  - 517
+  - 518
+  - 526
+  - 532
+  - 535
+  - 536
+  - 540
+  - 541
+  - 546
+  - 549
+  - 554
+  - 556
+  - 560
+  - 562
+  - 564
+  - 565
+  - 567
+  - 568
+  - 572
+  - 573
+  - 575
+  - 578
+  - 579
+  - 580
+  - 581
+  - 582
+  - 585
+  - 586
+  - 587
+  - 588
