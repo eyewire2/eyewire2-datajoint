@@ -3,9 +3,25 @@ Copy the latest dated spreadsheets and database exports from the server (mounted
 Windows at e.g. Y:\\data\\Eyewire2) down to this machine's local data folder.
 
 Deliberately narrow: only the server subfolders listed in sync_server_data_config.yaml
-are touched, and skeletons/meshes are never in scope -- there are far too many of those
-to sync file-by-file, and nothing here walks into a `skel`, `skel_final`, or `mesh`
-directory.
+are touched. Two selection modes exist, set per group via that config's `mode` key:
+
+- `latest` (the default, for spreadsheets/database exports): see "Latest selection"
+  below.
+- `id_list` (for skel/skel_final): copies only the hand-picked cells listed in
+  cell_ids.yaml -- there are far too many skeletons/meshes on the server to ever sync
+  all of them, so nothing here ever lists a `skel`/`skel_final` directory (each packs
+  every cell in a dataset -- ~22k for EW2 -- into one directory, so even listing it
+  once is expensive over a network share). Instead, for each id this constructs the
+  exact candidate path(s) directly -- `<server_subdir>/<subfolder>/<id_bucket_by_
+  subfolder[subfolder]>/<id><suffix>`, for each of the group's `id_file_suffixes` --
+  and copies whichever of those exact paths exist, via one stat call each. The bucket
+  sub-path (the pipeline-config-hash directory pair real files sit under, e.g.
+  "ad494f8b7ec74a8c93bc1e81af36499a/197572403d25843e47aacdafefbf1fed" for
+  morphologies-ew2/skel_final) is confirmed by hand and hardcoded in
+  sync_server_data_config.yaml, never searched for -- if it changes, update that
+  config value. Add an id to cell_ids.yaml (shared across every id_list group) to
+  sync more cells; other scripts are expected to append to that file as they
+  identify cells worth having local skeleton data for.
 
 "Latest" selection
 ------------------
@@ -54,14 +70,21 @@ from eyewire2_datajoint.utils.script_logging import setup_logging
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = Path(__file__).with_name('sync_server_data_config.yaml')
+DEFAULT_CELL_IDS_PATH = Path(__file__).with_name('cell_ids.yaml')
 
 # A date token, optionally followed by an hour marker or a single same-day revision
 # letter -- e.g. "2026-07-31", "2026-07-31a", "2026-07-31-10h".
 TOKEN_RE = re.compile(r'\d{4}-\d{2}-\d{2}(?:-\d{2}h)?[a-z]?$')
 
+
+def _morphologies_ew2_root():
+    return Path(paths.DEFAULT_MORPHOLOGIES_ROOT).parent if paths.DEFAULT_MORPHOLOGIES_ROOT else None
+
+
 LOCAL_ROOT_DEFAULTS = {
     'data_root': lambda: paths.DEFAULT_DATA_ROOT,
     'morphologies_root': lambda: paths.DEFAULT_MORPHOLOGIES_ROOT,
+    'morphologies_ew2_root': _morphologies_ew2_root,
 }
 
 
@@ -103,6 +126,43 @@ def latest_plain_files(directory: Path):
     return newest_token, by_token[newest_token]
 
 
+def load_cell_ids(cell_ids_path) -> list:
+    """Load the shared list of cell (segment) ids from cell_ids.yaml, as strings."""
+    cfg = load_config(cell_ids_path)
+    return [str(cell_id) for cell_id in (cfg.get('ids') or [])]
+
+
+DEFAULT_ID_FILE_SUFFIXES = ['.npz']
+
+
+def id_direct_files(directory: Path, ids: list, suffixes: list = DEFAULT_ID_FILE_SUFFIXES,
+                     bucket_path: str = ''):
+    """Return every file matching one of *ids* (+ one of *suffixes*) that actually
+    exists at `directory/bucket_path/{id}{suffix}`, checked with one direct stat call
+    per candidate -- no directory listing, no discovery, nothing else touched.
+
+    `bucket_path` is a fixed sub-path (e.g. the pipeline-config-hash directory pair
+    real skel_final files sit under) confirmed by hand and configured per subfolder
+    via `id_bucket_by_subfolder` in sync_server_data_config.yaml -- not derived or
+    searched for here. If it ever changes, update that config value; this function
+    doesn't try to figure it out on its own, on purpose (an id_list subfolder holds
+    every cell in a dataset -- tens of thousands of entries -- so *any* kind of
+    listing or "peek" over it, even a supposedly cheap one, risks becoming the same
+    multi-minute hang this replaced)."""
+    base = directory / bucket_path if bucket_path else directory
+    if not base.is_dir():
+        logger.warning(f"Server folder does not exist, skipping: {base}")
+        return []
+
+    matches = [
+        candidate
+        for cell_id in ids
+        for suffix in suffixes
+        if (candidate := base / f"{cell_id}{suffix}").is_file()
+    ]
+    return sorted(matches)
+
+
 def resolve_local_root(group: dict) -> Path:
     explicit = group.get('local_root')
     if explicit:
@@ -137,21 +197,40 @@ def sync_file(src: Path, dst: Path, dry_run: bool) -> str:
     return action
 
 
-def sync_group(group: dict, server_root: Path, dry_run: bool) -> dict:
+def sync_group(group: dict, server_root: Path, dry_run: bool, ids: list) -> dict:
     local_root = resolve_local_root(group)
     server_dir = server_root / group['server_subdir']
     counts = {'copied': 0, 'overwritten': 0, 'up-to-date': 0}
+    mode = group.get('mode', 'latest')
 
     for subfolder in group['subfolders']:
         src_dir = server_dir / subfolder
         dst_dir = local_root / subfolder
-        token, files = latest_plain_files(src_dir)
-        if not files:
-            continue
 
-        logger.info(f"{group['name']}/{subfolder}: latest token {token!r}, {len(files)} file(s)")
+        if mode == 'id_list':
+            suffixes = group.get('id_file_suffixes', DEFAULT_ID_FILE_SUFFIXES)
+            bucket_path = group.get('id_bucket_by_subfolder', {}).get(subfolder, '')
+            files = id_direct_files(src_dir, ids, suffixes, bucket_path)
+            if not files:
+                continue
+            logger.info(f"{group['name']}/{subfolder}: {len(files)} file(s) for {len(ids)} cell id(s)")
+        elif mode == 'latest':
+            token, files = latest_plain_files(src_dir)
+            if not files:
+                continue
+            logger.info(f"{group['name']}/{subfolder}: latest token {token!r}, {len(files)} file(s)")
+        else:
+            raise ValueError(f"Group {group['name']!r}: unknown mode {mode!r}, expected 'latest' or 'id_list'")
+
         for src in files:
-            dst = dst_dir / src.name
+            # Preserve src's path relative to src_dir (not just its filename) -- id_list
+            # matches sit under a configured bucket_path (see id_direct_files), and the
+            # local mirror needs to reproduce that same relative layout for downstream
+            # code that rewrites a server-absolute path onto the local root (e.g.
+            # pair_ratings' CLUSTER_EYEWIRE2_PREFIX substitution) to resolve to the right
+            # file. A no-op for 'latest' mode, where src is always already a direct
+            # child of src_dir.
+            dst = dst_dir / src.relative_to(src_dir)
             action = sync_file(src, dst, dry_run)
             counts[action] += 1
             prefix = '[dry-run] would be' if dry_run and action != 'up-to-date' else ''
@@ -161,7 +240,7 @@ def sync_group(group: dict, server_root: Path, dry_run: bool) -> dict:
     return counts
 
 
-def main(config_path, server_root=None, dry_run=False, verbose=False, log_file=None):
+def main(config_path, server_root=None, cell_ids_path=DEFAULT_CELL_IDS_PATH, dry_run=False, verbose=False, log_file=None):
     setup_logging(verbose=verbose, log_file=log_file)
     cfg = load_config(config_path)
 
@@ -172,9 +251,11 @@ def main(config_path, server_root=None, dry_run=False, verbose=False, log_file=N
             "to point at the right drive letter/path."
         )
 
+    ids = load_cell_ids(cell_ids_path) if any(g.get('mode') == 'id_list' for g in cfg['groups']) else []
+
     total = {'copied': 0, 'overwritten': 0, 'up-to-date': 0}
     for group in cfg['groups']:
-        counts = sync_group(group, root, dry_run)
+        counts = sync_group(group, root, dry_run, ids)
         for key in total:
             total[key] += counts[key]
 
@@ -187,8 +268,9 @@ def main(config_path, server_root=None, dry_run=False, verbose=False, log_file=N
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
-        description='Copy the latest dated spreadsheets/database exports from the '
-                     'server data share to the local data folder (no skeletons/meshes).')
+        description='Copy the latest dated spreadsheets/database exports, plus '
+                     'hand-picked skel/skel_final cells, from the server data share to '
+                     'the local data folder.')
     parser.add_argument(
         '--config',
         default=str(DEFAULT_CONFIG_PATH),
@@ -198,6 +280,12 @@ if __name__ == '__main__':
         '--server-root',
         default=None,
         help="Override the config file's server_root (e.g. a different drive letter).",
+    )
+    parser.add_argument(
+        '--cell-ids',
+        default=str(DEFAULT_CELL_IDS_PATH),
+        help='Path to cell_ids.yaml, the shared list of cell ids to sync skel/skel_final '
+             'for (default: the copy next to this script).',
     )
     parser.add_argument(
         '--dry-run',
@@ -218,6 +306,7 @@ if __name__ == '__main__':
     main(
         args.config,
         server_root=args.server_root,
+        cell_ids_path=args.cell_ids,
         dry_run=args.dry_run,
         verbose=args.verbose,
         log_file=args.log_file,

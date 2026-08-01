@@ -1,0 +1,37 @@
+# Cell (segment) IDs whose skel/skel_final (EW2) and skel_final (e2006) files should be
+# synced from the server by sync_server_data.py -- one flat list shared across every
+# id_list-mode group in sync_server_data_config.yaml (morphologies-ew2-skels and
+# morphologies-e2006-skels), matched by prefix against whichever group's files actually
+# start with that id, so mixing EW2's 18-digit segment ids and e2006's small integer ids
+# here is safe (see id_glob_files' docstring). Other scripts are expected to append IDs
+# here as they identify cells worth having local skeleton data for.
+ids:
+  - 720575940548230344
+
+  # EW2 cells for testing eyewire2_morphological_clustering.utils.cross_dataset_compare's
+  # per-type fragment filter (compute_skeleton_node_counts / filter_fragments_by_type,
+  # see notebooks/cross_dataset_embedding/*.py) -- 2 smallest + 2 largest by hull_diameter
+  # within each of two common celltype_final types (A2, H19), post-QC-filter.
+  - 720575940563559297  # A2, hull_diameter=22.3 (smallest)
+  - 720575940551636395  # A2, hull_diameter=22.4
+  - 720575940561761571  # A2, hull_diameter=41.4 (largest)
+  - 720575940563546705  # A2, hull_diameter=124.4
+  - 720575940546596236  # H19, hull_diameter=25.0 (smallest)
+  - 720575940559650909  # H19, hull_diameter=25.3
+  - 720575940570913196  # H19, hull_diameter=46.4 (largest)
+  - 720575940560292131  # H19, hull_diameter=46.9
+
+  # e2006 cells for the same test -- 3 smallest + 3 largest by total_length within each
+  # of two common celltype types (H23, H13), spanning likely-fragment to clearly-complete.
+  - 369  # H23, total_length=19 (smallest -- likely fragment)
+  - 443  # H23, total_length=70
+  - 390  # H23, total_length=122
+  - 222  # H23, total_length=735
+  - 540  # H23, total_length=1044
+  - 322  # H23, total_length=1338 (largest)
+  - 505  # H13, total_length=33 (smallest -- likely fragment)
+  - 433  # H13, total_length=42
+  - 244  # H13, total_length=178
+  - 546  # H13, total_length=440
+  - 440  # H13, total_length=618
+  - 323  # H13, total_length=825 (largest)

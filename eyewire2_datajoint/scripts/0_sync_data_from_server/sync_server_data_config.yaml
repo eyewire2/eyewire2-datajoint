@@ -10,8 +10,19 @@ server_root: "Y:/data/Eyewire2"
 # `local_root_default` picks which eyewire2_datajoint.paths default to fall back on when
 # `local_root` isn't set explicitly below: 'data_root' -> paths.DEFAULT_DATA_ROOT (from
 # config.yaml's data.root), 'morphologies_root' -> paths.DEFAULT_MORPHOLOGIES_ROOT (from
-# data.morphologies_root). That's the same workspace-level config.yaml every other script
-# in this repo reads its local data paths from.
+# data.morphologies_root), 'morphologies_ew2_root' -> DEFAULT_MORPHOLOGIES_ROOT's parent
+# (i.e. morphologies-ew2/, one level up from its csv/ subfolder). That's the same
+# workspace-level config.yaml every other script in this repo reads its local data paths
+# from.
+#
+# `mode: latest` (the default) picks the newest dated file per subfolder -- see the
+# module docstring in sync_server_data.py. `mode: id_list` instead copies, for every id
+# in cell_ids.yaml, each of that group's `id_file_suffixes` (default: just [".npz"] --
+# see DEFAULT_ID_FILE_SUFFIXES in sync_server_data.py) if the resulting file actually
+# exists -- used for skel/skel_final, where we only want a hand-picked set of cells,
+# never "the latest"/"everything", and specifically never a full directory listing
+# (skel_final packs every cell in a dataset into one shared leaf directory -- tens of
+# thousands of entries -- so even listing it once is expensive over a network share).
 groups:
   - name: database-exports
     server_subdir: "database-exports"
@@ -31,3 +42,37 @@ groups:
       - main_all_cells
       - main_all_glia
       - Types
+
+  - name: morphologies-ew2-skels
+    mode: id_list
+    server_subdir: "morphologies-ew2"
+    local_root_default: morphologies_ew2_root
+    # .npz covers skel/ (skeliner) directly; .swc/_cal.swc are only ever found under
+    # skel_final (checking them under skel/ too is a harmless extra stat call, not a
+    # listing) -- extend this list if some other consumer needs a file type not here.
+    id_file_suffixes: [".npz", ".swc", "_cal.swc"]
+    # Hand-confirmed, fixed bucket sub-path per subfolder -- real files sit at
+    # <subfolder>/<this path>/<id><suffix>. Not derived/discovered anywhere; if the
+    # server's pipeline-config hash ever changes, update it here.
+    id_bucket_by_subfolder:
+      skel: "197572403d25843e47aacdafefbf1fed"
+      skel_final: "ad494f8b7ec74a8c93bc1e81af36499a/197572403d25843e47aacdafefbf1fed"
+    subfolders:
+      - skel
+      - skel_final
+
+  # e2006's df_e2006 pickle stores skel_file paths under morphologies-e2006/skel_final
+  # (same shared-bucket layout as EW2's). No local_root_default entry exists for it
+  # (config.yaml has no equivalent of data.morphologies_root for e2006), so local_root
+  # is set explicitly here instead -- matching this file's existing precedent of
+  # hardcoding this workspace's own paths (server_root above is already
+  # machine-specific). Only .npz is needed here (unlike EW2): e2006's .swc files are
+  # generated locally by mat2swc-ds-e2006.py, not sourced from the server.
+  - name: morphologies-e2006-skels
+    mode: id_list
+    server_subdir: "morphologies-e2006"
+    local_root: "C:/Users/joesterle/github/eyewire2/data/morphologies-e2006"
+    id_bucket_by_subfolder:
+      skel_final: "244b51e7b3c4db47be132cb270facf32/197572403d25843e47aacdafefbf1fed"
+    subfolders:
+      - skel_final
