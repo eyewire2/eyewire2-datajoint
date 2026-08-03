@@ -145,10 +145,25 @@ plt.show()
 # distinguished by skeleton_id ("203" for a singleton, "203_a"/"203_b"/...
 # for several). Cell/SpreadsheetCell need one entry per tracing (so
 # Mesh/Skel can be built per tracing, matching the one-.swc-per-tracing
-# files on disk) -- but `cell` is int64, so each tracing gets a numeric
-# pseudo id instead of its real cell_id: see eyewire2_datajoint.utils.e2006
-# (used here to build pseudo_cell_id, and by Mesh/Skel to resolve it back
-# to the tracing's actual .swc file).
+# files on disk).
+#
+# `row` (SpreadsheetRow's own varchar PK) just needs to be a stable unique
+# string, and skeleton_id already is one -- so it's used directly, no
+# encoding needed. `cell` is int64 though (everything downstream -- Mesh,
+# Skel -- keys off it), so it can't hold "203_a" directly: each tracing
+# gets a numeric pseudo id instead (eyewire2_datajoint.utils.e2006:
+# cell_id*1000 + suffix_index), which Mesh/Skel decode back to the actual
+# .swc file on disk.
+#
+# IMPORTANT: col_dict is always passed explicitly below, on *every* call,
+# including sync_csv() -- if omitted there, DataJoint falls back to
+# whatever col_dict was stored on the very first add1() call for this
+# (ds, spsh_id), which add1()'s skip_duplicates=True silently never
+# updates on a later call. (This bit us once already: an old stored
+# col_dict pointed row_col/cell_col at the raw 'cell_id' column, which
+# still exists in the new CSV, so it silently ingested un-encoded cell_ids
+# as `cell` instead of erroring -- decode_pseudo_cell_id() then choked on
+# them since they were never actually pseudo-encoded.)
 
 # %%
 from eyewire2_datajoint.utils.e2006 import add_pseudo_cell_id
@@ -157,7 +172,7 @@ E2006_RAW_CSV = "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/e2006_mapp
 E2006_DJ_CSV_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/csv/"
 
 COL_DICT = {
-    'row_col': 'pseudo_cell_id',
+    'row_col': 'skeleton_id',
     'cell_col': 'pseudo_cell_id',
     'celltype_col': 'cell_type',
     'cellclass_col': 'cell_class',
@@ -175,7 +190,7 @@ df_e2006 = add_pseudo_cell_id(pd.read_csv(E2006_RAW_CSV))
 e2006_dj_csv = os.path.join(E2006_DJ_CSV_DIR, f"e2006_mapping_dj_{pd.Timestamp.now():%Y%m%d_%H%M%S}.csv")
 df_e2006.to_csv(e2006_dj_csv, index=False)
 
-Spreadsheet().sync_csv(ds=3, spsh_id=1, csv_path=e2006_dj_csv,
+Spreadsheet().sync_csv(ds=3, spsh_id=1, csv_path=e2006_dj_csv, col_dict=COL_DICT,
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell())
 
 # %% [markdown]
