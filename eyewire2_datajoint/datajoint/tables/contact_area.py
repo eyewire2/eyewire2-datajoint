@@ -198,6 +198,11 @@ class _ContactSitesBase(dj.Manual):
     @staticmethod
     def _load_skel(path):
         """Load skeleton in µm (required by sk.pair functions)."""
+        # `path` is usually a fetched <filepath@store> value, which needs
+        # `.full_path` to get an actual path -- unwrap it here once so
+        # every call site can just pass the fetched value straight through.
+        if hasattr(path, 'full_path'):
+            path = path.full_path
         skel = sk.io.load_npz(path)
         skel.convert_unit(target_unit="um")
 
@@ -945,7 +950,7 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
         if len(seeds.pos) == 0:
             return None
 
-        mesh2 = load_mesh(mesh_file2)
+        mesh2 = load_mesh(mesh_file2.full_path)
 
         # sk.pair.map_contact_sites expects seed positions in nm
         try:
@@ -1003,7 +1008,7 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
         if len(self & key) != 0:
             return
         skel1 = self._load_skel(skel_file1)
-        mesh1 = load_mesh(mesh_file1)
+        mesh1 = load_mesh(mesh_file1.full_path)
         row = self._add1_core(key, skel1, mesh1, skel_file2, mesh_file2,
                               add_if_empty=add_if_empty)
         if row is not None:
@@ -1032,7 +1037,7 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
         mesh_file1 = (self._tab_mesh1() & key1).fetch1("mesh_file1")
         skel1 = self._load_skel(skel_file1)
-        mesh1 = load_mesh(mesh_file1)
+        mesh1 = load_mesh(mesh_file1.full_path)
 
         # Batch-fetch all cell2 skeleton paths and resolved keys
         skel_files2, all_keys2 = (self._tab_skel2() & key2s).fetch("skel_file2", "KEY")

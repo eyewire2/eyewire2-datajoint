@@ -71,7 +71,7 @@ from eyewire2_datajoint.datajoint.schemas.cross_schema.cross_schema import (
 
 # Default BC spreadsheet + celltypes used to narrow down candidate
 # presynaptic partners before the (expensive) mesh contact computation.
-BC_SPSH_ID = 1
+BC_SPSH_ID = 2
 BC_TYPE_LIST = [
     't1', 'GluMI', 't2', 't3a', 't3b', 't4', 't5o', 't5t', 't5i', 'XBC', 't7', 't6', 't8', 't9', 'RBC',
 ]

@@ -10,6 +10,7 @@ from pygments import highlight
 from shapely import MultiLineString, Polygon
 from tqdm.notebook import tqdm
 
+from eyewire2_datajoint.utils import load_skel
 from eyewire2_datajoint.utils.color import build_pair_colors
 
 
@@ -173,10 +174,10 @@ class HullOverlapTemplate(dj.Manual):
         key2['cell'] = key2.pop('cell2')
 
         skel1_file = (self._tab_hull1().tab_skel_final & key1).fetch1('skel_file').full_path
-        skel1 = self.tab_hull().load_skel(skel1_file)
+        skel1 = load_skel(skel1_file)
 
         skel2_file = (self._tab_hull2().tab_skel_final & key2).fetch1('skel_file').full_path
-        skel2 = self.tab_hull().load_skel(skel2_file)
+        skel2 = load_skel(skel2_file)
 
         fig, axs = plt.subplots(1, 2, figsize=(10, 6))
 
@@ -278,7 +279,7 @@ class HullOverlapTemplate(dj.Manual):
 
         # Get target cell
         target_skel_file = (self._tab_hull1().tab_skel_final & target_key).fetch1("skel_file")
-        target_skel = self._tab_hull1().load_skel(target_skel_file)
+        target_skel = load_skel(target_skel_file.full_path)
         target_hull = (self._tab_hull1() & target_key).fetch1("hull_points1")
         target_poly = Polygon(target_hull)
 
@@ -292,7 +293,7 @@ class HullOverlapTemplate(dj.Manual):
                 pkey = key.copy()
                 pkey["cell"] = key["cell2"]
                 partner_skel_file = (self._tab_hull2().tab_skel_final & pkey).fetch1("skel_file")
-                partner_skel = self._tab_hull2().load_skel(partner_skel_file) if partner_skel_file is not None else None
+                partner_skel = load_skel(partner_skel_file.full_path) if partner_skel_file is not None else None
             else:
                 partner_skel = None
 
@@ -644,7 +645,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
     def _load_skel_multiline(self, key1):
         """Load cell1 skeleton and convert to a MultiLineString (XY)."""
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", "KEY")
-        skel = self.tab_hull2.load_skel(skel_file1)
+        skel = load_skel(skel_file1.full_path)
         multiline = skel_to_multiline_xy(skel, use_dendrites=(self._kind == 'dendrites'))
         return multiline, key1
 
@@ -769,14 +770,14 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
 
         # Load cell1 skeleton
         skel_file1 = (self._tab_skel1() & key).fetch1("skel_file1")
-        skel1 = self.tab_hull2.load_skel(skel_file1)
+        skel1 = load_skel(skel_file1.full_path)
 
         # Load cell2 hull + skeleton (for context)
         hull_points2 = (self._tab_hull2() & key).fetch1("hull_points2")
         key2 = {k: key[k] for k in key if not k.endswith("1")}
         key2["cell"] = key["cell2"]
         skel_file2 = (self.tab_hull2.tab_skel_final & key2).fetch1("skel_file")
-        skel2 = self.tab_hull2.load_skel(skel_file2)
+        skel2 = load_skel(skel_file2.full_path)
 
         poly2 = Polygon(hull_points2)
 
@@ -859,7 +860,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         print(f"Get target skeleton ...")
         target_skel_key = (self._tab_skel1() & f"cell1='{cell}'" & restriction).fetch1("KEY")
         skel_file1 = (self._tab_skel1() & target_skel_key).fetch1("skel_file1")
-        target_skel = self.tab_hull2.load_skel(skel_file1)
+        target_skel = load_skel(skel_file1.full_path)
         target_multiline = skel_to_multiline_xy(target_skel, use_dendrites=(self._kind == 'dendrites'))
 
         # Partner hulls
@@ -875,7 +876,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
                 pk = pkey.copy()
                 pk["cell"] = pkey["cell2"]
                 pf = (self.tab_hull2.tab_skel_final & pk).fetch1("skel_file")
-                pskel = self.tab_hull2.load_skel(pf) if pf is not None else None
+                pskel = load_skel(pf.full_path) if pf is not None else None
             else:
                 pskel = None
             partner_entries.append(dict(
