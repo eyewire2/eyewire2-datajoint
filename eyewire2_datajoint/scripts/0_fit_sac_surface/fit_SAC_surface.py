@@ -48,7 +48,7 @@ except NameError:
 parser = argparse.ArgumentParser(description="Fit an ON/OFF SAC surface and conformal mapping.")
 parser.add_argument(
     "--config",
-    default=str(SCRIPT_DIR / "fit_SAC_surface_ew2.yaml"),
+    default=str(SCRIPT_DIR / "fit_SAC_surface_e2006.yaml"),
     help="Path to fit-SAC-surface config YAML file.",
 )
 # parse_known_args ignores extra argv (e.g. a Jupyter kernel's -f flag) so this
@@ -143,12 +143,6 @@ on_sac_surface, on_xgrid, on_ygrid = fit_sac_surface(
     sac_on["x"], sac_on["y"], sac_on["z"], xmax=xmax, ymax=ymax, smoothness=smoothness)
 
 # %%
-# !uv pip show pywarper
-
-# %%
-# !uv pip show pygridfit
-
-# %%
 from pywarper.surface import build_mapping
 
 conformal_jump = cfg.get("conformal_jump", 1)  # Downsample factor
@@ -179,6 +173,7 @@ global_map_filepath = os.path.join(warper_path, f"global_map_j{conformal_jump}_a
 with open(global_map_filepath, "wb") as f:
     np.savez(f, **global_map)
 
-print(sac_surface_filepath, global_map_filepath)
+print(sac_surface_filepath)
+print(global_map_filepath)
 
 # %%

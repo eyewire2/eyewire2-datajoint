@@ -66,6 +66,8 @@ on_sacs_filtered = df[df['cell_type'] == "H51"].skeleton_id.values
 # %%
 import numpy as np
 
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
 np.savetxt(OUTPUT_DIR / f'on_sacs_{datestamp}.txt', np.array(list(on_sacs_filtered), dtype=str), fmt='%s')
 np.savetxt(OUTPUT_DIR / f'off_sacs_{datestamp}.txt', np.array(list(off_sacs_filtered), dtype=str), fmt='%s')
 

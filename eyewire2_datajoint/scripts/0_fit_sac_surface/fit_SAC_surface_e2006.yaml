@@ -11,4 +11,4 @@ bounds: [0, 80, 0, 120]
 grid_spacing: 5.0
 smoothness: 15
 conformal_jump: 1
-n_anchors: 16
+n_anchors: 4
