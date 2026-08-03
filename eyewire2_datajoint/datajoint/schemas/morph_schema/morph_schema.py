@@ -139,6 +139,12 @@ class SkelFinal(tables.SkelFinalTemplate):
     tab_mesh = Mesh
     tab_skel = Skel
 
+    # ds==3 (e2006) has no mesh-derived soma radius -- fix it at the ew2 median
+    # soma_rad_um (~5 um) instead of the auto-estimated max disconnected-gap
+    # radius, which could blow up to whatever primary neurite happened to be
+    # farthest from the soma and merge unrelated nodes into it.
+    connect_soma_radius_nm = 5000.0
+
     class Soma(tables.SkelFinalTemplate.Soma):
         pass
 
@@ -238,7 +244,6 @@ class MorphoPyStatCalibratedRadii(tables.MorphoPyStatRadiiTemplate):
 @morph_schema
 class BulbDetection(tables.BulbDetectionTemplate):
     _client = cave_client
-    tab_skel_final = SkelFinal
     tab_skel_final_cal = SkelFinalCal
 
 
@@ -251,7 +256,7 @@ class BulbProfileParams(tables.DensityPolarParamsTemplate):
 class BulbProfile(tables.BulbProfileTemplate):
     tab_polar_dens_params = BulbProfileParams
     tab_bulb_detection = BulbDetection
-    tab_skel_final = SkelFinal
+    tab_skel_final_cal = SkelFinalCal
 
 
 @morph_schema
