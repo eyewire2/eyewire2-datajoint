@@ -99,38 +99,36 @@ type_list = BC_TYPE_LIST
 # manual inspection/tweaking between steps.
 
 # %%
+# `key2s` is always a plain list[dict] of concrete BC cell IDs, never a
+# DataJoint relation built from BcSpreadsheetCell -- its `cell` attribute
+# has no FK lineage back to bc_schema.Cell, while BcSkelFinal/BcSkel/
+# BcConvexHull's `cell` does, so joining them directly via `&` raises
+# DataJointError("different lineages ..."). See _bc_partner_candidates().
 for cell1 in cells_to_compute:
     print(cell1)
     key1 = f"cell1='{cell1}'"
-    partner_tab = _bc_partner_candidates(cell1, bc_spsh_id=bc_spsh_id, type_list=type_list)
+    candidate_cells = _bc_partner_candidates(cell1, bc_spsh_id=bc_spsh_id, type_list=type_list)
+    key2s = [{'cell2': c} for c in candidate_cells]
 
     print('=' * 60)
-    print("CrossSkelHullOverlap")
-    CrossSkelHullOverlap().add(
-        key1=key1,
-        key2s=(partner_tab - (CrossSkelHullOverlap() & key1).proj()),
-        add_if_empty=False,
-    )
+    print(f"CrossSkelHullOverlap ({len(key2s)} candidate(s))")
+    CrossSkelHullOverlap().add(key1=key1, key2s=key2s, add_if_empty=False)
 
+    approx_key2s = [
+        {'cell2': int(c)} for c in
+        (CrossSkelHullOverlap() & key1 & "skel_length_inside>0").fetch('cell2')
+    ]
     print('=' * 60)
-    print("CrossContactSitesApprox")
-    CrossContactSitesApprox().add(
-        key1=key1,
-        key2s=((CrossContactSitesApprox().key_source & key1)
-               & (CrossSkelHullOverlap() & "skel_length_inside>0" & key1 & partner_tab))
-              - (CrossContactSitesApprox() & key1).proj(),
-        add_if_empty=True,
-    )
+    print(f"CrossContactSitesApprox ({len(approx_key2s)} candidate(s))")
+    CrossContactSitesApprox().add(key1=key1, key2s=approx_key2s, add_if_empty=True)
 
+    mesh_key2s = [
+        {'cell2': int(c)} for c in
+        (CrossContactSitesApprox() & key1 & "n_sites>0").fetch('cell2')
+    ]
     print('=' * 60)
-    print("CrossContactSitesMesh")
-    CrossContactSitesMesh().add(
-        key1=key1,
-        key2s=((CrossContactSitesMesh().key_source & key1)
-               & (CrossContactSitesApprox() & "n_sites>0" & key1 & partner_tab))
-              - (CrossContactSitesMesh() & key1).proj(),
-        add_if_empty=True,
-    )
+    print(f"CrossContactSitesMesh ({len(mesh_key2s)} candidate(s))")
+    CrossContactSitesMesh().add(key1=key1, key2s=mesh_key2s, add_if_empty=True)
 
 # %%
 print('=' * 60)

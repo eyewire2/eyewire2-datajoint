@@ -113,6 +113,15 @@ def _bc_partner_candidates(cell1, bc_spsh_id=BC_SPSH_ID, type_list=BC_TYPE_LIST,
 
     Returns a relation projected to a single `cell2` attribute, ready to be
     used as `key2s` for CrossSkelHullOverlap/CrossContactSitesApprox/Mesh.
+
+    Returns a plain `list[int]` of BC cell IDs -- deliberately *not* a
+    DataJoint relation. `BcSpreadsheetCell.cell` is a bare secondary
+    attribute with no FK back to `bc_schema.Cell`, whereas
+    `BcSkelFinal`/`BcSkel`'s `cell` traces back to it through the Cell ->
+    Mesh -> Skel(Final) FK chain. Restricting one against the other with
+    `&` makes DataJoint's lineage check reject the join ("different
+    lineages (None vs ...cell.cell)"), so each side is fetched separately
+    and intersected in Python instead.
     """
     cx, cy = (SkelFinal.Soma() & f"cell='{cell1}'").fetch1('soma_x_um', 'soma_y_um')
 
@@ -122,12 +131,17 @@ def _bc_partner_candidates(cell1, bc_spsh_id=BC_SPSH_ID, type_list=BC_TYPE_LIST,
     except Exception:
         radius_um = default_radius_um
 
-    return (
-        (BcSpreadsheetCell() & [f"celltype='{t}'" for t in type_list] & f"spsh_id={bc_spsh_id}")
-        & (BcSkelFinal.Soma() & f"soma_x_um BETWEEN {cx - radius_um} AND {cx + radius_um}"
-                                f" AND soma_y_um BETWEEN {cy - radius_um} AND {cy + radius_um}")
-        & BcSkel()
-    ).proj(cell2="cell")
+    cells_of_type = set(int(c) for c in (
+        BcSpreadsheetCell() & [f"celltype='{t}'" for t in type_list]
+        & f"spsh_id={bc_spsh_id}" & "cell IS NOT NULL"
+    ).fetch('cell'))
+    cells_in_bbox = set(int(c) for c in (
+        BcSkelFinal.Soma() & f"soma_x_um BETWEEN {cx - radius_um} AND {cx + radius_um}"
+                             f" AND soma_y_um BETWEEN {cy - radius_um} AND {cy + radius_um}"
+    ).fetch('cell'))
+    cells_with_skel = set(int(c) for c in BcSkel().fetch('cell'))
+
+    return sorted(cells_of_type & cells_in_bbox & cells_with_skel)
 
 
 def populate_cross_contacts_for_cell(cell1, bc_spsh_id=BC_SPSH_ID, type_list=BC_TYPE_LIST, verbose=True):
@@ -139,38 +153,36 @@ def populate_cross_contacts_for_cell(cell1, bc_spsh_id=BC_SPSH_ID, type_list=BC_
     keeps only partners whose hull the target's dendrites actually pass
     through), approximate skeleton-based contact sites (restricted to
     positive overlaps), then full mesh-based contact sites (restricted to
-    >=1 approximate site). Already-computed pairs are skipped.
+    >=1 approximate site). `.add()` already skips pairs it has computed
+    before, so no separate "already done" filtering is needed here.
+
+    `key2s` is always passed as a plain `list[dict]` of concrete cell IDs
+    (never a DataJoint relation derived from `BcSpreadsheetCell`) -- see
+    `_bc_partner_candidates()` for why.
     """
     key1 = f"cell1='{cell1}'"
-    partner_tab = _bc_partner_candidates(cell1, bc_spsh_id=bc_spsh_id, type_list=type_list)
+    candidate_cells = _bc_partner_candidates(cell1, bc_spsh_id=bc_spsh_id, type_list=type_list)
+    key2s = [{'cell2': c} for c in candidate_cells]
 
     if verbose:
-        print('=' * 60, f'\ncell1={cell1}: CrossSkelHullOverlap', '\n' + '=' * 60)
-    CrossSkelHullOverlap().add(
-        key1=key1,
-        key2s=(partner_tab - (CrossSkelHullOverlap() & key1).proj()),
-        add_if_empty=False,
-    )
+        print('=' * 60, f'\ncell1={cell1}: CrossSkelHullOverlap ({len(key2s)} candidate(s))', '\n' + '=' * 60)
+    CrossSkelHullOverlap().add(key1=key1, key2s=key2s, add_if_empty=False)
 
+    approx_key2s = [
+        {'cell2': int(c)} for c in
+        (CrossSkelHullOverlap() & key1 & "skel_length_inside>0").fetch('cell2')
+    ]
     if verbose:
-        print('=' * 60, f'\ncell1={cell1}: CrossContactSitesApprox', '\n' + '=' * 60)
-    CrossContactSitesApprox().add(
-        key1=key1,
-        key2s=((CrossContactSitesApprox().key_source & key1)
-               & (CrossSkelHullOverlap() & "skel_length_inside>0" & key1 & partner_tab))
-              - (CrossContactSitesApprox() & key1).proj(),
-        add_if_empty=True,
-    )
+        print('=' * 60, f'\ncell1={cell1}: CrossContactSitesApprox ({len(approx_key2s)} candidate(s))', '\n' + '=' * 60)
+    CrossContactSitesApprox().add(key1=key1, key2s=approx_key2s, add_if_empty=True)
 
+    mesh_key2s = [
+        {'cell2': int(c)} for c in
+        (CrossContactSitesApprox() & key1 & "n_sites>0").fetch('cell2')
+    ]
     if verbose:
-        print('=' * 60, f'\ncell1={cell1}: CrossContactSitesMesh', '\n' + '=' * 60)
-    CrossContactSitesMesh().add(
-        key1=key1,
-        key2s=((CrossContactSitesMesh().key_source & key1)
-               & (CrossContactSitesApprox() & "n_sites>0" & key1 & partner_tab))
-              - (CrossContactSitesMesh() & key1).proj(),
-        add_if_empty=True,
-    )
+        print('=' * 60, f'\ncell1={cell1}: CrossContactSitesMesh ({len(mesh_key2s)} candidate(s))', '\n' + '=' * 60)
+    CrossContactSitesMesh().add(key1=key1, key2s=mesh_key2s, add_if_empty=True)
 
 
 def populate_cross_contacts(cells, bc_spsh_id=BC_SPSH_ID, type_list=BC_TYPE_LIST, verbose=True):
