@@ -472,7 +472,8 @@ class CrossHullOverlapTemplate(HullOverlapTemplate):
         skel_kws_id : int8
         surface_id : int8
         warper_id : int8
-        ew : int8
+        ds : int8
+        post_has_axon : bool
         ---
         hulls_iou : float32
         hulls_inter : float32
@@ -595,7 +596,8 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         skel_kws_id : int8
         surface_id : int8
         warper_id : int8
-        ew : int8
+        ds : int8
+        post_has_axon : bool
         ---
         skel_frac_inside : float32   # fraction of cell1 skeleton length inside cell2 hull
         skel_length_inside : float32 # skeleton length inside hull (µm)

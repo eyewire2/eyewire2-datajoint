@@ -17,7 +17,7 @@ from eyewire2_datajoint.datajoint import tables
 from eyewire2_datajoint.datajoint.schemas.bc_schema.bc_schema import (
     Skel as BcSkel,
     Mesh as BcMesh,
-    ConvexHullBCs as BcConvexHull,
+    ConvexHull as BcConvexHull,
 )
 # -- Import concrete tables from the two schemas we bridge -----------------
 from eyewire2_datajoint.datajoint.schemas.morph_schema.morph_schema import (

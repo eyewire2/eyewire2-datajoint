@@ -1190,7 +1190,7 @@ class CrossContactSitesApproxTemplate(_CrossContactSitesBase, ContactSitesApprox
         cell1 : varchar(18)
         cell2 : varchar(18)
         skel_kws_id : int8
-        ew : int8
+        ds : int8
         ---
         n_seeds     : int32           # contact seeds found from skeleton pair
         n_sites     : int32           # contact sites after approximation
@@ -1240,7 +1240,7 @@ class CrossContactSitesMeshTemplate(_CrossContactSitesBase, ContactSitesMeshTemp
         cell1 : varchar(18)
         cell2 : varchar(18)
         skel_kws_id : int8
-        ew : int8
+        ds : int8
         ---
         n_seeds     : int32           # contact seeds found from skeleton pair
         n_sites_raw : int32           # contact sites before quality filtering
