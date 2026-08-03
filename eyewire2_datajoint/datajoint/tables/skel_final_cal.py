@@ -47,14 +47,13 @@ def _local_annotation_source(voxelsize_m: np.ndarray) -> dict:
     }
 
 
-def _load_surface_mapping(tab_skel_final, key) -> tuple[dict, dict]:
+def _load_surface_mapping(tab_warper, key) -> tuple[dict, dict]:
     """Fetch the pywarper surface mapping + warp kwargs used to flatten this
     cell's skeleton, via tab_skel_final's own tab_warper/tab_surface foreign
     keys -- the same chain SkelFinalTemplate.make_compute uses for the
     forward warp. Needed to convert skeleton/annotation coordinates (stored
     in flattened/warped space) back to raw space, matching the mesh and
     segmentation neuroglancer displays."""
-    tab_warper = tab_skel_final.tab_warper
     warper_kws, pywarper_version = (tab_warper & key).fetch1('warper_kws', 'pywarper_version')
     if pywarper_version != pywarper.__version__:
         warnings.warn(
@@ -207,7 +206,7 @@ class SkelFinalCalTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL").proj()
+            return (self.tab_skel_final & "skel_file IS NOT NULL AND n_edges>0").proj()
         except (AttributeError, TypeError):
             pass
 
@@ -320,14 +319,15 @@ class SkelFinalCalTemplate(dj.Computed):
             raise FileNotFoundError(f"Calibrated SWC file {swc_cal_file} does not exist.")
 
         skel = load_skel(swc_cal_file, target_unit='um')
-        global_map, warper_kws = _load_surface_mapping(self.tab_skel_final, key)
-        skel = unwarp_skeleton(skel=skel, surface_mapping=global_map)
-
-        geodesic_dists = bd.graph.compute_geodesic_distances(skel=skel)
         # SWC only stores one radius column, so the calibrated values written
         # by make() come back under 'median'/'mean'/'trim' (all identical),
         # not 'calibrated' -- any of them is the calibrated radius here.
-        radii = skel.radii['median']
+        skel.radii['calibrated'] = skel.radii['median']
+
+        global_map, warper_kws = _load_surface_mapping(self.tab_skel_final.tab_warper, key)
+        skel = unwarp_skeleton(skel=skel, surface_mapping=global_map)
+
+        geodesic_dists = bd.graph.compute_geodesic_distances(skel=skel)
 
         state = self._client.state.get_state_json(self._ng_state_id)
 
@@ -346,7 +346,7 @@ class SkelFinalCalTemplate(dj.Computed):
         state['layers'].append(skel_layer)
 
         ring_layer = _generate_calibrated_radius_ring_layer(
-            skel=skel, geodesic_dists=geodesic_dists, radii=radii, voxelsize=voxelsize_m,
+            skel=skel, geodesic_dists=geodesic_dists, radii=skel.radii['calibrated'], voxelsize=voxelsize_m,
             source=ann_source, step_um=ring_step_um, n_points=n_ring_points,
             color=ring_color,
         )
@@ -396,7 +396,7 @@ class BulbDetectionTemplate(dj.Computed):
     @property
     def definition(self):
         definition = f"""
-        -> self.tab_skel_final
+        -> self.tab_skel_final_cal
         ---
         bulb_csv_file = NULL : <filepath@data>
         n_bulbs : int32
@@ -408,33 +408,32 @@ class BulbDetectionTemplate(dj.Computed):
 
     @property
     @abstractmethod
-    def tab_skel_final(self):
-        pass
-
-    @property
-    @abstractmethod
     def tab_skel_final_cal(self):
         pass
 
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL").proj() & self.tab_skel_final_cal().proj()
+            return (self.tab_skel_final_cal & "swc_cal_file IS NOT NULL").proj()
         except (AttributeError, TypeError):
             pass
 
     def make(self, key, verbose=False):
-        cell, ds, skel_file = (self.tab_skel_final & key).fetch1('cell', 'ds', 'skel_file')
+        cell, ds, skel_file = (self.tab_skel_final_cal & key).fetch1('cell', 'ds', 'swc_cal_file')
         skel_file = skel_file.full_path
 
         skel = load_skel(skel_file, target_unit='um')
+        # SWC only stores one radius column, so the calibrated values written
+        # by make() come back under 'median'/'mean'/'trim' (all identical),
+        # not 'calibrated' -- any of them is the calibrated radius here.
+        skel.radii['calibrated'] = skel.radii['median']
+
         geodesic_dists = bd.graph.compute_geodesic_distances(skel=skel)
-        radii = skel.radii['calibrated']
 
         bulb_clusters, bulb_coords, _thresholds = bd.signal.predict_bulbs(
             skel=skel,
             geodesic_dists=geodesic_dists,
-            radii=radii,
+            radii=skel.radii['calibrated'],
             window_size=self.window_size_um,
             k=self.k,
         )
@@ -487,7 +486,7 @@ class BulbDetectionTemplate(dj.Computed):
             key = np.random.choice(self.fetch('KEY'))
         key = self.key_source & key
         cell, n_bulbs, bulb_csv_file = (self & key).fetch1('cell', 'n_bulbs', 'bulb_csv_file')
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
+        skel_file = (self.tab_skel_final_cal & key).fetch1('swc_cal_file').full_path
         if not os.path.exists(skel_file):
             raise FileNotFoundError(f"Skeleton file {skel_file} does not exist.")
 
@@ -565,7 +564,7 @@ class BulbDetectionTemplate(dj.Computed):
         ends_um = bulbs[['end_x_um', 'end_y_um', 'end_z_um']].to_numpy()
 
         if len(starts_um):
-            global_map, warper_kws = _load_surface_mapping(self.tab_skel_final, key)
+            global_map, warper_kws = _load_surface_mapping(self.tab_skel_final_cal.tab_skel_final.tab_warper, key)
             stacked_raw = unwarp_nodes(np.vstack([starts_um, ends_um]), global_map)
             starts_um, ends_um = np.split(stacked_raw, 2, axis=0)
 
@@ -643,7 +642,7 @@ class BulbProfileTemplate(dj.Computed):
 
     @property
     @abstractmethod
-    def tab_skel_final(self):
+    def tab_skel_final_cal(self):
         pass
 
     @property
@@ -686,7 +685,7 @@ class BulbProfileTemplate(dj.Computed):
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
 
-        swc_file = (self.tab_skel_final & key).fetch1('swc_file').full_path
+        swc_file = (self.tab_skel_final_cal & key).fetch1('swc_cal_file').full_path
         skel = load_skel(swc_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
         center_x, center_y = get_skel_center(center, skel)
 
@@ -760,7 +759,7 @@ class BulbProfileTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch("KEY"))
 
-        swc_file = (self.tab_skel_final & key).fetch1("swc_file").full_path
+        swc_file = (self.tab_skel_final_cal & key).fetch1("swc_cal_file").full_path
         bulb_csv_file = (self.tab_bulb_detection & key).fetch1("bulb_csv_file")
 
         (n_bulbs, total_bulb_mass,

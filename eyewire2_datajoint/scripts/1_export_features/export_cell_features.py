@@ -130,7 +130,7 @@ def build_dataframe(tabs, cfg, verbose=True):
     
     base = (
         tabs.Mesh().proj('mesh_file')
-        * tabs.SkelFinal().proj('skel_file', 'post_has_soma', 'post_has_axon')
+        * tabs.SkelFinal().proj('skel_file', 'post_has_soma', 'post_has_axon', 'n_nodes', 'n_edges')
         * tabs.SkelFinal.Soma.proj('soma_x_um', 'soma_y_um', 'soma_z_um', 'soma_rad_um')
     ) & f"ds={ds}"
 
@@ -150,68 +150,68 @@ def build_dataframe(tabs, cfg, verbose=True):
     for i in density_cfg.get('polar_dens_ids', []):
         logger.debug(f"Left-joining DensityPolarMarginals for polar_dens_id={i}")
         q = (tabs.DensityPolarMarginals & dict(polar_dens_id=i)).proj(
-            **{f"{k}_{i}": k for k in POLAR_DENS_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"})
+            **{f"{k}_{i}": k for k in POLAR_DENS_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"}) & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label=f"DensityPolarMarginals[polar_dens_id={i}]")
 
     for i in density_cfg.get('z_percentile_polar_dens_ids', []):
         logger.debug(f"Left-joining PercentilesZmarg/LayerNameZmarg for polar_dens_id={i}")
         
         if joins.get('layer_name'):
-            q = (tabs.PercentilesZmarg & dict(polar_dens_id=i)) * (tabs.LayerNameZmarg() & dict(polar_dens_id=i)) 
+            q = (tabs.PercentilesZmarg & dict(polar_dens_id=i)) * (tabs.LayerNameZmarg() & dict(polar_dens_id=i)) & f"ds={ds}"
         else:
             q = tabs.PercentilesZmarg & dict(polar_dens_id=i)
             
-        q = q.proj(**{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"})
+        q = q.proj(**{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"}) & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label=f"PercentilesZmarg*LayerNameZmarg[polar_dens_id={i}]")
     
     if joins.get('morph_stats'):
         logger.debug("Left-joining MorphoPyStat")
-        q = _get_table(tabs, 'morph_stats', 'MorphoPyStat')
+        q = _get_table(tabs, 'morph_stats', 'MorphoPyStat') & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="MorphoPyStat")
 
     if joins.get('axon_stats'):
         logger.debug("Left-joining MorphoPyStatAxon")
         q = _get_table(tabs, 'axon_stats', 'MorphoPyStatAxon').proj(
-            **{f"axon_{k}": k for k in AXON_KEYS})
+            **{f"axon_{k}": k for k in AXON_KEYS}) & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="MorphoPyStatAxon")
 
     if joins.get('convex_hull_ipl'):
         logger.debug("Left-joining ConvexHullIPL")
         q = _get_table(tabs, 'convex_hull_ipl', 'ConvexHullIPL').proj(
-            **{f"ipl_{k}": k for k in HULL_KEYS})
+            **{f"ipl_{k}": k for k in HULL_KEYS}) & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="ConvexHullIPL")
     
     if joins.get('convex_hull'):
         logger.debug("Left-joining ConvexHull")
         q = _get_table(tabs, 'convex_hull', 'ConvexHull').proj(
-            **{k: k for k in HULL_KEYS})
+            **{k: k for k in HULL_KEYS}) & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="ConvexHull")
 
     if joins.get('sholl'):
         logger.debug("Left-joining MorphoPySholl")
-        q = _get_table(tabs, 'sholl', 'MorphoPySholl')
+        q = _get_table(tabs, 'sholl', 'MorphoPySholl') & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="MorphoPySholl")
 
     if joins.get('hits_edge'):
         logger.debug("Joining HitsEdge")
-        q = _get_table(tabs, 'hits_edge', 'HitsEdge')
+        q = _get_table(tabs, 'hits_edge', 'HitsEdge') & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="HitsEdge")
     
     if joins.get('ribbon_counts'):
         logger.debug("Joining RibbonCounts")
-        q = _get_table(tabs, 'ribbon_counts', 'RibbonCounts')
+        q = _get_table(tabs, 'ribbon_counts', 'RibbonCounts') & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="RibbonCounts")
 
     if joins.get('bulb_stats'):
         logger.debug("Left-joining BulbDetection")
         q = _get_table(tabs, 'bulb_stats', 'BulbDetection').proj(
-            **{f"bulb_stats_{k}": k for k in BULB_STATS_KEYS})
+            **{f"bulb_stats_{k}": k for k in BULB_STATS_KEYS}) & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="BulbDetection")
 
     if joins.get('bulb_profile'):
         logger.debug("Left-joining BulbProfile")
         q = _get_table(tabs, 'bulb_profile', 'BulbProfile').proj(
-            **{f"bulb_profile_{k}": k for k in BULB_PROFILE_KEYS}, bulb_profile_polar_dens_id="polar_dens_id")
+            **{f"bulb_profile_{k}": k for k in BULB_PROFILE_KEYS}, bulb_profile_polar_dens_id="polar_dens_id") & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="BulbProfile")
 
     logger.info(f"Final dataframe shape: {df.shape}")

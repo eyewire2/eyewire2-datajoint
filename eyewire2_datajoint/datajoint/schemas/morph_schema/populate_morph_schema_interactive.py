@@ -171,6 +171,19 @@ from eyewire2_datajoint.utils.e2006 import add_pseudo_cell_id
 E2006_RAW_CSV = "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/e2006_mapping.csv"
 E2006_DJ_CSV_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/csv/"
 
+def load_e2006_df():
+    df_e2006 = add_pseudo_cell_id(pd.read_csv(E2006_RAW_CSV))
+    df_e2006["cell_class"] = df_e2006["cell_class"].replace({
+        "glia": "Glia",
+        "GC": "RGC",
+        "PR": "Other",
+        "unclassified": "Other",
+    })
+    df_e2006 = df_e2006.loc[df_e2006["cell_class"].isin(['AC', 'RGC', 'BC'])].copy()
+    return df_e2006
+
+
+# %%
 COL_DICT = {
     'row_col': 'skeleton_id',
     'cell_col': 'pseudo_cell_id',
@@ -178,20 +191,16 @@ COL_DICT = {
     'cellclass_col': 'cell_class',
 }
 
-df_e2006 = add_pseudo_cell_id(pd.read_csv(E2006_RAW_CSV))
+df_e2006 = load_e2006_df()
 
 Spreadsheet().add1(ds=3, df=df_e2006, save_dir=E2006_DJ_CSV_DIR, col_dict=COL_DICT)
 
 # %%
-# Re-run this cell (after re-running export_e2006_skeletons.py upstream) to pick up
-# mapping changes: re-derives pseudo_cell_id from the latest raw CSV, saves a fresh
-# timestamped copy, and syncs it in.
-df_e2006 = add_pseudo_cell_id(pd.read_csv(E2006_RAW_CSV))
-e2006_dj_csv = os.path.join(E2006_DJ_CSV_DIR, f"e2006_mapping_dj_{pd.Timestamp.now():%Y%m%d_%H%M%S}.csv")
-df_e2006.to_csv(e2006_dj_csv, index=False)
+spsh_file, latest_csv = (Spreadsheet() & "ds=3").fetch1('spsh_file', 'latest_csv')
 
-Spreadsheet().sync_csv(ds=3, spsh_id=1, csv_path=e2006_dj_csv, col_dict=COL_DICT,
-                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell())
+csv_file = latest_csv if latest_csv is not None else spsh_file
+Spreadsheet().sync_csv(ds=3, spsh_id=1, csv_path=spsh_file, col_dict=COL_DICT,
+                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(),  confirm_deletions=True, run_if_name_not_new=True)
 
 # %% [markdown]
 # ## JSON states
@@ -260,7 +269,7 @@ Mesh().download_batches(verbose=True, batch_size=10)
 
 # %%
 # Download new meshes
-Mesh().populate(make_kwargs=dict(verbose=False, download_missing=True), processes=1, display_progress=True, suppress_errors=False)
+Mesh().populate("ds=3", make_kwargs=dict(verbose=False, download_missing=True), processes=20, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
 # # Raw skeletons
@@ -315,15 +324,9 @@ Warper()
 # # Final skeletons
 
 # %%
-len(Skel())
-
-# %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_skel_final
 
 populate_skel_final()
-
-# %%
-#(SkelFinal & "ds=3").delete()
 
 # %%
 DEBUG = True
@@ -332,11 +335,12 @@ for ds in [3]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     SkelFinal().populate(
         f"ds={ds}",
-        Skel & "n_nodes>10",
+        Skel & "n_nodes>10 AND cell=246000",
+        
         display_progress=True, suppress_errors=False,
         make_kwargs=dict(exists='overwrite', verbose=False),
         processes=1 if DEBUG else 5,
-        max_calls=10 if DEBUG else None,
+        max_calls=50 if DEBUG else None,
     )
 
 # %%
@@ -354,7 +358,13 @@ SkelFinal()
 # (SkelFinal & "cell='720575940538363059'").plot1();
 
 # %%
-len(SkelFinal & "ds=3")
+(SkelFinal & "ds=3").plot1();
+
+# %%
+(SkelFinal & "cell=246000").plot1();
+
+# %%
+(Skel & "cell=246000").plot1()
 
 # %%
 for cell in (SpreadsheetCell() & "ds=3 AND celltype='H33'").to_arrays('cell'):
@@ -466,9 +476,6 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema imp
 populate_morphopy_stats()
 
 # %%
-(MorphoPyStat() & "max_branch_order=0 AND branch_points>0" ).delete()
-
-# %%
 (MorphoPyStat() & "ds=3").plot1()
 
 # %% [markdown]
@@ -500,9 +507,6 @@ PercentilesZmarg().plot1()
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_sholl
 
 populate_sholl()
-
-# %%
-SpreadsheetCell & "cell=720575940588250621"
 
 # %% [markdown]
 # # Hits edge
