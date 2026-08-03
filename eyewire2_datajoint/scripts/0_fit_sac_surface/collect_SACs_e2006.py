@@ -49,16 +49,24 @@ import seaborn as sns
 
 fig, ax = plt.subplots(figsize=(6, 12))
 
-sns.countplot(df, y='paper_type', ax=ax, order=sorted(df.loc[df['paper_type'].notnull(), 'paper_type'].unique()));
+sns.countplot(df, y='cell_type', ax=ax, order=sorted(df.loc[df['cell_type'].notnull(), 'cell_type'].unique()));
 
 # %%
-off_sacs_filtered = df[df['paper_type'] == "H33"].cell_id.values
-on_sacs_filtered = df[df['paper_type'] == "H51"].cell_id.values
+# e2006_mapping.csv now has one row per skeleton *tracing* (a cell with several
+# redundant tracings repeats across several rows -- see export_e2006_skeletons.py).
+# Use skeleton_id, not cell_id: fit_SAC_surface.py pools every tracing's points into
+# one surface fit (no per-cell averaging happens there, so including every tracing
+# of a SAC cell is fine, just denser sampling of the same surface), and skeleton_id
+# is exactly the .swc filename stem it needs -- "203" or "203_a"/"203_b"/... -- so
+# no pseudo-id decoding is needed here (unlike Mesh/Skel, this script never touches
+# DataJoint's int64 Cell.cell).
+off_sacs_filtered = df[df['cell_type'] == "H33"].skeleton_id.values
+on_sacs_filtered = df[df['cell_type'] == "H51"].skeleton_id.values
 
 # %%
 import numpy as np
 
-np.savetxt(OUTPUT_DIR / f'on_sacs_{datestamp}.txt', np.array(list(on_sacs_filtered)).astype(np.uint64), fmt='%i')
-np.savetxt(OUTPUT_DIR / f'off_sacs_{datestamp}.txt', np.array(list(off_sacs_filtered)).astype(np.uint64), fmt='%i')
+np.savetxt(OUTPUT_DIR / f'on_sacs_{datestamp}.txt', np.array(list(on_sacs_filtered), dtype=str), fmt='%s')
+np.savetxt(OUTPUT_DIR / f'off_sacs_{datestamp}.txt', np.array(list(off_sacs_filtered), dtype=str), fmt='%s')
 
 # %%

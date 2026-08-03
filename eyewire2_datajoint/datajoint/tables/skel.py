@@ -13,6 +13,7 @@ from matplotlib import pyplot as plt
 from tqdm import tqdm
 
 from eyewire2_datajoint.utils import load_skel, plot_skel
+from eyewire2_datajoint.utils.e2006 import resolve_swc_path
 from eyewire2_datajoint.utils.io import load_mesh
 
 
@@ -229,7 +230,10 @@ class SkelTemplate(dj.Computed):
                 skel = load_skel(skel_file, target_unit='nm')
         else:
             if ds == 3:  # mesh-less dataset: load the pre-existing external skeleton directly
-                swc_path = os.path.join(get_data_dir(ds=ds, kind='skel_source'), f"{cell}.swc")
+                # `cell` is a pseudo id encoding (Helmstaedter cell_id, tracing suffix) --
+                # see eyewire2_datajoint.utils.e2006 -- so resolve it to the actual
+                # tracing's .swc file rather than assuming f"{cell}.swc" exists.
+                swc_path = resolve_swc_path(cell, get_data_dir(ds=ds, kind='skel_source'))
                 if verbose:
                     print(f"Loading external skeleton for {cell} (ds{ds}) from {swc_path}")
                 skel = load_skel(swc_path, target_unit='nm')

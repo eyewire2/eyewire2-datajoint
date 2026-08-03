@@ -1,4 +1,5 @@
 from .coords import *
+from .e2006 import *
 from .ew1 import *
 from .ew2 import *
 from .gauss import *

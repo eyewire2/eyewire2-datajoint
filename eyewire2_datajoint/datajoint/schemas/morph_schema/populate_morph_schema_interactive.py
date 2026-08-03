@@ -138,24 +138,44 @@ plt.show()
 
 # %% [markdown]
 # ## e2006 (ds=3)
+#
+# e2006_mapping.csv (from retinal_neuron_data_collection's
+# export_e2006_skeletons.py) now has one row per skeleton *tracing*: a cell
+# with several redundant tracings repeats its cell_id across several rows,
+# distinguished by skeleton_id ("203" for a singleton, "203_a"/"203_b"/...
+# for several). Cell/SpreadsheetCell need one entry per tracing (so
+# Mesh/Skel can be built per tracing, matching the one-.swc-per-tracing
+# files on disk) -- but `cell` is int64, so each tracing gets a numeric
+# pseudo id instead of its real cell_id: see eyewire2_datajoint.utils.e2006
+# (used here to build pseudo_cell_id, and by Mesh/Skel to resolve it back
+# to the tracing's actual .swc file).
 
 # %%
+from eyewire2_datajoint.utils.e2006 import add_pseudo_cell_id
+
+E2006_RAW_CSV = "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/e2006_mapping.csv"
+E2006_DJ_CSV_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/csv/"
+
 COL_DICT = {
-    'row_col': 'cell_id',
-    'cell_col': 'cell_id',
-    'celltype_col': 'paper_type',
-    'celltype_alt_col': "cluster",
-    'cellclass_col': 'cellclass',
-    'cellclass_alt_col': 'displaced',
-    'status_col': 'status',
+    'row_col': 'pseudo_cell_id',
+    'cell_col': 'pseudo_cell_id',
+    'celltype_col': 'cell_type',
+    'cellclass_col': 'cell_class',
 }
 
-Spreadsheet().add1(ds=3,
-                   spsh_file="/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/e2006_mapping.csv",
-                   is_file=True, col_dict=COL_DICT)
+df_e2006 = add_pseudo_cell_id(pd.read_csv(E2006_RAW_CSV))
+
+Spreadsheet().add1(ds=3, df=df_e2006, save_dir=E2006_DJ_CSV_DIR, col_dict=COL_DICT)
 
 # %%
-Spreadsheet().sync_csv(ds=3, spsh_id=1, csv_path="/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/e2006_mapping.csv",
+# Re-run this cell (after re-running export_e2006_skeletons.py upstream) to pick up
+# mapping changes: re-derives pseudo_cell_id from the latest raw CSV, saves a fresh
+# timestamped copy, and syncs it in.
+df_e2006 = add_pseudo_cell_id(pd.read_csv(E2006_RAW_CSV))
+e2006_dj_csv = os.path.join(E2006_DJ_CSV_DIR, f"e2006_mapping_dj_{pd.Timestamp.now():%Y%m%d_%H%M%S}.csv")
+df_e2006.to_csv(e2006_dj_csv, index=False)
+
+Spreadsheet().sync_csv(ds=3, spsh_id=1, csv_path=e2006_dj_csv,
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell())
 
 # %% [markdown]

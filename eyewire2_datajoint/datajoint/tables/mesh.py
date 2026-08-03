@@ -10,6 +10,7 @@ import trimesh
 
 from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils import load_skel
+from eyewire2_datajoint.utils.e2006 import resolve_swc_path
 
 
 class MeshTemplate(dj.Computed):
@@ -107,7 +108,10 @@ class MeshTemplate(dj.Computed):
                     print(f"Skip: {existing}; already exists.")
                 mesh_file = existing
             else:
-                swc_path = os.path.join(get_data_dir(ds, kind='skel_source'), f"{cell}.swc")
+                # `cell` is a pseudo id encoding (Helmstaedter cell_id, tracing suffix) --
+                # see eyewire2_datajoint.utils.e2006 -- so resolve it to the actual
+                # tracing's .swc file rather than assuming f"{cell}.swc" exists.
+                swc_path = resolve_swc_path(cell, get_data_dir(ds, kind='skel_source'))
                 if verbose:
                     print(f"Creating stub mesh from SWC: {swc_path}")
 
