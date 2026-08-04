@@ -20,9 +20,11 @@ target_ds: 2
 
 filters:
   valid_statuses: ["Complete"]
+  # ew1 is already 100% RGC, but restrict explicitly rather than relying on that.
+  restrict_reference_to_cellclass: [RGC]
   # ew1 is RGC-only — applying its classifier to a non-RGC ds=2 cell is meaningless,
   # so only score cells CellClassClassifier already predicted as RGC.
-  restrict_target_to_cellclass: RGC
+  restrict_target_to_cellclass: [RGC]
   restrict_target_to_cellclass_source:
     connection:
       schema: morph

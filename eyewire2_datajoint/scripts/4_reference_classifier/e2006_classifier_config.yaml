@@ -2,10 +2,10 @@
 # e2006 (ds=3) reference dataset and predicts celltype for all ds=2 cells.
 #
 # e2006 spans multiple cellclasses (AC/BC/RGC/HC/Glia/Vascular/Other), but the
-# `celltype` (Hxx cluster id) label is only populated for AC/BC/RGC (556/1114
-# rows, status=='ok'); the rest are left unlabeled and simply don't contribute
-# to training. No cellclass restriction is applied on the ds=2 side — e2006
-# already covers the same range of classes as ds=2 itself.
+# `celltype` (Hxx cluster id) label is only ever populated for AC/BC/RGC. Both
+# sides are restricted to those three cellclasses explicitly: the reference side
+# via e2006's own `cellclass` column, the ds=2 target side via CellClassClassifier's
+# predictions (same source the ew1 config uses for its RGC-only restriction).
 #
 # e2006 cells are frequently severely cropped: axon is ~99.5% missing (dropped
 # entirely below) and neurite-radius estimates (radius_mean/median/std/q5/q95)
@@ -23,7 +23,14 @@ target_ds: 2
 
 filters:
   valid_statuses: ["ok"]
-  restrict_target_to_cellclass: null
+  restrict_reference_to_cellclass: [RGC, AC, BC]
+  restrict_target_to_cellclass: [RGC, AC, BC]
+  restrict_target_to_cellclass_source:
+    connection:
+      schema: morph
+      schema_name: ageuler_eyewire_ii_morph_v2
+    classifier_table: CellClassClassifier
+    label_table: CellClass
 
 features:
   polar_dens_id: 1

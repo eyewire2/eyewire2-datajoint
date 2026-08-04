@@ -18,7 +18,10 @@ Driven entirely by the config file:
   truth (e.g. ["Complete"] for ew1, ["ok"] for e2006).
 - `classifier.target_col` is the reference dataset's own celltype column
   (e.g. "ew1type" or "celltype").
-- `filters.restrict_target_to_cellclass` (optional) + `restrict_target_to_cellclass_source`
+- `filters.restrict_reference_to_cellclass` (optional list) restricts which
+  reference rows count as training data, based on the reference export's own
+  `cellclass` column (e.g. ["RGC", "AC", "BC"] for e2006).
+- `filters.restrict_target_to_cellclass` (optional list) + `restrict_target_to_cellclass_source`
   restrict which target-ds cells get written, based on an existing cellclass
   classifier's predictions (e.g. only cells already predicted "RGC" for the ew1
   classifier).
@@ -73,10 +76,13 @@ def compute_validity_mask(df, cfg):
     # compute_validity_masks) -- some reference exports don't populate status at all.
     valid_status = df['status'].isin(filt['valid_statuses']) | df['status'].isnull()
     has_label = df[target_col].notnull()
-    df['valid_train'] = is_reference & valid_status & has_label
+    ref_cellclasses = filt.get('restrict_reference_to_cellclass')
+    valid_cellclass = df['cellclass'].isin(ref_cellclasses) if ref_cellclasses else True
+    df['valid_train'] = is_reference & valid_status & has_label & valid_cellclass
     logger.info(
         f"{int(df['valid_train'].sum())}/{int(is_reference.sum())} reference rows "
-        f"usable for training (target_col={target_col!r})"
+        f"usable for training (target_col={target_col!r}, "
+        f"restrict_reference_to_cellclass={ref_cellclasses})"
     )
     if is_reference.any() and not df.loc[is_reference, 'valid_train'].any():
         status_counts = df.loc[is_reference, 'status'].value_counts(dropna=False).to_dict()
@@ -178,13 +184,15 @@ def save_outputs(df, feat_cols_norm, cfg):
 
 
 def restrict_to_cellclass(df_labels, cfg):
-    """Optionally drop target-ds predictions for cells not already predicted as
-    `filters.restrict_target_to_cellclass` by another classifier (e.g. the ew1
+    """Optionally drop target-ds predictions for cells not already predicted as one
+    of `filters.restrict_target_to_cellclass` by another classifier (e.g. the ew1
     classifier only makes sense for cells already believed to be RGCs)."""
     filt = cfg['filters']
-    target_cellclass = filt.get('restrict_target_to_cellclass')
-    if not target_cellclass:
+    target_cellclasses = filt.get('restrict_target_to_cellclass')
+    if not target_cellclasses:
         return df_labels
+    if isinstance(target_cellclasses, str):
+        target_cellclasses = [target_cellclasses]
 
     src_cfg = filt['restrict_target_to_cellclass_source']
     tabs = connect({'connection': src_cfg['connection']})
@@ -195,19 +203,18 @@ def restrict_to_cellclass(df_labels, cfg):
     if len(classifier_ids) == 0:
         raise RuntimeError(
             f"{src_cfg['classifier_table']} has no entries — run its classifier "
-            f"script before restricting by cellclass={target_cellclass!r}."
+            f"script before restricting by cellclass in {target_cellclasses!r}."
         )
     classifier_id = int(classifier_ids.max())
 
     target_ds = cfg['target_ds']
-    matching_cells = set((label_table() & {
-        'classifier_id': classifier_id, 'ds': target_ds, 'label1': target_cellclass,
-    }).fetch('cell'))
+    cells, label1s = (label_table() & {'classifier_id': classifier_id, 'ds': target_ds}).fetch('cell', 'label1')
+    matching_cells = set(cells[np.isin(label1s, target_cellclasses)])
 
     before = len(df_labels)
     df_labels = df_labels[df_labels.index.isin(matching_cells)]
     logger.info(
-        f"Restricted to cellclass={target_cellclass!r} (classifier_id={classifier_id}): "
+        f"Restricted to cellclass in {target_cellclasses!r} (classifier_id={classifier_id}): "
         f"{len(df_labels)}/{before} rows kept"
     )
     return df_labels
