@@ -58,6 +58,13 @@ BULB_PROFILE_KEYS = [
     'var_expl_z1d', 'var_expl_1d', 'var_expl_2d',
 ]
 
+# LabelsTemplate's label1/2/3 (+ probs) -> a more descriptive suffix, used when
+# joining a reference_classifier.py output table (Ew1CellType/E2006CellType).
+REF_CELLTYPE_PRED_MAPPING = {
+    'label1': 'pred', 'label2': 'pred2', 'label3': 'pred3',
+    'label1_prob': 'pred_prob', 'label2_prob': 'pred2_prob', 'label3_prob': 'pred3_prob',
+}
+
 
 def _get_table(tabs, join_name, attr_name):
     table = getattr(tabs, attr_name, None)
@@ -67,6 +74,14 @@ def _get_table(tabs, join_name, attr_name):
             f"Disable joins.{join_name} in the config for this schema."
         )
     return table
+
+
+def _latest_classifier_id(classifier_table):
+    """Return the highest classifier_id in *classifier_table* (the most recently
+    registered classifier run, per get_or_create_classifier_id's id-assignment),
+    or None if the table is empty."""
+    ids = classifier_table().fetch('classifier_id')
+    return int(ids.max()) if len(ids) else None
 
 
 def left_join(df, query, index_names, base_cols, label=None, verbose: bool = True):
@@ -213,6 +228,26 @@ def build_dataframe(tabs, cfg, verbose=True):
         q = _get_table(tabs, 'bulb_profile', 'BulbProfile').proj(
             **{f"bulb_profile_{k}": k for k in BULB_PROFILE_KEYS}, bulb_profile_polar_dens_id="polar_dens_id") & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="BulbProfile")
+
+    if joins.get('ew1_celltype'):
+        logger.debug("Left-joining Ew1CellType")
+        classifier_id = _latest_classifier_id(_get_table(tabs, 'ew1_celltype', 'Ew1CellTypeClassifier'))
+        if classifier_id is None:
+            logger.warning("joins.ew1_celltype is enabled but Ew1CellTypeClassifier has no entries yet — skipping")
+        else:
+            q = (_get_table(tabs, 'ew1_celltype', 'Ew1CellType') & {'classifier_id': classifier_id}).proj(
+                **{f"ew1type_{v}": k for k, v in REF_CELLTYPE_PRED_MAPPING.items()}) & f"ds={ds}"
+            df = left_join(df, q, index_names, base_cols, label="Ew1CellType")
+
+    if joins.get('e2006_celltype'):
+        logger.debug("Left-joining E2006CellType")
+        classifier_id = _latest_classifier_id(_get_table(tabs, 'e2006_celltype', 'E2006CellTypeClassifier'))
+        if classifier_id is None:
+            logger.warning("joins.e2006_celltype is enabled but E2006CellTypeClassifier has no entries yet — skipping")
+        else:
+            q = (_get_table(tabs, 'e2006_celltype', 'E2006CellType') & {'classifier_id': classifier_id}).proj(
+                **{f"e2006celltype_{v}": k for k, v in REF_CELLTYPE_PRED_MAPPING.items()}) & f"ds={ds}"
+            df = left_join(df, q, index_names, base_cols, label="E2006CellType")
 
     logger.info(f"Final dataframe shape: {df.shape}")
     return df

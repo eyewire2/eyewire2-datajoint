@@ -21,6 +21,11 @@ joins:
   ribbon_counts: false
   bulb_stats: true
   bulb_profile: true
+  # Reference-classifier predictions (reference_classifier.py) -- only meaningful
+  # for ds=2 (the only ds these classifiers write predictions for), so only
+  # enabled here, not in the bc/ew1/e2006 export configs.
+  ew1_celltype: true
+  e2006_celltype: true
 
 density:
   polar_dens_ids: [1, 2]

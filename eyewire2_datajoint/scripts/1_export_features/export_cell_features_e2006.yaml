@@ -21,6 +21,10 @@ joins:
   ribbon_counts: false
   bulb_stats: false
   bulb_profile: false
+  # Reference-classifier predictions only exist for ds=2's morph_schema cells --
+  # see export_cell_features_morph.yaml, the only config that enables these.
+  ew1_celltype: false
+  e2006_celltype: false
 
 density:
   polar_dens_ids: [1, 2]
