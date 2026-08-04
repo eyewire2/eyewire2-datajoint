@@ -10,9 +10,17 @@ uv run eyewire2_datajoint/scripts/2_cellclass_classifier/cellclass_classifier.py
 
 uv run eyewire2_datajoint/scripts/3_celltype_classifier/celltype_classifier.py --config eyewire2_datajoint/scripts/3_celltype_classifier/rgc_ac_classifier_config.yaml
 uv run eyewire2_datajoint/scripts/3_celltype_classifier/celltype_classifier.py --config eyewire2_datajoint/scripts/3_celltype_classifier/bc_classifier_config.yaml
+
+uv run eyewire2_datajoint/scripts/1_export_features/export_cell_features.py --config eyewire2_datajoint/scripts/1_export_features/export_cell_features_ew1.yaml
+uv run eyewire2_datajoint/scripts/1_export_features/export_cell_features.py --config eyewire2_datajoint/scripts/1_export_features/export_cell_features_e2006.yaml
+
+uv run eyewire2_datajoint/scripts/4_reference_classifier/reference_classifier.py --config eyewire2_datajoint/scripts/4_reference_classifier/ew1_classifier_config.yaml
+uv run eyewire2_datajoint/scripts/4_reference_classifier/reference_classifier.py --config eyewire2_datajoint/scripts/4_reference_classifier/e2006_classifier_config.yaml
 ```
 
 `export_cell_features.py` must run for both `morph` and `bc` before `cellclass_classifier.py`. `celltype_classifier.py` reads `cellclass_classifier.py`'s output and is run twice — once per config (`rgc_ac_classifier_config.yaml`, `bc_classifier_config.yaml`) — independently of each other.
+
+`reference_classifier.py` (stage 4) is independent of stages 2–3 for training — it trains only on the ew1/e2006 reference export — but the ew1 config restricts its ds=2 predictions to cells `cellclass_classifier.py` already predicted as RGC, so run stage 2 first when using `ew1_classifier_config.yaml`. Both reference configs also read `all_cells` (ds=2, from `export_cell_features_morph.yaml`) as the set of cells to score, and write into their own tables (`Ew1CellTypeClassifier`/`Ew1CellType`, `E2006CellTypeClassifier`/`E2006CellType`) — separate from `CellTypeClassifier`/`CellType`, since ew1/e2006 use their own celltype naming (`ew1type`, e2006's `celltype`/Hxx ids) rather than ds=2's.
 
 ## Flags
 
@@ -39,6 +47,8 @@ data/all_bcs/df_all_bcs_{timestamp}.pickle
 data/all_neurons/df_all_neurons_{timestamp}.pickle
 data/rgcs_and_acs/df_rgcs_and_acs_{timestamp}.pickle
 data/bcs/df_bcs_{timestamp}.pickle
+data/ref_ew1/df_ew1_celltype_{timestamp}.pickle
+data/ref_e2006/df_e2006_celltype_{timestamp}.pickle
 ```
 
 The classifier scripts always load the *latest* `.pickle` in their input directory — no need to point at a specific file.

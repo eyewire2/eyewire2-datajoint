@@ -104,6 +104,35 @@ class CellClass(tables.LabelsTemplate):
     tab_cellclass = SpreadsheetCell
 
 
+# Reference-dataset celltype classifiers: trained on a historical, exhaustively
+# labeled dataset (ew1 = ds1, e2006 = ds3) and used to predict celltype for ds=2
+# (ew2) cells. Kept separate from CellTypeClassifier/CellType (which trains on
+# ds=2's own partial manual labels) since the two reference datasets use their
+# own celltype naming conventions (ew1type, e2006 celltype/Hxx ids).
+@morph_schema
+class Ew1CellTypeClassifier(tables.ClassifierTemplate):
+    pass
+
+
+@morph_schema
+class Ew1CellType(tables.LabelsTemplate):
+    tab_classifier = Ew1CellTypeClassifier
+    tab_cell = Cell
+    tab_cellclass = SpreadsheetCell
+
+
+@morph_schema
+class E2006CellTypeClassifier(tables.ClassifierTemplate):
+    pass
+
+
+@morph_schema
+class E2006CellType(tables.LabelsTemplate):
+    tab_classifier = E2006CellTypeClassifier
+    tab_cell = Cell
+    tab_cellclass = SpreadsheetCell
+
+
 ##########################################################################
 # Skeletons
 ##########################################################################
