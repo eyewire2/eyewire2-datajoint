@@ -16,7 +16,7 @@
 # # Populate Cross Schema
 # As in `populate_cross_schema.py`, but with more manual control.
 #
-# Convention: `cell1` = local schema (morph_schema, postsynaptic / target),
+# Convention: `cell1` = local schema (morph_schema, postsynaptic / target),  
 # `cell2` = other schema (bc_schema, presynaptic / partner).
 
 # %%
@@ -36,7 +36,7 @@ from eyewire2_datajoint.datajoint.schemas.bc_schema.bc_schema import Spreadsheet
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.cross_schema.cross_schema import (
-    CrossSkelHullOverlap, CrossContactSitesApprox, CrossContactSitesMesh, ContactRibbonMesh,
+    CrossHullOverlap, CrossSkelHullOverlap, CrossContactSitesApprox, CrossContactSitesMesh, ContactRibbonMesh,
 )
 
 # %%
@@ -73,24 +73,16 @@ on_sacs = np.random.choice((SpreadsheetCell() & SkelFinal() & "celltype='ON SAC'
 on_sacs
 
 # %%
-hcs = [
-    720575940550853856, 720575940555429508, 720575940556927047, 720575940558015499, 720575940558252423,
-    720575940558605787, 720575940559075989, 720575940559151082, 720575940559367643, 720575940559805019,
-    720575940561263595, 720575940562816885, 720575940563382913, 720575940563893605, 720575940564072951,
-    720575940564997917, 720575940565156226, 720575940568119815, 720575940568462708, 720575940568696863,
-    720575940568883022, 720575940569451627, 720575940572065281, 720575940573850697, 720575940574227504,
-    720575940574372310, 720575940577161732, 720575940577598864, 720575940579176088,
-]
-hcs = [int(h) for h in hcs]
-
-# %%
-cells_to_compute = [720575940572159335]
+cells_to_compute = [720575940563660917]
 # cells_to_compute = on_sacs
 # cells_to_compute = hcs
 
 # %%
+BC_TYPE_LIST
+
+# %%
 bc_spsh_id = BC_SPSH_ID
-type_list = BC_TYPE_LIST
+type_list = ['RBC']#BC_TYPE_LIST
 
 # %% [markdown]
 # # Compute contacts
@@ -139,12 +131,12 @@ ContactRibbonMesh().populate(display_progress=True, processes=5)
 # # Plot
 
 # %%
-plot_order = ['t1', 'GluMI', 't2', 't3a', 't3b', 't4', 't5o', 't5t', 't5i', 'XBC', 't7', 't6', 't8', 't9', 'RBC']
+plot_order = ['RBC'] # 't1', 'GluMI', 't2', 't3a', 't3b', 't4', 't5o', 't5t', 't5i', 'XBC', 't7', 't6', 't8', 't9', 
 plot_order
 
 # %%
 cmap = plt.colormaps.get_cmap("tab20_r")
-palette = {ct: cmap(i / (len(plot_order) - 1)) for i, ct in enumerate(plot_order)}
+palette = {ct: cmap(i / (len(plot_order))) for i, ct in enumerate(plot_order)}
 
 # %%
 # Select a cell to plot
@@ -154,10 +146,12 @@ cell1 = cells_to_compute[0]
 CrossSkelHullOverlap().plot_overlaps_to_cell(cell1)
 
 # %%
+cell2s = (CrossSkelHullOverlap() & f"cell1='{cell1}'").to_arrays('cell2')
+
 df_bc_types = (
     BcSpreadsheetCell() & f"spsh_id={bc_spsh_id}"
-    & (CrossSkelHullOverlap() & f"cell1='{cell1}'").proj(cell='cell2')
-).proj('celltype').fetch(format='frame').reset_index()
+    & [{"cell": int(c)} for c in cell2s]
+).proj('cell', 'celltype').to_pandas().reset_index()
 bc_type_dict = {row['cell']: row['celltype'] for i, row in df_bc_types.iterrows()}
 
 # %%
@@ -179,10 +173,11 @@ fig.savefig(f'ContactRibbonMesh-{cell1}.svg')
 for cell1 in cells_to_compute:
     print('=' * 60)
     print(cell1)
+    cell2s = (CrossSkelHullOverlap() & f"cell1='{cell1}'").to_arrays('cell2')
     df_bc_types = (
         BcSpreadsheetCell() & f"spsh_id={bc_spsh_id}"
-        & (CrossSkelHullOverlap() & f"cell1='{cell1}'").proj(cell='cell2')
-    ).proj('celltype').fetch(format='frame').reset_index()
+        & [{"cell": int(c)} for c in cell2s]
+    ).proj('celltype', 'cell').to_pandas().reset_index()
     bc_type_dict = {row['cell']: row['celltype'] for i, row in df_bc_types.iterrows()}
     link = ContactRibbonMesh().neuroglancer_contacts_to_cell(cell=cell1, groups=bc_type_dict, show_contacts=False)
 

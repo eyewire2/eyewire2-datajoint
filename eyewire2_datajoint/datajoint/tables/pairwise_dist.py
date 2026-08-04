@@ -59,11 +59,22 @@ class HullOverlapTemplate(dj.Manual):
     # Core computation
     # ------------------------------------------------------------------
 
+    def _merge_keys(self, key1, key2):
+        """Combine cell1's and cell2's primary-key dicts into the composite insert key.
+
+        Overridden by cross-schema subclasses that need to reconcile
+        attributes without a shared lineage across the two source tables.
+        Returning ``None`` signals that the pair should be skipped.
+        """
+        return {**key1, **key2}
+
     def _add1_core(self, key1, hull_points1, key2, add_if_empty=True):
         """Core logic for a single cell1–cell2 pair (hull_points1 already loaded)."""
         hull_points2, key2 = (self._tab_hull2() & key2).fetch1("hull_points2", "KEY")
 
-        key = {**key1, **key2}
+        key = self._merge_keys(key1, key2)
+        if key is None:
+            return
 
         if len(self & key) != 0:
             return
@@ -118,23 +129,32 @@ class HullOverlapTemplate(dj.Manual):
         print('Fetching hull target ...')
         hull_points1, key1 = (self._tab_hull1() & key1).fetch1("hull_points1", "KEY")
 
-        # Batch-fetch all cell2 hull points in one query
+        # Batch-fetch all cell2 hull points in one query. Uses `as_dict=True`
+        # rather than `.fetch("hull_points2", "KEY")` because `hull_points2`
+        # is a ragged (variable-length) array per row -- datajoint v2's
+        # multi-attribute `.fetch()` tries to stack same-named attributes
+        # into a single homogeneous np.array, which raises ValueError for
+        # ragged blobs.
         tab2 = self._tab_hull2() & key2s
         print('Fetching hulls ...')
-        all_hp2, all_keys2 = tab2.fetch("hull_points2", "KEY")
+        rows2 = tab2.to_dicts()
 
-        if len(all_keys2) == 0:
+        if len(rows2) == 0:
             return
 
-        # Build candidate combined keys and filter out already-existing ones
         print('Finding existing keys ...')
-        candidate_keys = [{**key1, **k2} for k2 in all_keys2]
-        existing = set(map(_freeze_key, (self & key1).fetch("KEY")))
+        existing = set(map(_freeze_key, (self & key1).keys()))
 
         print('Iterate keys ...')
         rows = []
         n_skipped = 0
-        for hp2, ckey in tqdm(zip(all_hp2, candidate_keys), total=len(candidate_keys)):
+        n_mismatch = 0
+        for r2 in tqdm(rows2):
+            hp2 = r2.pop("hull_points2")
+            ckey = self._merge_keys(key1, r2)
+            if ckey is None:
+                n_mismatch += 1
+                continue
             if _freeze_key(ckey) in existing:
                 n_skipped += 1
                 continue
@@ -151,7 +171,10 @@ class HullOverlapTemplate(dj.Manual):
                 hulls_iou=inter / union if union > 0 else 0.0,
             ))
 
-        print(f"Skipped {n_skipped} keys because they already existed.")
+        msg = f"Skipped {n_skipped} keys because they already existed."
+        if n_mismatch:
+            msg += f" Skipped {n_mismatch} keys due to a ds mismatch between cell1 and cell2."
+        print(msg)
 
         if rows:
             self.insert(rows)
@@ -162,7 +185,7 @@ class HullOverlapTemplate(dj.Manual):
 
     def plot1(self, key=None):
         if key is None:
-            key = np.random.choice(self.fetch('KEY'))
+            key = np.random.choice(self.keys())
 
         hull_points1 = (self._tab_hull1() & key).fetch1('hull_points1')
         hull_points2 = (self._tab_hull2() & key).fetch1('hull_points2')
@@ -272,7 +295,14 @@ class HullOverlapTemplate(dj.Manual):
         if restriction is None:
             restriction = {}
 
-        tab = self & {"cell1": cell} & restriction & self._tab_hull2()
+        # For cross-schema subclasses, `self`'s own cell2/hull-side columns
+        # are plain (no FK lineage), so joining/restricting them against
+        # `_tab_hull2()` (whose namesake attributes carry real lineage) can
+        # raise a DataJoint v2 "different lineages" error. Restrict `self`
+        # with plain conditions only, fetch the matching hull rows
+        # separately via a plain dict-based restriction (never a
+        # QueryExpression join), and combine by cell2 in Python.
+        tab = self & {"cell1": cell} & restriction
 
         target_key = (self._tab_hull1() & f"cell1='{cell}'" & restriction).fetch1("KEY")
         target_key["cell"] = cell
@@ -284,11 +314,18 @@ class HullOverlapTemplate(dj.Manual):
         target_poly = Polygon(target_hull)
 
         # Load partner cells
-        iou = tab.fetch("hulls_iou")
-        partner_hulls, partner_keys = (self._tab_hull2() & tab).fetch("hull_points2", "KEY")
+        rows = tab.to_dicts()
+        cell2s = sorted({r["cell2"] for r in rows})
+        hull_rows = (self._tab_hull2() & [{"cell2": c} for c in cell2s]).to_dicts()
+        hull_by_cell2 = {r["cell2"]: r for r in hull_rows}
 
         partner_entries = []
-        for i, key in enumerate(partner_keys):
+        for r in rows:
+            hr = hull_by_cell2.get(r["cell2"])
+            if hr is None:
+                continue  # hull no longer exists for this partner
+            key = {k: v for k, v in hr.items() if k != "hull_points2"}
+
             if draw_partner_skels:
                 pkey = key.copy()
                 pkey["cell"] = key["cell2"]
@@ -297,7 +334,10 @@ class HullOverlapTemplate(dj.Manual):
             else:
                 partner_skel = None
 
-            partner_entries.append(dict(partner=key["cell2"], hull=partner_hulls[i], iou=iou[i], skel=partner_skel))
+            partner_entries.append(dict(
+                partner=key["cell2"], hull=hr["hull_points2"],
+                iou=r["hulls_iou"], skel=partner_skel,
+            ))
 
         n_partners = len(partner_entries)
 
@@ -449,32 +489,58 @@ class CrossHullOverlapTemplate(HullOverlapTemplate):
         return self.tab_hull1
 
     # -- projections use separate tables for each side -------------------
+    # `skel_kws_id`/`surface_id`/`warper_id`/`post_has_axon` are per-schema
+    # Lookup/computed IDs with no cross-schema meaning (schema A's
+    # `warper_id=1` isn't schema B's `warper_id=1`), so both sides are kept
+    # under distinct suffixed names. `ds` is treated as the one attribute
+    # that *does* mean the same thing across schemas (bc_schema is a subset
+    # of the same physical dataset as the local schema) -- it's kept
+    # unrenamed on side 1 and exposed as `ds2` on side 2 purely so the join
+    # below doesn't collide, then constrained equal explicitly.
 
     def _tab_hull1(self):
-        return self.tab_hull1.proj(**dict(cell1="cell", hull_points1="hull_points"))
+        return self.tab_hull1.proj(
+            cell1="cell", hull_points1="hull_points",
+            skel_kws_id1="skel_kws_id", surface_id1="surface_id",
+            warper_id1="warper_id", post_has_axon1="post_has_axon",
+        )
 
     def _tab_hull2(self):
-        return self.tab_hull2.proj(**dict(cell2="cell", hull_points2="hull_points"))
+        return self.tab_hull2.proj(
+            cell2="cell", hull_points2="hull_points",
+            skel_kws_id2="skel_kws_id", surface_id2="surface_id",
+            warper_id2="warper_id", post_has_axon2="post_has_axon",
+            ds2="ds",
+        )
+
+    def _merge_keys(self, key1, key2):
+        if key1["ds"] != key2["ds2"]:
+            return None
+        return {**key1, **{k: v for k, v in key2.items() if k != "ds2"}}
 
     # -- key_source: directional (no "cell1 < cell2") -------------------
 
     @property
     def key_source(self):
         try:
-            return (self._tab_hull1() * self._tab_hull2()).proj()
+            return (self._tab_hull1() * self._tab_hull2()).proj() & "ds = ds2"
         except (AttributeError, TypeError):
             pass
 
     @property
     def definition(self):
         return f"""
-        cell1 : varchar(18)
-        cell2 : varchar(18)
-        skel_kws_id : int8
-        surface_id : int8
-        warper_id : int8
+        cell1 : int64
+        cell2 : int64
+        skel_kws_id1 : int8
+        skel_kws_id2 : int8
+        surface_id1 : int8
+        surface_id2 : int8
+        warper_id1 : int8
+        warper_id2 : int8
         ds : int8
-        post_has_axon : bool
+        post_has_axon1 : bool
+        post_has_axon2 : bool
         ---
         hulls_iou : float32
         hulls_inter : float32
@@ -592,11 +658,14 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
     @property
     def definition(self):
         return f"""
-        cell1 : varchar(18)
-        cell2 : varchar(18)
-        skel_kws_id : int8
-        surface_id : int8
-        warper_id : int8
+        cell1 : int64
+        cell2 : int64
+        skel_kws_id1 : int8
+        skel_kws_id2 : int8
+        surface_id1 : int8
+        surface_id2 : int8
+        warper_id1 : int8
+        warper_id2 : int8
         ds : int8
         post_has_axon : bool
         ---
@@ -625,16 +694,35 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
     # Projections
     # ------------------------------------------------------------------
 
+    # `skel_kws_id`/`surface_id`/`warper_id` are per-schema Lookup/computed
+    # IDs with no cross-schema meaning, so both sides are kept under
+    # distinct suffixed names. `ds` is treated as meaning the same thing
+    # across schemas (bc_schema is a subset of the same physical dataset) --
+    # kept unrenamed on the skeleton side, exposed as `ds2` on the hull side
+    # purely so the join below doesn't collide, then constrained equal.
+
     def _tab_skel1(self):
-        return self.tab_skel1.proj(**dict(cell1="cell", skel_file1="skel_file"))
+        return self.tab_skel1.proj(
+            cell1="cell", skel_file1="skel_file",
+            skel_kws_id1="skel_kws_id", surface_id1="surface_id", warper_id1="warper_id",
+        )
 
     def _tab_hull2(self):
-        return self.tab_hull2.proj(**dict(cell2="cell", hull_points2="hull_points"))
+        return self.tab_hull2.proj(
+            cell2="cell", hull_points2="hull_points",
+            skel_kws_id2="skel_kws_id", surface_id2="surface_id", warper_id2="warper_id",
+            ds2="ds",
+        )
+
+    def _merge_keys(self, key1, key2):
+        if key1["ds"] != key2["ds2"]:
+            return None
+        return {**key1, **{k: v for k, v in key2.items() if k != "ds2"}}
 
     @property
     def key_source(self):
         try:
-            return (self._tab_skel1() * self._tab_hull2()).proj()
+            return (self._tab_skel1() * self._tab_hull2()).proj() & "ds = ds2"
         except (AttributeError, TypeError):
             pass
 
@@ -657,7 +745,9 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         """Core logic for a single cell1–cell2 pair (multiline already loaded)."""
         hull_points2, key2 = (self._tab_hull2() & key2).fetch1("hull_points2", "KEY")
 
-        key = {**key1, **key2}
+        key = self._merge_keys(key1, key2)
+        if key is None:
+            return
 
         if len(self & key) != 0:
             return
@@ -716,23 +806,32 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         if multiline is None:
             return
 
-        # Batch-fetch all cell2 hull points in one query
+        # Batch-fetch all cell2 hull points in one query. Uses `as_dict=True`
+        # rather than `.fetch("hull_points2", "KEY")` because `hull_points2`
+        # is a ragged (variable-length) array per row -- datajoint v2's
+        # multi-attribute `.fetch()` tries to stack same-named attributes
+        # into a single homogeneous np.array, which raises ValueError for
+        # ragged blobs.
         tab2 = self._tab_hull2() & key2s
         print('Fetching hulls ...')
-        all_hp2, all_keys2 = tab2.fetch("hull_points2", "KEY")
+        rows2 = tab2.to_dicts()
 
-        if len(all_keys2) == 0:
+        if len(rows2) == 0:
             return
 
-        # Build candidate combined keys and filter out already-existing ones
         print('Finding existing keys ...')
-        candidate_keys = [{**key1, **k2} for k2 in all_keys2]
-        existing = set(map(_freeze_key, (self & key1).fetch("KEY")))
+        existing = set(map(_freeze_key, (self & key1).keys()))
 
         print('Iterate keys ...')
         rows = []
         n_skipped = 0
-        for hp2, ckey in tqdm(zip(all_hp2, candidate_keys), total=len(candidate_keys)):
+        n_mismatch = 0
+        for r2 in tqdm(rows2):
+            hp2 = r2.pop("hull_points2")
+            ckey = self._merge_keys(key1, r2)
+            if ckey is None:
+                n_mismatch += 1
+                continue
             if _freeze_key(ckey) in existing:
                 n_skipped += 1
                 continue
@@ -750,7 +849,10 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
                 skel_length_total=length_total,
             ))
 
-        print(f"Skipped {n_skipped} keys because they already existed.")
+        msg = f"Skipped {n_skipped} keys because they already existed."
+        if n_mismatch:
+            msg += f" Skipped {n_mismatch} keys due to a ds mismatch between cell1 and cell2."
+        print(msg)
 
         if rows:
             self.insert(rows)
@@ -762,7 +864,7 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
     def plot1(self, key=None):
         """Plot a single skeleton-vs-hull pair."""
         if key is None:
-            key = np.random.choice(self.fetch("KEY"))
+            key = np.random.choice(self.keys())
 
         frac, l_in, l_tot = (self & key).fetch1(
             "skel_frac_inside", "skel_length_inside", "skel_length_total",
@@ -772,10 +874,12 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         skel_file1 = (self._tab_skel1() & key).fetch1("skel_file1")
         skel1 = load_skel(skel_file1.full_path)
 
-        # Load cell2 hull + skeleton (for context)
+        # Load cell2 hull + skeleton (for context). tab_hull2.tab_skel_final
+        # uses the real (unsuffixed) attribute names, so map cell2/*_2 back.
         hull_points2 = (self._tab_hull2() & key).fetch1("hull_points2")
-        key2 = {k: key[k] for k in key if not k.endswith("1")}
-        key2["cell"] = key["cell2"]
+        key2 = {k[:-1]: v for k, v in key.items() if k.endswith("2")}
+        key2["ds"] = key["ds"]
+        key2["post_has_axon"] = key["post_has_axon"]
         skel_file2 = (self.tab_hull2.tab_skel_final & key2).fetch1("skel_file")
         skel2 = load_skel(skel_file2.full_path)
 
@@ -854,7 +958,22 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         if restriction is None:
             restriction = {}
 
-        tab = self & f"cell1='{cell}' AND skel_frac_inside > 0" & restriction & self._tab_hull2()
+        # `self`'s own cell2/skel_kws_id2/... columns are plain (no FK
+        # lineage), so DataJoint v2 refuses to join/restrict them against
+        # `_tab_hull2()` (whose namesake attributes carry real lineage from
+        # bc_schema). Restrict `self` with plain conditions only, fetch the
+        # matching hull rows separately via a plain dict-based restriction
+        # (never a QueryExpression join), and combine by cell2 in Python.
+        tab = self & f"cell1='{cell}' AND skel_frac_inside > 0" & restriction
+
+        rows = tab.to_dicts()
+        if not rows:
+            print(f"No overlaps found for cell {cell}.")
+            return None, None
+
+        cell2s = sorted({r["cell2"] for r in rows})
+        hull_rows = (self._tab_hull2() & [{"cell2": c} for c in cell2s]).to_dicts()
+        hull_by_cell2 = {r["cell2"]: r for r in hull_rows}
 
         # Target skeleton
         print(f"Get target skeleton ...")
@@ -863,18 +982,29 @@ class CrossSkelHullOverlapTemplate(dj.Manual):
         target_skel = load_skel(skel_file1.full_path)
         target_multiline = skel_to_multiline_xy(target_skel, use_dendrites=(self._kind == 'dendrites'))
 
-        # Partner hulls
+        # Partner hulls -- built from `rows`/`hull_by_cell2` together so
+        # frac_vals/partner_hulls/partner_keys stay aligned by construction.
         print(f"Get partner hulls ...")
-        frac_vals = tab.fetch("skel_frac_inside")
-        partner_hulls, partner_keys = (self._tab_hull2() & tab).fetch("hull_points2", "KEY")
+        frac_vals = []
+        partner_hulls = []
+        partner_keys = []
+        for r in rows:
+            hr = hull_by_cell2.get(r["cell2"])
+            if hr is None:
+                continue  # hull no longer exists for this partner
+            frac_vals.append(r["skel_frac_inside"])
+            partner_hulls.append(hr["hull_points2"])
+            partner_keys.append({k: v for k, v in hr.items() if k != "hull_points2"})
 
         if draw_partner_skels:
             print(f"Get partner skels ...")
         partner_entries = []
         for i, pkey in enumerate(partner_keys):
             if draw_partner_skels:
-                pk = pkey.copy()
-                pk["cell"] = pkey["cell2"]
+                # tab_hull2.tab_skel_final uses the real (unsuffixed)
+                # attribute names, so map cell2/*_2/ds2 back.
+                pk = {k[:-1]: v for k, v in pkey.items() if k.endswith("2")}
+                pk["post_has_axon"] = pkey["post_has_axon"]
                 pf = (self.tab_hull2.tab_skel_final & pk).fetch1("skel_file")
                 pskel = load_skel(pf.full_path) if pf is not None else None
             else:

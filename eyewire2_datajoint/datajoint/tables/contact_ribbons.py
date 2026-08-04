@@ -82,12 +82,9 @@ class ContactRibbonTemplate(dj.Computed):
     def populate(
             self,
             *restrictions,
-            keys=None,
             suppress_errors=False,
             return_exception_objects=False,
             reserve_jobs=False,
-            order="original",
-            limit=None,
             max_calls=None,
             display_progress=False,
             processes=1,
@@ -111,12 +108,9 @@ class ContactRibbonTemplate(dj.Computed):
 
         super().populate(
             *restrictions,
-            keys=keys,
             suppress_errors=suppress_errors,
             return_exception_objects=return_exception_objects,
             reserve_jobs=reserve_jobs,
-            order=order,
-            limit=limit,
             max_calls=max_calls,
             display_progress=display_progress,
             processes=processes,
@@ -140,7 +134,7 @@ class ContactRibbonTemplate(dj.Computed):
         n_sites = len(centers)
         max_dist_nm = self._max_ribbon_dist * 1e3  # µm → nm
 
-        bc_cell = key['cell2']
+        bc_cell = str(key['cell2'])
         try:
             cell_ribbon_centers_nm = df_mapping.loc[bc_cell, [
                 'centroid_x', 'centroid_y', 'centroid_z']].values.astype(np.float64) * self._voxel_size
@@ -289,14 +283,32 @@ class ContactRibbonTemplate(dj.Computed):
         if restriction is not None:
             base = base & restriction
 
-        joined = base * tab()._tab_skel1() * tab()._tab_skel2()
+        # `base`'s cell1/cell2 come from the flat (lineage-less)
+        # cross-schema tables, so joining them via `*` against
+        # `_tab_skel1()`/`_tab_skel2()` (whose namesake attributes carry
+        # real FK lineage) raises a DataJoint v2 "different lineages"
+        # error. Fetch base rows and skeleton files separately (plain
+        # dict-based restrictions only) and merge by cell1/cell2 in Python.
+        rows = base.to_dicts()
 
-        rows = joined.fetch(
-            "cell2", "skel_file1", "skel_file2",
-            "centers", "areas", "total_area",
-            "ribbon_sites", "ribbon_xyz_centers_nm",
-            as_dict=True,
-        )
+        if not rows:
+            print(f"No contact sites found for cell {cell}.")
+            return None
+
+        cell1s = {r["cell1"] for r in rows}
+        cell2s = {r["cell2"] for r in rows}
+        skel1_by_cell = {
+            r["cell1"]: r["skel_file1"]
+            for r in (tab()._tab_skel1() & [{"cell1": c} for c in cell1s]).to_dicts()
+        }
+        skel2_by_cell = {
+            r["cell2"]: r["skel_file2"]
+            for r in (tab()._tab_skel2() & [{"cell2": c} for c in cell2s]).to_dicts()
+        }
+        for r in rows:
+            r["skel_file1"] = skel1_by_cell.get(r["cell1"])
+            r["skel_file2"] = skel2_by_cell.get(r["cell2"])
+        rows = [r for r in rows if r["skel_file1"] is not None and r["skel_file2"] is not None]
 
         if not rows:
             print(f"No contact sites found for cell {cell}.")
@@ -530,12 +542,26 @@ class ContactRibbonTemplate(dj.Computed):
         if restriction is not None:
             base = base & restriction
 
-        joined = base * tab()._tab_skel1()
+        # `base`'s cell1 comes from the flat (lineage-less) cross-schema
+        # tables, so joining it via `*` against `_tab_skel1()` (whose
+        # namesake attribute carries real FK lineage) raises a DataJoint v2
+        # "different lineages" error. Fetch base rows and skeleton files
+        # separately (plain dict-based restriction only) and merge by
+        # cell1 in Python.
+        rows = base.to_dicts()
 
-        rows = joined.fetch(
-            "cell2", "skel_file1", "centers", "ribbon_sites",
-            as_dict=True,
-        )
+        if not rows:
+            print(f"No contact sites found for cell {cell}.")
+            return None
+
+        cell1s = {r["cell1"] for r in rows}
+        skel1_by_cell = {
+            r["cell1"]: r["skel_file1"]
+            for r in (tab()._tab_skel1() & [{"cell1": c} for c in cell1s]).to_dicts()
+        }
+        for r in rows:
+            r["skel_file1"] = skel1_by_cell.get(r["cell1"])
+        rows = [r for r in rows if r["skel_file1"] is not None]
 
         if not rows:
             print(f"No contact sites found for cell {cell}.")

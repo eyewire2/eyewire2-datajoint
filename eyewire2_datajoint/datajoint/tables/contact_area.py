@@ -188,6 +188,15 @@ class _ContactSitesBase(dj.Manual):
     def _tab_skel2(self):
         return self.tab_skel.proj(cell2="cell", skel_kws_id2="skel_kws_id", skel_file2="skel_file")
 
+    def _merge_keys(self, key1, key2):
+        """Combine cell1's and cell2's primary-key dicts into the composite insert key.
+
+        Overridden by cross-schema subclasses that need to reconcile
+        attributes without a shared lineage across the two source tables.
+        Returning ``None`` signals that the pair should be skipped.
+        """
+        return {**key1, **key2}
+
     @property
     def key_source(self):
         try:
@@ -799,7 +808,9 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
     def add1(self, key1, key2, add_if_empty=True):
         skel_file1, key1 = (self._tab_skel1() & key1).fetch1("skel_file1", 'KEY')
         skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
-        key = {**key1, **key2}
+        key = self._merge_keys(key1, key2)
+        if key is None:
+            return
         if len(self & key) != 0:
             return
         skel1 = self._load_skel(skel_file1)
@@ -835,12 +846,16 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
 
         # Determine which pairs already exist in one query
         print('Finding existing keys ...')
-        candidate_keys = [{**key1, **k2} for k2 in all_keys2]
         existing = set(map(_freeze_key, (self & key1).fetch("KEY")))
 
         print('Iterate keys ...')
         rows = []
-        for skel_file2, ckey in tqdm(zip(skel_files2, candidate_keys), total=len(candidate_keys)):
+        n_mismatch = 0
+        for skel_file2, key2 in tqdm(zip(skel_files2, all_keys2), total=len(all_keys2)):
+            ckey = self._merge_keys(key1, key2)
+            if ckey is None:
+                n_mismatch += 1
+                continue
             if _freeze_key(ckey) in existing:
                 continue
 
@@ -851,6 +866,9 @@ class ContactSitesApproxTemplate(_ContactSitesBase):
             if batchsize and len(rows) >= batchsize:
                 self.insert(rows, skip_duplicates=True)
                 rows = []
+
+        if n_mismatch:
+            print(f"Skipped {n_mismatch} keys due to a ds mismatch between cell1 and cell2.")
 
         if rows:
             self.insert(rows, skip_duplicates=True)
@@ -1004,7 +1022,9 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
         mesh_file1 = (self._tab_mesh1() & key1).fetch1("mesh_file1")
         skel_file2, key2 = (self._tab_skel2() & key2).fetch1("skel_file2", 'KEY')
         mesh_file2 = (self._tab_mesh2() & key2).fetch1("mesh_file2")
-        key = {**key1, **key2}
+        key = self._merge_keys(key1, key2)
+        if key is None:
+            return
         if len(self & key) != 0:
             return
         skel1 = self._load_skel(skel_file1)
@@ -1049,16 +1069,20 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
         mesh_lookup = {k["cell2"]: f for k, f in zip(mesh_keys2, mesh_files2_arr)}
 
         print('Finding existing keys ...')
-        candidate_keys = [{**key1, **k2} for k2 in all_keys2]
         existing = set(map(_freeze_key, (self & key1).fetch("KEY")))
 
         print('Iterate keys ...')
         rows = []
-        for skel_file2, ckey in tqdm(zip(skel_files2, candidate_keys), total=len(candidate_keys)):
+        n_mismatch = 0
+        for skel_file2, key2 in tqdm(zip(skel_files2, all_keys2), total=len(all_keys2)):
+            ckey = self._merge_keys(key1, key2)
+            if ckey is None:
+                n_mismatch += 1
+                continue
             if _freeze_key(ckey) in existing:
                 continue
 
-            mesh_file2 = mesh_lookup.get(ckey["cell2"])
+            mesh_file2 = mesh_lookup.get(key2["cell2"])
             if mesh_file2 is None:
                 continue
 
@@ -1069,6 +1093,9 @@ class ContactSitesMeshTemplate(_ContactSitesBase):
             if batchsize and len(rows) >= batchsize:
                 self.insert(rows, skip_duplicates=True)
                 rows = []
+
+        if n_mismatch:
+            print(f"Skipped {n_mismatch} keys due to a ds mismatch between cell1 and cell2.")
 
         if rows:
             self.insert(rows, skip_duplicates=True)
@@ -1117,23 +1144,36 @@ class _CrossContactSitesBase(_ContactSitesBase):
         return self.tab_skel1
 
     # -- projections use separate tables for each side -------------------
+    # `skel_kws_id` is a per-schema Lookup ID with no cross-schema meaning
+    # (schema A's `skel_kws_id=1` isn't schema B's `skel_kws_id=1`), so both
+    # sides are kept under distinct suffixed names. `ds` is treated as
+    # meaning the same thing across schemas (bc_schema is a subset of the
+    # same physical dataset as the local schema) -- kept unrenamed on side 1
+    # and exposed as `ds2` on side 2 purely so the join below doesn't
+    # collide, then constrained equal explicitly.
 
     def _tab_skel1(self):
         return self.tab_skel1.proj(
-            cell1="cell", skel_file1="skel_file",
+            cell1="cell", skel_file1="skel_file", skel_kws_id1="skel_kws_id",
         )
 
     def _tab_skel2(self):
         return self.tab_skel2.proj(
-            cell2="cell", skel_file2="skel_file",
+            cell2="cell", skel_file2="skel_file", skel_kws_id2="skel_kws_id",
+            ds2="ds",
         )
+
+    def _merge_keys(self, key1, key2):
+        if key1["ds"] != key2["ds2"]:
+            return None
+        return {**key1, **{k: v for k, v in key2.items() if k != "ds2"}}
 
     # -- key_source: directional (no "cell1 < cell2") -------------------
 
     @property
     def key_source(self):
         try:
-            return (self._tab_skel1() * self._tab_skel2()).proj()
+            return (self._tab_skel1() * self._tab_skel2()).proj() & "ds = ds2"
         except (AttributeError, TypeError):
             pass
 
@@ -1144,30 +1184,47 @@ class _CrossContactSitesBase(_ContactSitesBase):
 
         Partners are always cell2 (other schema).
         """
-        joined = (
-                (self & {"cell1": cell} & "n_sites > 0")
-                * self._tab_skel1()
-                * self._tab_skel2()
-        )
+        # `self`'s cell1/cell2 come from the flat (lineage-less)
+        # cross-schema tables, so joining them via `*` against
+        # `_tab_skel1()`/`_tab_skel2()` (whose namesake attributes carry
+        # real FK lineage) raises a DataJoint v2 "different lineages"
+        # error. Fetch base rows and skeleton files separately (plain
+        # dict-based restrictions only) and merge by cell1/cell2 in Python.
+        base = self & {"cell1": cell} & "n_sites > 0"
         if restriction is not None:
-            joined = joined & restriction
+            base = base & restriction
+
+        rows = base.to_dicts()
 
         entries = []
         target_skel_file = None
 
-        rows = joined.fetch(
-            "cell2", "skel_file1", "skel_file2",
-            "centers", "areas", "total_area",
-            as_dict=True,
-        )
+        if not rows:
+            return target_skel_file, entries
+
+        cell1s = {r["cell1"] for r in rows}
+        cell2s = {r["cell2"] for r in rows}
+        skel1_by_cell = {
+            r["cell1"]: r["skel_file1"]
+            for r in (self._tab_skel1() & [{"cell1": c} for c in cell1s]).to_dicts()
+        }
+        skel2_by_cell = {
+            r["cell2"]: r["skel_file2"]
+            for r in (self._tab_skel2() & [{"cell2": c} for c in cell2s]).to_dicts()
+        }
+
         for r in rows:
             if len(r["centers"]) == 0:
                 continue
+            skel_file1 = skel1_by_cell.get(r["cell1"])
+            skel_file2 = skel2_by_cell.get(r["cell2"])
+            if skel_file1 is None or skel_file2 is None:
+                continue
             if target_skel_file is None:
-                target_skel_file = r["skel_file1"]
+                target_skel_file = skel_file1
             entries.append(dict(
                 partner=r["cell2"],
-                partner_skel_file=r["skel_file2"],
+                partner_skel_file=skel_file2,
                 centers=r["centers"],
                 areas=r["areas"],
                 total_area=r["total_area"],
@@ -1192,9 +1249,10 @@ class CrossContactSitesApproxTemplate(_CrossContactSitesBase, ContactSitesApprox
     @property
     def definition(self):
         return f"""
-        cell1 : varchar(18)
-        cell2 : varchar(18)
-        skel_kws_id : int8
+        cell1 : int64
+        cell2 : int64
+        skel_kws_id1 : int8
+        skel_kws_id2 : int8
         ds : int8
         ---
         n_seeds     : int32           # contact seeds found from skeleton pair
@@ -1242,9 +1300,10 @@ class CrossContactSitesMeshTemplate(_CrossContactSitesBase, ContactSitesMeshTemp
     @property
     def definition(self):
         return f"""
-        cell1 : varchar(18)
-        cell2 : varchar(18)
-        skel_kws_id : int8
+        cell1 : int64
+        cell2 : int64
+        skel_kws_id1 : int8
+        skel_kws_id2 : int8
         ds : int8
         ---
         n_seeds     : int32           # contact seeds found from skeleton pair
