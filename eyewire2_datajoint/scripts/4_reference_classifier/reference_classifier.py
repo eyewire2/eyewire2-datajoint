@@ -69,12 +69,23 @@ def compute_validity_mask(df, cfg):
     target_col = cfg['classifier']['target_col']
 
     is_reference = df['ds'] == cfg['reference_ds']
-    valid_status = df['status'].isin(filt['valid_statuses'])
-    df['valid_train'] = is_reference & valid_status & df[target_col].notnull()
+    # Null status is treated as acceptable (matches cellclass_classifier.py's
+    # compute_validity_masks) -- some reference exports don't populate status at all.
+    valid_status = df['status'].isin(filt['valid_statuses']) | df['status'].isnull()
+    has_label = df[target_col].notnull()
+    df['valid_train'] = is_reference & valid_status & has_label
     logger.info(
         f"{int(df['valid_train'].sum())}/{int(is_reference.sum())} reference rows "
         f"usable for training (target_col={target_col!r})"
     )
+    if is_reference.any() and not df.loc[is_reference, 'valid_train'].any():
+        status_counts = df.loc[is_reference, 'status'].value_counts(dropna=False).to_dict()
+        logger.warning(
+            f"0 usable training rows out of {int(is_reference.sum())} reference rows. "
+            f"status={filt['valid_statuses']} matched {int((is_reference & valid_status).sum())} rows "
+            f"(reference status value_counts: {status_counts}); "
+            f"{target_col!r} notnull matched {int((is_reference & has_label).sum())} rows."
+        )
     return df
 
 
@@ -114,6 +125,12 @@ def train_and_predict(df, feat_cols_norm, cfg):
 
     incl_train = df['valid_train'] & ~df[target_col].isin(ignore_types)
     logger.info(f"Training on {int(incl_train.sum())}/{len(df)} rows (target={target_col!r})")
+    if incl_train.sum() == 0:
+        raise RuntimeError(
+            f"0 training rows after applying filters.valid_statuses and ultra_rare_min_count "
+            f"(see the warning above from compute_validity_mask for a breakdown). Check that "
+            f"the reference export's {target_col!r}/status columns are populated as expected."
+        )
 
     clf = train_random_forest(
         X=df.loc[incl_train, feat_cols_norm].values,

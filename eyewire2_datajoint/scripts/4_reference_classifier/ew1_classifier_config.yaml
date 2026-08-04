@@ -80,7 +80,13 @@ classifier:
   balance_rare_classes: false
   augment_ratio: 0.5
   noise_level: 0.1
-  class_weight: balanced
+  # NOT "balanced": ew1type has purely-numeric-looking labels ("25", "63", "915", ...),
+  # and sklearn's class_weight="balanced" dict-expansion path does int(label) when
+  # checking dict membership, which desyncs those labels from their own weight entry
+  # and raises "The classes, [...], are not in class_weight". "balanced_subsample"
+  # (with bootstrap=True, always set in train_random_forest) computes weights per
+  # bootstrap sample instead and never hits that code path.
+  class_weight: balanced_subsample
   random_state: 100
   max_depth: 8
   calibrate: true
