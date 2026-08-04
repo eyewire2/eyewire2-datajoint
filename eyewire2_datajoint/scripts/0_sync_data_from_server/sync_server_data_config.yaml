@@ -28,6 +28,7 @@ groups:
     server_subdir: "database-exports"
     local_root_default: data_root
     subfolders:
+      - all_cells
       - all_neurons
       - clf_bcs
       - clf_rgcs_and_acs
