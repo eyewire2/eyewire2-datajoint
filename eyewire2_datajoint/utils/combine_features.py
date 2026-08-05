@@ -3,6 +3,7 @@ import logging
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
+from scipy.ndimage import gaussian_filter1d
 
 from sklearn.preprocessing import (
     StandardScaler,
@@ -58,6 +59,67 @@ def plot_feature_dist(df, columns):
     plt.show()
 
 
+def _theta_alignment_shifts(theta_marginal, t_edges, smooth_sigma_bins=1.0):
+    """
+    Per-row integer bin shift that rotates each cell's dominant theta-density peak
+    to (near) theta=0.
+
+    Circularly smooths each row (Gaussian kernel, wrap-around boundary) and takes the
+    argmax bin as the peak direction, rather than a density-weighted circular mean --
+    the mean can cancel toward zero (and become noise-dominated) on a bimodal profile
+    whose mass splits into two roughly opposite lobes. Since the only action taken
+    with the result is an integer `np.roll`, the sub-bin precision a continuous
+    circular mean would offer is wasted anyway.
+
+    Rotating (rolling) rather than reflecting preserves any left/right asymmetry
+    relative to the peak direction -- only the cell's absolute orientation is
+    normalised away.
+
+    Parameters
+    ----------
+    theta_marginal : (N, Nt) array
+        Raw (un-rotated) theta density marginal, one row per cell.
+    t_edges : (Nt+1,) array or None
+        Bin edges used only to locate the bin index nearest theta=0. If None,
+        the bins are assumed to evenly span the full circle (-pi, pi).
+    smooth_sigma_bins : float
+        Gaussian smoothing sigma, in bins, applied before taking the peak.
+
+    Returns
+    -------
+    shifts : (N,) int array
+        Per-row shift to pass to `_roll_rows`.
+    """
+    theta_marginal = np.asarray(theta_marginal, dtype=float)
+    n = theta_marginal.shape[1]
+
+    if t_edges is not None:
+        t_edges = np.asarray(t_edges, dtype=float)
+        centers = 0.5 * (t_edges[:-1] + t_edges[1:])
+    else:
+        bin_width = 2 * np.pi / n
+        centers = -np.pi + (np.arange(n) + 0.5) * bin_width
+    # With an even bin count symmetric about 0 (every current t_edges config), the two
+    # central bins are equally close to theta=0 and argmin ties toward the lower
+    # index -- every cell lands half a bin to the left of true zero, consistently.
+    idx0 = int(np.argmin(np.abs(centers)))
+
+    smoothed = gaussian_filter1d(theta_marginal, sigma=smooth_sigma_bins, axis=1, mode='wrap')
+    peak_idx = np.argmax(smoothed, axis=1)
+
+    has_mass = theta_marginal.sum(axis=1) > 0
+    shifts = np.where(has_mass, (idx0 - peak_idx) % n, 0)
+    return shifts.astype(int)
+
+
+def _roll_rows(data, shifts, axis):
+    """Circularly roll each sample (batch axis 0) of `data` along `axis` by its own shift."""
+    rolled = np.empty_like(data)
+    for i, s in enumerate(shifts):
+        rolled[i] = np.roll(data[i], s, axis=axis - 1)
+    return rolled
+
+
 def compute_combined_features(
     df,
     polar_dens_id,
@@ -83,6 +145,10 @@ def compute_combined_features(
     n_tz_res=0,
     # df column name for integer sample weights used when fitting FPCA
     weight_col=None,
+    # Rotate each cell's theta profile (1d + t-containing 2d residuals) so that its
+    # dominant density peak lands at theta=0, removing absolute orientation while
+    # preserving (a)symmetry relative to that peak.
+    align_theta=False,
     # Scalar features
     log_scale_vars=None,   # columns to log-transform first; adds 'log_{var}' to df
     add_features=None,     # final list of scalar column names to include
@@ -127,6 +193,13 @@ def compute_combined_features(
         a dimension entirely (no FPCA is run for that dimension).
     weight_col : str, optional
         Integer-valued column in df used as sampling weights when fitting FPCA.
+    align_theta : bool
+        If True, rotate (circularly roll) each cell's theta marginal and the two
+        theta-containing 2D residuals (``rt_res``, ``tz_res``) so that the cell's
+        dominant theta-density peak lands at theta=0, before FPCA. Removes each
+        cell's absolute orientation while preserving asymmetry relative to that
+        peak. Requires the ``polar_dens_t_{polar_dens_id}`` column regardless of
+        ``n_t``. Default False (no behaviour change for existing callers).
     log_scale_vars : list of str, optional
         Columns to log-transform; ``log_{var}`` columns are added to df before the
         scalar features are read.
@@ -176,6 +249,11 @@ def compute_combined_features(
                             (n_rt_res, 'rt_res'), (n_rz_res, 'rz_res'), (n_tz_res, 'tz_res')]
         if dim > 0
     ]
+    if align_theta:
+        # Read unconditionally below to derive shifts, even if n_t == 0.
+        t_col_name = f"polar_dens_t_{polar_dens_id}"
+        if t_col_name not in array_cols:
+            array_cols.append(t_col_name)
     missing_mask = pd.Series(False, index=df.index)
     for col in array_cols:
         missing_mask |= ~df[col].apply(lambda v: hasattr(v, '__len__'))
@@ -192,11 +270,18 @@ def compute_combined_features(
     if log_scale_vars:
         add_log_features(df, log_scale_vars, inplace=True)
 
+    t_shifts = None
+    if align_theta:
+        t_shifts = _theta_alignment_shifts(
+            np.vstack(df[f'polar_dens_t_{polar_dens_id}']), bin_edges_t)
+
     pc_parts = []
     feat_names = []
 
-    def _fpca_1d(col, basis, n_comp, n_use, xlabel, bin_edges):
+    def _fpca_1d(col, basis, n_comp, n_use, xlabel, bin_edges, roll_shifts=None):
         data = np.vstack(df[col])
+        if roll_shifts is not None:
+            data = _roll_rows(data, roll_shifts, axis=1)
         fd = skfda.FDataGrid(data)
         pcs, fpca = to_fpcs(
             fd, basis, n_components=n_comp, weight=weight,
@@ -211,8 +296,10 @@ def compute_combined_features(
             )
         return pcs[:, :n_use]
 
-    def _fpca_2d(col, basis, n_comp, n_use, bin_edges):
+    def _fpca_2d(col, basis, n_comp, n_use, bin_edges, roll_shifts=None, roll_axis=None):
         data = np.stack(df[col], axis=0)
+        if roll_shifts is not None:
+            data = _roll_rows(data, roll_shifts, axis=roll_axis)
         fd = skfda.FDataGrid(data)
         pcs, fpca = to_fpcs(
             fd, basis, n_components=n_comp, weight=weight,
@@ -241,6 +328,7 @@ def compute_combined_features(
         pc_parts.append(_fpca_1d(
             f'polar_dens_t_{polar_dens_id}', theta_basis,
             n_components_t, n_t, 'theta [°]', bin_edges_t,
+            roll_shifts=t_shifts,
         ))
         feat_names += [f"t-PC{i}" for i in range(n_t)]
 
@@ -260,6 +348,7 @@ def compute_combined_features(
         be = (bin_edges_r, bin_edges_t) if (bin_edges_r is not None and bin_edges_t is not None) else None
         pc_parts.append(_fpca_2d(
             f'polar_dens_rt_res_{polar_dens_id}', basis, n_components_rt_res, n_rt_res, be,
+            roll_shifts=t_shifts, roll_axis=2,
         ))
         feat_names += [f"res(rt)-PC{i}" for i in range(n_rt_res)]
 
@@ -280,6 +369,7 @@ def compute_combined_features(
         be = (bin_edges_t, bin_edges_z) if (bin_edges_t is not None and bin_edges_z is not None) else None
         pc_parts.append(_fpca_2d(
             f'polar_dens_tz_res_{polar_dens_id}', basis, n_components_tz_res, n_tz_res, be,
+            roll_shifts=t_shifts, roll_axis=1,
         ))
         feat_names += [f"res(tz)-PC{i}" for i in range(n_tz_res)]
 
