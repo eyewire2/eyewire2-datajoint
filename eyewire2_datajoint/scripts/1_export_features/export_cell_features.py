@@ -37,9 +37,12 @@ POLAR_DENS_KEYS = [
 ]
 
 Z_PERCENTILE_KEYS = [
-    'layer_name',
     'perc_z_002', 'perc_z_005', 'perc_z_025', 'perc_z_050', 'perc_z_075', 'perc_z_095', 'perc_z_098',
 ]
+
+LAYER_NAME_KEYS = [
+    'layer_name', 'w_l0', 'w_l1', 'w_l2', 'w_l3', 'w_l4', 'w_l5', 'w_l6', 'w_l7', 'w_l8', 'w_l9', 'w_lx', 'w_ly', 'w_lz']
+                   
 
 HULL_KEYS = ['hull_perimeter', 'hull_area', 'hull_diameter', 'hull_points']
 
@@ -169,15 +172,17 @@ def build_dataframe(tabs, cfg, verbose=True):
         df = left_join(df, q, index_names, base_cols, label=f"DensityPolarMarginals[polar_dens_id={i}]")
 
     for i in density_cfg.get('z_percentile_polar_dens_ids', []):
-        logger.debug(f"Left-joining PercentilesZmarg/LayerNameZmarg for polar_dens_id={i}")
-        
-        if joins.get('layer_name'):
-            q = (tabs.PercentilesZmarg & dict(polar_dens_id=i)) * (tabs.LayerNameZmarg() & dict(polar_dens_id=i)) & f"ds={ds}"
-        else:
-            q = tabs.PercentilesZmarg & dict(polar_dens_id=i)
-            
-        q = q.proj(**{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"}) & f"ds={ds}"
-        df = left_join(df, q, index_names, base_cols, label=f"PercentilesZmarg*LayerNameZmarg[polar_dens_id={i}]")
+        logger.debug(f"Left-joining PercentilesZmarg for polar_dens_id={i}")
+        q = (tabs.PercentilesZmarg & dict(polar_dens_id=i)).proj(
+            **{f"{k}_{i}": k for k in Z_PERCENTILE_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"}) & f"ds={ds}"
+        df = left_join(df, q, index_names, base_cols, label=f"PercentilesZmarg[polar_dens_id={i}]")
+
+    if joins.get('layer_name'):
+        for i in density_cfg.get('layer_name_polar_dens_ids', []):
+            logger.debug(f"Left-joining LayerNameZmarg for polar_dens_id={i}")
+            q = (tabs.LayerNameZmarg() & dict(polar_dens_id=i)).proj(
+                **{f"{k}_{i}": k for k in LAYER_NAME_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"}) & f"ds={ds}"
+            df = left_join(df, q, index_names, base_cols, label=f"LayerNameZmarg[polar_dens_id={i}]")
     
     if joins.get('morph_stats'):
         logger.debug("Left-joining MorphoPyStat")

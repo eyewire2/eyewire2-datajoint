@@ -26,3 +26,10 @@ update:
   # Overwrite existing columns directly instead of creating separate "NEW ..."/"CHANGED
   # ..." columns -- see --inplace in update_spreadsheet.py.
   inplace: false
+
+# Writes LayerNameZmarg's layer_name/w_l* columns (for this polar_dens_id) into the
+# spreadsheet's "EW auto layer type"/"LN weight" columns. Only meaningful for morph_schema
+# (LayerNameZmarg isn't computed for bc_schema), so omitted from update_all_cells_bc.yaml.
+# Matches export_cell_features_morph.yaml's density.layer_name_polar_dens_ids.
+layer_name:
+  polar_dens_id: 1

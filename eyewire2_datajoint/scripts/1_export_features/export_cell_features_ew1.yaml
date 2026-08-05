@@ -28,9 +28,12 @@ joins:
 
 density:
   polar_dens_ids: [1, 2]
-  # polar_dens_id values to also pull PercentilesZmarg/LayerNameZmarg for
-  # (a subset of polar_dens_ids — only some density params have z-percentiles computed)
+  # polar_dens_id values to also pull PercentilesZmarg for (a subset of polar_dens_ids —
+  # only some density params have z-percentiles computed). Independent of layer_name_polar_dens_ids.
   z_percentile_polar_dens_ids: [1]
+  # polar_dens_id values to also pull LayerNameZmarg for (only used if joins.layer_name is true).
+  # Independent of z_percentile_polar_dens_ids.
+  layer_name_polar_dens_ids: [1]
 
 output:
   dir: ew1

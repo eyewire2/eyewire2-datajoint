@@ -21,6 +21,9 @@ Pipeline:
        latest CellType/CellClass classifier run. `clear_missing_predictions` controls
        what happens to cells with no current prediction: leave the existing value in
        place (default) or blank it out.
+    6. (morph_schema only, when the config has a `layer_name` section) Update the "NEW EW
+       auto layer type"/"NEW LN weight" columns from LayerNameZmarg, for the configured
+       polar_dens_id.
 
 By default, updated/backfilled values are written into separate "NEW ..." columns
 (with "CHANGED ..." columns flagging reformatted Nuc/Soma Coords), leaving the original
@@ -244,6 +247,50 @@ def fill_update_latest_ids(df_main, SupervoxelLineage):
     return df_main
 
 
+# LayerNameZmarg's layer_name/w_l* columns -> the spreadsheet columns they update.
+# Only used for morph_schema (see the `layer_name` config section), since LayerNameZmarg
+# is only computed there.
+LAYER_NAME_COLUMN_MAPPING = {
+    'layer_name': 'EW auto layer type',
+    'w_l0': 'L0 weight',
+    'w_l1': 'L1 weight',
+    'w_l2': 'L2 weight',
+    'w_l3': 'L3 weight',
+    'w_l4': 'L4 weight',
+    'w_l5': 'L5 weight',
+    'w_l6': 'L6 weight',
+    'w_l7': 'L7 weight',
+    'w_l8': 'L8 weight',
+    'w_l9': 'L9 weight',
+    'w_lx': 'L10(X) weight',
+    'w_ly': 'L11(Y) weight',
+    'w_lz': 'L12(Z) weight',
+}
+
+
+def fill_layer_name_weights(df_main, row_cell, LayerNameZmarg, polar_dens_id, ds):
+    """Step 6 (morph_schema only): write LayerNameZmarg's layer_name/w_l* columns, for
+    `polar_dens_id`, into the spreadsheet's "EW auto layer type"/"LN weight" columns.
+    Rows with no resolved cell or no LayerNameZmarg entry keep their existing value,
+    same as fill_update_latest_ids (Step 4)."""
+    logger.info("Step 6: updating layer-name weights")
+
+    df_layer = (LayerNameZmarg() & dict(polar_dens_id=polar_dens_id) & f"ds={ds}").to_pandas().reset_index().set_index('cell')
+    df_layer.index = df_layer.index.astype(str)
+    df_layer = df_layer[~df_layer.index.duplicated(keep='first')]
+
+    row_to_cell_str = {i: str(c) for i, c in row_cell.items()}
+
+    for src_col, base_col in LAYER_NAME_COLUMN_MAPPING.items():
+        new_col = f'NEW {base_col}'
+        df_main[new_col] = df_main[base_col].copy() if base_col in df_main.columns else pd.NA
+        n, _touched = spsh_utils.sync_column_from_lookup(
+            df_main, row_to_cell_str, df_layer[src_col], new_col, clear_missing=False)
+        logger.info(f"{new_col}: wrote {n} rows")
+
+    return df_main
+
+
 def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier):
     type_ids, type_names = CellTypeClassifier().to_arrays('classifier_id', 'classifier_name')
     type_classifier_id = int(type_ids[np.argsort(type_names)[-1]])
@@ -312,6 +359,7 @@ FULL_COPY_NEW_TO_BASE = {
     'NEW Soma SupervoxID': 'Soma SupervoxID',
     'NEW Latest SegID': 'Latest SegID',
     'NEW Latest NucID': 'Latest NucID',
+    **{f'NEW {base_col}': base_col for base_col in LAYER_NAME_COLUMN_MAPPING.values()},
 }
 SPARSE_NEW_TO_BASE = {
     'NEW Cell Type (machine)': 'Cell Type (machine)',
@@ -358,6 +406,8 @@ def apply_inplace(df_main, classifier_touched):
     logger.info("Applying updates in-place: overwriting base columns, dropping NEW/CHANGED columns")
 
     for new_col, base_col in FULL_COPY_NEW_TO_BASE.items():
+        if new_col not in df_main.columns:
+            continue
         df_main[base_col] = df_main[new_col]
         df_main = df_main.drop(columns=[new_col])
 
@@ -422,6 +472,11 @@ def main(config_path, clear_missing_predictions=None, inplace=None, verbose=Fals
     df_main, classifier_touched = update_classifier_predictions(
         df_main, row_cell, tabs.CellType, tabs.CellClass, type_classifier_id, class_classifier_id,
         clear_missing=clear_missing_predictions)
+
+    layer_name_cfg = cfg.get('layer_name')
+    if layer_name_cfg:
+        df_main = fill_layer_name_weights(
+            df_main, row_cell, tabs.LayerNameZmarg, layer_name_cfg['polar_dens_id'], ds)
 
     report_df = build_report(df_main, classifier_touched)
 
