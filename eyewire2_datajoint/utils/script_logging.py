@@ -19,3 +19,7 @@ def setup_logging(verbose=False, log_file=None):
         handlers=handlers,
         force=True,
     )
+
+    # Pure noise even at DEBUG (per-font findfont scoring for every installed font);
+    # never useful for diagnosing our own pipeline code.
+    logging.getLogger('matplotlib.font_manager').setLevel(logging.WARNING)

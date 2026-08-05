@@ -35,10 +35,10 @@ filters:
 features:
   polar_dens_id: 1
   rad_basis: {type: bspline, n_basis: 7}
-  z_basis: {type: bspline, n_basis: 22}
+  z_basis: {type: bspline, n_basis: 30}
   n_r: 4
   n_t: 0
-  n_z: 12
+  n_z: 16
   log_scale_vars:
     - total_length_1
     - hull_diameter
@@ -48,16 +48,10 @@ features:
     - tortuosity_mean
     - tortuosity_median
     - tortuosity_std
-    - radius_mean
-    - radius_median
-    - radius_std
-    - radius_q5
-    - radius_q95
     - median_intermediate_segment_pl
     - median_terminal_segment_pl
   add_features:
     - log_total_length_1
-    - soma_z_um
     - log_hull_diameter
     - log_hull_perimeter
     - log_tips
@@ -69,16 +63,13 @@ features:
     - branch_angle_mean
     - path_angle_median
     - path_angle_mean
-    - log_radius_median
-    - log_radius_q5
-    - log_radius_q95
   clip_range_pc: [-20, 20]
   clip_range_scalar: [-20, 20]
   prefix: "EW1emb_"
 
 classifier:
   target_col: ew1type
-  apply_augmentation: false
+  apply_augmentation: true
   balance_rare_classes: false
   augment_ratio: 0.5
   noise_level: 0.1
@@ -91,18 +82,36 @@ classifier:
   class_weight: balanced_subsample
   random_state: 100
   max_depth: 8
-  calibrate: true
+  calibrate: false
   test_size: 0.2
   val_size: 0.2
+  # ew1 reference cells are never themselves scored (only ds=2 target cells are),
+  # so a held-out split here doesn't validate anything about the deployed model --
+  # it only costs ultra-rare classes training examples they can't spare. The
+  # train/test split above is still run and logged as a diagnostic, but the model
+  # actually used for prediction is refit on all labeled ew1 rows.
+  refit_on_all_data: true
+  plot_confusion_matrix: true
   top_k: 3
   other_threshold: 0.0
-  ultra_rare_min_count: 3
+  ultra_rare_min_count: 1
   ignore_types_extra: []
+  # ew1type has several subtypes with only 1-2 reference examples, which the
+  # classifier can never learn reliably. Merge them into their parent group
+  # before training (merged label -> list of ew1type values it replaces).
+  # No '71x' subtypes exist in the current ew1 reference set, so there's no
+  # '71' group here -- add one if/when such labels show up.
+  merge_labels:
+    "37": ["37c", "37d", "37r", "37v"]
+    "82": ["82n", "82wi", "82wo"]
+    "7i": ["7id", "7ir", "7iv"]
+    "81": ["81i", "81o"]
 
 output:
   dir: ref_ew1
   filename_template: "df_ew1_celltype_{timestamp}.pickle"
   feat_names_filename_template: "df_ew1_celltype_feat_names_{timestamp}.csv"
+  confusion_matrix_filename_template: "confusion_matrix_ew1_{timestamp}.png"
 
 db_write:
   connection:
