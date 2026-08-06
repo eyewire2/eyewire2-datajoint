@@ -1,4 +1,5 @@
 soma_col: "Soma Coords"
+soma_fallback_col: "Initial Soma Coords"
 nuc_coords_col: "Nuc Coords"
 cell_col: "Latest SegID"
 cell_fallback_col: "Proofread SegID"
