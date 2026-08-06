@@ -13,10 +13,10 @@ class WarperTemplate(dj.Manual):
     def definition(self):
         definition = f"""
         -> self.tab_surface
-        warper_id : tinyint unsigned
+        warper_id : int8
         ---
         pywarper_version: varchar(31)
-        warper_kws: longblob
+        warper_kws: <blob>
         warper_hash: varchar(32)
         """
         return definition
@@ -33,7 +33,7 @@ class WarperTemplate(dj.Manual):
         except (AttributeError, TypeError):
             pass
 
-    def add1(self, surface_id: int, warper_id: int, ew: int, **kwargs):
+    def add1(self, surface_id: int, warper_id: int, ds: int, **kwargs):
         warper_kws = {**kwargs}
         pywarper_version = pywarper.__version__
 
@@ -41,13 +41,13 @@ class WarperTemplate(dj.Manual):
         hash_dict['pywarper_version'] = pywarper_version
         hash_dict['warper_id'] = warper_id
         hash_dict['surface_id'] = surface_id
-        hash_dict['ew'] = ew
+        hash_dict['ds'] = ds
 
         warper_hash = hashlib.md5(json.dumps(hash_dict, sort_keys=True).encode('utf-8')).hexdigest()
         row = {
             'surface_id': surface_id,
             'warper_id': warper_id,
-            'ew': ew,
+            'ds': ds,
             'pywarper_version': pywarper_version,
             'warper_kws': warper_kws,
             'warper_hash': warper_hash

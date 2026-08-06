@@ -1,0 +1,100 @@
+# Config for reference_classifier.py — trains a celltype classifier from the
+# e2006 (ds=3) reference dataset and predicts celltype for all ds=2 cells.
+#
+# e2006 spans multiple cellclasses (AC/BC/RGC/HC/Glia/Vascular/Other), but the
+# `celltype` (Hxx cluster id) label is only ever populated for AC/BC/RGC. Both
+# sides are restricted to those three cellclasses explicitly: the reference side
+# via e2006's own `cellclass` column, the ds=2 target side via CellClassClassifier's
+# predictions (same source the ew1 config uses for its RGC-only restriction).
+#
+# e2006 cells are frequently severely cropped: axon is ~99.5% missing (dropped
+# entirely below) and neurite-radius estimates (radius_mean/median/std/q5/q95)
+# are unreliable for cropped arbors, so they're deliberately excluded too —
+# only a small set of shape/extent features (not caliper-based) is used.
+
+input:
+  reference:
+    dir: e2006
+  target:
+    dir: all_cells
+
+reference_ds: 3
+target_ds: 2
+
+filters:
+  valid_statuses: ["ok"]
+  restrict_reference_to_cellclass: [RGC, AC, BC]
+  restrict_target_to_cellclass: [RGC, AC, BC]
+  restrict_target_to_cellclass_source:
+    connection:
+      schema: morph
+      schema_name: ageuler_eyewire_ii_morph_v2
+    classifier_table: CellClassClassifier
+    label_table: CellClass
+
+features:
+  polar_dens_id: 1
+  rad_basis: {type: bspline, n_basis: 7}
+  z_basis: {type: bspline, n_basis: 22}
+  n_r: 3
+  n_t: 0
+  n_z: 12
+  log_scale_vars:
+    - total_length_1
+    - hull_diameter
+    - hull_perimeter
+    - tips
+    - branch_points
+    - tortuosity_mean
+    - tortuosity_median
+    - tortuosity_std
+    - median_intermediate_segment_pl
+    - median_terminal_segment_pl
+  add_features:
+    - log_total_length_1
+    - soma_z_um
+    - log_hull_diameter
+    - log_hull_perimeter
+    - log_tips
+    - log_branch_points
+    - log_median_intermediate_segment_pl
+    - log_median_terminal_segment_pl
+    - log_tortuosity_median
+    - branch_angle_median
+    - branch_angle_mean
+    - path_angle_median
+    - path_angle_mean
+  clip_range_pc: [-20, 20]
+  clip_range_scalar: [-20, 20]
+  prefix: "E2006emb_"
+
+classifier:
+  target_col: celltype
+  apply_augmentation: false
+  balance_rare_classes: false
+  augment_ratio: 0.5
+  noise_level: 0.1
+  class_weight: balanced
+  random_state: 100
+  max_depth: 8
+  calibrate: true
+  test_size: 0.2
+  val_size: 0.2
+  top_k: 3
+  other_threshold: 0.0
+  ultra_rare_min_count: 3
+  ignore_types_extra: []
+
+output:
+  dir: ref_e2006
+  filename_template: "df_e2006_celltype_{timestamp}.pickle"
+  feat_names_filename_template: "df_e2006_celltype_feat_names_{timestamp}.csv"
+
+db_write:
+  connection:
+    schema: morph
+    schema_name: ageuler_eyewire_ii_morph_v2
+  classifier_table: E2006CellTypeClassifier
+  label_table: E2006CellType
+  classifier_name_prefix: E2006
+  valid_cellclass: false

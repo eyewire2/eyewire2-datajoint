@@ -4,7 +4,8 @@ from abc import abstractmethod
 
 import datajoint as dj
 
-from eyewire2_datajoint.utils import get_data_path, json_annots
+from eyewire2_datajoint.utils import json_annots
+from eyewire2_datajoint.paths import get_data_dir
 
 
 class JsonStateTemplate(dj.Computed):
@@ -16,7 +17,7 @@ class JsonStateTemplate(dj.Computed):
         definition = f"""
         -> self.tab_spreadsheet_cell
         ---
-        json_file : varchar(255)
+        json_file : <filepath@data>
         """
         return definition
 
@@ -36,11 +37,9 @@ class JsonStateTemplate(dj.Computed):
         if not exists in {'accept', 'error', 'skip', 'overwrite'}:
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'accept', 'error', or 'skip'.")
 
-        cell, ew, row, link = (self.tab_spreadsheet_cell & key).fetch1('cell', 'ew', 'row', 'link')
+        cell, ds, row, link = (self.tab_spreadsheet_cell & key).fetch1('cell', 'ds', 'row', 'link')
 
-        location = os.path.join(get_data_path(ew=ew), 'json')
-        if not os.path.isdir(location):
-            raise FileNotFoundError(f"Data path {location} does not exist.")
+        location = get_data_dir(ds=ds, kind='json')
 
         link_parts = link.split('/')
         if len(link_parts) < 2:
@@ -58,9 +57,9 @@ class JsonStateTemplate(dj.Computed):
 
         if os.path.exists(json_path) and exists != 'overwrite':
             if exists == 'error':
-                raise FileExistsError(f"Skeleton file {json_path} already exists.")
+                raise FileExistsError(f"JSON file {json_path} already exists.")
             elif exists == 'skip':
-                print(f"Skipping creation of skeleton for {key} as it already exists.")
+                print(f"Skipping creation of JSON file for {key} as it already exists.")
                 return
             elif exists == 'accept':
                 pass
@@ -81,15 +80,15 @@ class JsonAnnotsTemplate(dj.Computed):
         definition = f"""
         -> self.tab_json_state
         ---
-        n_nucleus : int
-        n_soma : int
-        n_true_end : int
-        n_cant_fix : int
-        n_hits_edge : int
-        n_ais : int
-        ais_x_um = null : float
-        ais_y_um = null : float
-        ais_z_um = null : float
+        n_nucleus : int32
+        n_soma : int32
+        n_true_end : int32
+        n_cant_fix : int32
+        n_hits_edge : int32
+        n_ais : int32
+        ais_x_um = null : float32
+        ais_y_um = null : float32
+        ais_z_um = null : float32
         """
         return definition
 
@@ -106,12 +105,13 @@ class JsonAnnotsTemplate(dj.Computed):
             pass
 
     def make(self, key, verbose: bool = False):
-        json_file = (self.tab_json_state & key).fetch1('json_file')
+        cell = (self.tab_json_state.tab_spreadsheet_cell & key).fetch1('cell')
+        json_file = (self.tab_json_state & key).fetch1('json_file').full_path
         json_state = json_annots.load_json(json_file)
 
-        if not json_annots.cell_in_json(json_state, key['cell']):
+        if not json_annots.cell_in_json(json_state, cell):
             if verbose:
-                print(f'Cell {key["cell"]} not found in JSON segments for key {key}; skipping (likely mismatched link)')
+                print(f'Cell {cell} not found in JSON segments for key {key}; skipping (likely mismatched link)')
             return
 
         row = {**key,

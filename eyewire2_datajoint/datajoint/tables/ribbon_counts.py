@@ -10,8 +10,8 @@ class RibbonCountsTemplate(dj.Manual):
         definition = f"""
         -> self.tab_cell
         --- 
-        ribbon_count : int unsigned  # total number of ribbons
-        ribbon_ipl_count : int unsigned  # number of ribbons in the IPL
+        ribbon_count : int64  # total number of ribbons
+        ribbon_ipl_count : int64  # number of ribbons in the IPL
         """
         return definition
 

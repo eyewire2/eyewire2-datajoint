@@ -8,7 +8,7 @@ from pywarper.warpers import get_xy_profile
 from skeliner.plot import projection
 from scipy.ndimage import gaussian_filter
 
-from eyewire2_datajoint.utils import get_bounds
+from eyewire2_datajoint.utils import get_bounds, load_skel
 
 
 class DensityXYParamsTemplate(dj.Manual):
@@ -17,9 +17,9 @@ class DensityXYParamsTemplate(dj.Manual):
     @property
     def definition(self):
         definition = f"""
-        xy_dens_id : tinyint unsigned
+        xy_dens_id : int8
         ---
-        xy_dens_kws: longblob  # parameters for skeletonization
+        xy_dens_kws: <blob>  # parameters for skeletonization
         """
         return definition
 
@@ -39,11 +39,11 @@ class DensityXYTemplate(dj.Computed):
         -> self.tab_xy_dens_params
         -> self.tab_skel_final
         ---
-        xy_dens : blob  # XY density features
-        xmin : float
-        xmax : float
-        ymin : float
-        ymax : float
+        xy_dens : <blob>  # XY density features
+        xmin : float32
+        xmax : float32
+        ymin : float32
+        ymax : float32
         """
         return definition
 
@@ -57,19 +57,6 @@ class DensityXYTemplate(dj.Computed):
     def tab_skel_final(self):
         pass
 
-    @staticmethod
-    def load_skel(path, target_unit='um', drop_axon=True):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        if drop_axon:
-            skel.node2verts = None
-            sk.post.prune(
-                skel=skel,
-                kind="nodes",
-                nodes=np.where(skel.ntype == 2)[0]
-            )
-        return skel
-
     @property
     def key_source(self):
         try:
@@ -82,12 +69,14 @@ class DensityXYTemplate(dj.Computed):
 
         bin_size = xy_dens_kws.pop('bin_size', 10.)
 
-        ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
-        skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
+        ds, skel_file, swc_file = (self.tab_skel_final & key).fetch1('ds', 'skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
+        skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=True)
 
         margin_bins = xy_dens_kws.pop('margin_bins', 1)
         blur_sigma = xy_dens_kws.pop('blur_sigma', 0)
-        bounds = get_bounds(ew)[:4]
+        bounds = get_bounds(ds)[:4]
 
         xy_dens, xmin, xmax, ymin, ymax = compute_density_xy(
             skel=skel,
@@ -107,10 +96,12 @@ class DensityXYTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
         xy_dens, xmin, xmax, ymin, ymax = (self & key).fetch1('xy_dens', 'xmin', 'xmax', 'ymin', 'ymax')
 
-        skel = self.load_skel(skel_file, target_unit='um', drop_axon=False)
+        skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=False)
         fig, ax = plt.subplots(1, 1, figsize=(6, 6))
         im = ax.imshow(xy_dens.T, extent=(xmin, xmax, ymin, ymax), vmin=0, origin='lower', cmap='viridis')
         plt.colorbar(im, ax=ax)

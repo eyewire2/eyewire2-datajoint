@@ -6,6 +6,8 @@ import skeliner as sk
 from matplotlib import pyplot as plt
 from scipy.spatial import ConvexHull
 
+from eyewire2_datajoint.utils import load_skel
+
 
 class VolumeBoundary:
     """
@@ -304,14 +306,14 @@ class HitsEdgeTemplate(dj.Computed):
         return f"""
         -> self.tab_skel
         ---
-        n_dendrite_tips : int      # Number of dendritic tips (ntype=3)
-        n_hits_boundary : smallint  # Dendritic tips hitting any effective boundary
-        n_hits_zmax : smallint
-        n_hits_zmin : smallint
-        n_hits_xmax : smallint      # Hits near xmax side of per-z convex hull
-        n_hits_xmin : smallint
-        n_hits_ymax : smallint
-        n_hits_ymin : smallint
+        n_dendrite_tips : int32      # Number of dendritic tips (ntype=3)
+        n_hits_boundary : int16  # Dendritic tips hitting any effective boundary
+        n_hits_zmax : int16
+        n_hits_zmin : int16
+        n_hits_xmax : int16      # Hits near xmax side of per-z convex hull
+        n_hits_xmin : int16
+        n_hits_ymax : int16
+        n_hits_ymin : int16
         """
 
     @property
@@ -319,16 +321,10 @@ class HitsEdgeTemplate(dj.Computed):
     def tab_skel(self):
         pass
 
-    @staticmethod
-    def load_skel(path, target_unit='um'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        return skel
-
     @property
     def key_source(self):
         try:
-            return (self.tab_skel & "skel_file IS NOT NULL" & "ew=2").proj()
+            return (self.tab_skel & "swc_file IS NOT NULL AND n_nodes>1").proj()
         except (AttributeError, TypeError):
             pass
 
@@ -352,8 +348,8 @@ class HitsEdgeTemplate(dj.Computed):
         return cls._volume_boundary
 
     def make(self, key):
-        skel_file = (self.tab_skel & key).fetch1('skel_file')
-        skel = self.load_skel(skel_file, target_unit='um')
+        swc_file = (self.tab_skel & key).fetch1('swc_file').full_path
+        skel = load_skel(swc_file, target_unit='um')
         dendrite_tips = get_dendrite_tips(skel)
 
         boundary = self.get_volume_boundary()
@@ -379,9 +375,9 @@ class HitsEdgeTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel & key).fetch1('skel_file')
-        print(skel_file)
-        skel = self.load_skel(skel_file, target_unit='um')
+        swc_file = (self.tab_skel & key).fetch1('swc_file').full_path
+        print(swc_file)
+        skel = load_skel(swc_file, target_unit='um')
 
         dendrite_tips = get_dendrite_tips(skel)
 

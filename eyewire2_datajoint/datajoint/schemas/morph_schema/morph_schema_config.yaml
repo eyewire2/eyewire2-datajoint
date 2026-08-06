@@ -1,0 +1,85 @@
+# Parameters for DataJoint parameter tables (morph schema)
+# Edge arrays are specified as {arange: [start, stop, step]},
+# {linspace: [start, stop, num]}, {log_arange: [start, stop, step]}
+# (log_arange produces np.append(0, 10**np.arange(...))), or explicit lists.
+
+datasets:
+  - ds: 1
+    ds_name: "ew1"
+    ds_description: "Eyewire 1 — mouse retina"
+  - ds: 2
+    ds_name: "ew2"
+    ds_description: "Eyewire 2 — mouse retina, 16x16x40 nm voxel size"
+  - ds: 3
+    ds_name: "e2006"
+    ds_description: "Helmsteader dataset"
+
+skel_params:
+  - skel_kws_id: 0
+    skel_kws:
+      detect_soma: false
+      collapse_soma: false
+      bridge_gaps: false
+      prune_tiny_neurites: false
+      prune_drop_single_node_branches: false
+      soma_init_guess_axis: "z"
+      soma_init_guess_mode: "max"
+
+sac_surfaces:
+  - surface_id: 1
+    ds: 1
+    surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew1/sac-surface/20251016/sac_surface_j1_a16.npz"
+    global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew1/sac-surface/20251016/global_map_j1_a16.npz"
+  - surface_id: 2
+    ds: 2
+    surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20260713/sac_surface_j1_a16.npz"
+    global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20260713/global_map_j1_a16.npz"
+  - surface_id: 3
+    ds: 3
+    surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/sac-surface/20260803/sac_surface_j1_a4.npz"
+    global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/sac-surface/20260803/global_map_j1_a4.npz"
+
+warpers:
+  - surface_id: 1
+    ds: 1
+    warper_id: 1
+    warper_kws: {date: "20251016"}
+  - surface_id: 2
+    ds: 2
+    warper_id: 2
+    warper_kws: {date: "20260713"}
+  - surface_id: 3
+    ds: 3
+    warper_id: 3
+    warper_kws: {date: "20260727"}
+
+density_polar_params:
+  - polar_dens_id: 1
+    r_edges: {arange: [0, 250.1, 10]}
+    t_edges: {linspace: [-3.141592653589793, 3.141592653589793, 17]}
+    z_edges: {arange: [-15.25, 25.001, 0.5]}
+    polar_dens_kws:
+      center: "soma"
+      measure: "length"
+      blur_sigma: 0
+      include_soma: false
+  - polar_dens_id: 2
+    r_edges: {arange: [0, 250.1, 10]}
+    t_edges: {linspace: [-3.141592653589793, 3.141592653589793, 17]}
+    z_edges: {arange: [-15.25, 25.001, 0.5]}
+    polar_dens_kws:
+      center: "soma"
+      measure: "tips"
+      blur_sigma: 0
+      include_soma: false
+
+bulb_profile_params:
+  - polar_dens_id: 100
+    r_edges: {arange: [0, 200.1, 100]}
+    t_edges: {linspace: [-3.141592653589793, 3.141592653589793, 4]}
+    z_edges: {arange: [-15, 25.001, 10]}
+    polar_dens_kws:
+      center: "soma"
+      bulb_measure: "count"
+      blur_sigma: 0
+      include_soma: false

@@ -3,8 +3,7 @@ from abc import abstractmethod
 import datajoint as dj
 import numpy as np
 from matplotlib import pyplot as plt
-from skfda.representation.basis import BSplineBasis
-from skfda import FDataGrid
+from scipy.interpolate import make_lsq_spline
 
 from eyewire2_datajoint.utils import compute_explained_var
 
@@ -19,9 +18,9 @@ class SplineZTemplate(dj.Computed):
         definition = f"""
         -> self.tab_z_dens
         ---
-        z_spline_coef : blob  # parameters of the fitted B-spline
-        z_spline_reconstr : blob  # reconstructed Z density from the B-spline fit
-        z_spline_qi : float  # quality index of the B-spline fit
+        z_spline_coef : <blob>  # parameters of the fitted B-spline
+        z_spline_reconstr : <blob>  # reconstructed Z density from the B-spline fit
+        z_spline_qi : float32  # quality index of the B-spline fit
         """
         return definition
 
@@ -57,7 +56,7 @@ class SplineZTemplate(dj.Computed):
 
         row = dict(
             **key,
-            z_spline_coef=z_spline_coef.coefficients.astype(np.float32).squeeze(),
+            z_spline_coef=z_spline_coef.c.astype(np.float32).squeeze(),
             z_spline_reconstr=z_spline_reconstr.astype(np.float32).squeeze(),
             z_spline_qi=z_spline_qi,
         )
@@ -126,12 +125,14 @@ def fit_spline(z_dens: np.ndarray, order: int, zmin: float, zmax: float, dz: flo
     """
     z_grid = np.linspace(zmin, zmax, z_dens.shape[0])
     knots = create_constrained_bspline_knots(zmin, zmax, dz=dz)
-    basis = BSplineBasis(order=order, knots=knots)
+    k = order - 1  # scipy uses degree, skfda used order (degree+1)
 
-    fd = FDataGrid(data_matrix=z_dens.reshape(1, -1), grid_points=z_grid)
-    z_spline_coef = fd.to_basis(basis)
+    # Build full knot vector with k+1 repeated boundary knots
+    interior = knots[(knots > zmin) & (knots < zmax)]
+    t = np.concatenate([np.repeat(zmin, k + 1), interior, np.repeat(zmax, k + 1)])
 
-    z_spline_reconstr = z_spline_coef(z_grid).squeeze()
+    z_spline_coef = make_lsq_spline(z_grid, z_dens, t, k=k)
+    z_spline_reconstr = z_spline_coef(z_grid)
     z_spline_qi = compute_explained_var(dist=z_dens, dist_fit=z_spline_reconstr)
 
     return z_spline_coef, z_spline_reconstr, z_spline_qi, z_grid

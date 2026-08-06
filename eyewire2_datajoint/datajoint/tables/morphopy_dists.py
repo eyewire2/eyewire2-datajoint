@@ -2,16 +2,15 @@ from abc import abstractmethod
 
 import datajoint as dj
 import numpy as np
-import skeliner as sk
 from matplotlib import pyplot as plt
 from skeliner.plot import projection
 
-from eyewire2_datajoint.utils import load_morph
+from eyewire2_datajoint.utils import load_skel, skel_to_morphopy_tree
 
 
 class MorphoPyDistsTemplate(dj.Computed):
     database = ""
-    _use_dendrites = True  # whether to use dendrites or axons
+    _kind: str = 'dendrites'  # 'dendrites' or 'axon'
     _zlim = None
     _statistics = {
         'branch_order': np.arange(0.5, 200.5 + 0.1, 10),
@@ -30,15 +29,15 @@ class MorphoPyDistsTemplate(dj.Computed):
         definition = f"""
         -> self.tab_skel_final
         ---
-        branch_order : blob
-        strahler_order : blob
-        branch_angle : blob
-        path_angle : blob
-        root_angle : blob
-        thickness : blob
-        segment_length : blob
-        path_length : blob
-        radial_dist : blob
+        branch_order : <blob>
+        strahler_order : <blob>
+        branch_angle : <blob>
+        path_angle : <blob>
+        root_angle : <blob>
+        thickness : <blob>
+        segment_length : <blob>
+        path_length : <blob>
+        radial_dist : <blob>
         """
         return definition
 
@@ -54,20 +53,14 @@ class MorphoPyDistsTemplate(dj.Computed):
         except (AttributeError, TypeError):
             pass
 
-    @staticmethod
-    def load_skel(path, target_unit='um'):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        return skel
-
     def make(self, key, verbose: bool = False):
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        morph = load_morph(skel_file, target_unit='um', zlim=self._zlim, to_morphopy=True, morphopy_soma_center=True)
-
-        if len(morph.get_dendrite_nodes()) < 20 or len(morph.get_branchpoints()) < 1:
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
+        skel = load_skel(skel_file, target_unit='um', zlim=self._zlim)
+        tree = skel_to_morphopy_tree(skel, center='soma', kind=self._kind,
+                                     min_dendrite_nodes=20, min_branchpoints=1)
+        if tree is None:
             return
 
-        tree = morph.get_dendritic_tree() if self._use_dendrites else morph.get_axonal_tree()
         tree_minor = tree.get_topological_minor()
 
         morph_dists = dict()
@@ -80,11 +73,15 @@ class MorphoPyDistsTemplate(dj.Computed):
         self.insert1(row)
 
     def plot1(self, key=None):
+        from matplotlib.patches import Circle
+        
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
-        skel = self.load_skel(skel_file, target_unit='um')
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
+        skel = load_skel(swc_file or skel_file, target_unit='um')
         fig, ax = plt.subplots(1, 1, figsize=(6, 6))
         projection(ax=ax, skel=skel, plane='xy', draw_edges=True, color_by='ntype')
         plt.show()

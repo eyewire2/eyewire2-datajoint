@@ -2,11 +2,11 @@ from abc import abstractmethod
 
 import datajoint as dj
 import numpy as np
-import skeliner as sk
 from matplotlib import pyplot as plt
 from skeliner.plot import projection
 from scipy.ndimage import gaussian_filter
 
+from eyewire2_datajoint.utils import load_skel
 from eyewire2_datajoint.utils.xyz import get_xyz_profile
 
 
@@ -16,9 +16,9 @@ class DensityXYZParamsTemplate(dj.Manual):
     @property
     def definition(self):
         definition = f"""
-        xyz_dens_id : tinyint unsigned
+        xyz_dens_id : tinyint
         ---
-        xyz_dens_kws: longblob  # parameters for skeletonization
+        xyz_dens_kws: <blob>  # parameters for skeletonization
         """
         return definition
 
@@ -38,13 +38,13 @@ class DensityXYZTemplate(dj.Computed):
         -> self.tab_xyz_dens_params
         -> self.tab_skel_final
         ---
-        xyz_dens : blob  # XYZ density features
-        xmin : float
-        xmax : float
-        ymin : float
-        ymax : float
-        zmin : float
-        zmax : float
+        xyz_dens : <blob>  # XYZ density features
+        xmin : float32
+        xmax : float32
+        ymin : float32
+        ymax : float32
+        zmin : float32
+        zmax : float32
         """
         return definition
 
@@ -58,19 +58,6 @@ class DensityXYZTemplate(dj.Computed):
     def tab_skel_final(self):
         pass
 
-    @staticmethod
-    def load_skel(path, target_unit='um', drop_axon=True):
-        skel = sk.io.load_npz(path)
-        skel.convert_unit(target_unit=target_unit)
-        if drop_axon:
-            skel.node2verts = None
-            sk.post.prune(
-                skel=skel,
-                kind="nodes",
-                nodes=np.where(skel.ntype == 2)[0]
-            )
-        return skel
-
     @property
     def key_source(self):
         try:
@@ -81,8 +68,10 @@ class DensityXYZTemplate(dj.Computed):
     def make(self, key, verbose: bool = False):
         xyz_dens_kws = (self.tab_xyz_dens_params & key).fetch1('xyz_dens_kws')
 
-        ew, skel_file = (self.tab_skel_final & key).fetch1('ew', 'skel_file')
-        skel = self.load_skel(skel_file, target_unit='um', drop_axon=True)
+        ds, skel_file, swc_file = (self.tab_skel_final & key).fetch1('ds', 'skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
+        skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=True)
 
         edges = xyz_dens_kws.pop('edges')
         xyz_profile_dict = get_xyz_profile(
@@ -101,11 +90,13 @@ class DensityXYZTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path
+        swc_file = swc_file.full_path if swc_file is not None else None
         xyz_dens, xmin, xmax, ymin, ymax, zmin, zmax = (self & key).fetch1(
             'xyz_dens', 'xmin', 'xmax', 'ymin', 'ymax', 'zmin', 'zmax')
 
-        skel = self.load_skel(skel_file, target_unit='um', drop_axon=False)
+        skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=False)
 
         fig, axs = plt.subplots(1, 2, figsize=(10, 4))
         ax = axs[0]

@@ -1,0 +1,40 @@
+# Export config for morph_schema (all cells).
+# See export_cell_features.py for how each section is used.
+
+connection:
+  schema: morph
+  schema_name: ageuler_eyewire_ii_morph_v2
+
+dataset:
+  ds: 1
+  spsh_ids: [1]
+
+joins:
+  json_annots: true
+  morph_stats: true
+  axon_stats: true
+  convex_hull: true
+  convex_hull_ipl: true
+  sholl: true
+  hits_edge: false
+  layer_name : true
+  ribbon_counts: false
+  bulb_stats: true
+  bulb_profile: true
+  # Reference-classifier predictions only exist for ds=2's morph_schema cells --
+  # see export_cell_features_morph.yaml, the only config that enables these.
+  ew1_celltype: false
+  e2006_celltype: false
+
+density:
+  polar_dens_ids: [1, 2]
+  # polar_dens_id values to also pull PercentilesZmarg for (a subset of polar_dens_ids —
+  # only some density params have z-percentiles computed). Independent of layer_name_polar_dens_ids.
+  z_percentile_polar_dens_ids: [1]
+  # polar_dens_id values to also pull LayerNameZmarg for (only used if joins.layer_name is true).
+  # Independent of z_percentile_polar_dens_ids.
+  layer_name_polar_dens_ids: [1]
+
+output:
+  dir: ew1
+  filename_template: "df_ew1_{timestamp}.pickle"

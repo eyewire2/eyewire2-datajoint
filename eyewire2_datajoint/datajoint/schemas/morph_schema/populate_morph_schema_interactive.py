@@ -1,0 +1,522 @@
+# ---
+# jupyter:
+#   jupytext:
+#     text_representation:
+#       extension: .py
+#       format_name: percent
+#       format_version: '1.3'
+#       jupytext_version: 1.19.4
+#   kernelspec:
+#     display_name: ew2-dj2
+#     language: python
+#     name: ew2-dj2
+# ---
+
+# %% [markdown]
+# # Populate Morph Schema
+# As in `populate_morph_schema.py`, but with more manual control.
+
+# %%
+# %load_ext autoreload
+# %autoreload 2
+
+# %%
+import os
+import datajoint as dj
+import numpy as np
+import seaborn as sns
+from matplotlib import pyplot as plt
+import pandas as pd
+import warnings
+
+from tqdm.notebook import tqdm
+from IPython.display import clear_output
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.morph_schema import *
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import CONFIG, setup
+
+# %%
+morph_schema = setup(create_tables=True)
+
+# %%
+diagram = dj.Diagram(
+    morph_schema,
+)
+diagram
+
+# %%
+# morph_schema.drop()
+
+# %% [markdown]
+# # Datasets
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_dataset
+
+populate_dataset()
+Dataset()
+
+# %% [markdown]
+# # Spreadsheets and Cell Lists
+
+# %%
+Spreadsheet()
+
+# %% [markdown]
+# ## EW2 (ds=2): main CSV spreadsheet
+
+# %%
+MAIN_COL_DICT
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import MAIN_COL_DICT
+
+Spreadsheet().add1(ds=2,
+                   spsh_file='https://docs.google.com/spreadsheets/d/1o4i53h92oyzsBc8jEWKmF8ZnfyXKXtFCTaYSecs8tBk/edit?gid=1213375936#gid=1213375936',
+                   is_file=False, col_dict=MAIN_COL_DICT)
+
+# %%
+# Spreadsheet().sync_gsheet(
+#     ds=2, spsh_id=1, save_dir=EW2_MAIN_DIR, sheet_name="All Cells", confirm_deletions=False, local_browser=False)
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import EW2_MAIN_DIR
+
+files = [f for f in sorted(os.listdir(EW2_MAIN_DIR)) if f.startswith("Eyewire II Proofread Cells Main List - All Cells")]
+latest_spsh = files[-1]
+print(latest_spsh)
+
+# %%
+Spreadsheet().sync_csv(ds=2, spsh_id=1, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
+                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
+
+# %%
+SpreadsheetCell() & "ds=2"
+
+# %%
+fig, ax = plt.subplots(1, 1, figsize=(22, 3))
+sns.countplot(ax=ax, data=(SpreadsheetCell() & "ds=2").to_pandas(), x='celltype')
+ax.tick_params(axis='x', labelrotation=90, labelsize=8)
+plt.show()
+
+# %% [markdown]
+# ## EW1 (ds=1): RGCs only
+
+# %%
+from eyewire2_datajoint.utils import ew1
+
+ew1_rgc_list = [
+    int(cell_id)
+    for key in ew1.ew1_urls
+    for cell_id in ew1.extract_neuron_ids(ew1.ew1_urls[key])
+    if key not in ['OFF-SAC', 'ON-SAC']]
+
+df1_rgc = ew1.get_df_ew1(add_categories=False).reset_index().rename({"ew1_label": "ew1type", "cell_id": "cell"}, axis=1)
+df1_rgc['row'] = df1_rgc['cell']
+df1_rgc['nuc'] = "nan"
+df1_rgc['status'] = 'Complete'
+df1_rgc['cellclass'] = 'RGC'
+
+df1_rgc
+
+# %%
+Spreadsheet().add1(df=df1_rgc, spsh_id=1, ds=1, save_dir="/gpfs01/berens/data/data/Eyewire2/morphologies-ew1/csv/",
+                   col_dict={f"{c}_col": c for c in df1_rgc.columns})
+
+# %%
+Spreadsheet().sync_csv(ds=1, spsh_id=1, csv_path="/gpfs01/berens/data/data/Eyewire2/morphologies-ew1/csv/spreadsheet_1_1_20260701_170258.csv",
+                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell())
+
+# %%
+fig, ax = plt.subplots(1, 1, figsize=(22, 3))
+sns.countplot(ax=ax, data=(SpreadsheetCell() & "ds=1").to_pandas(), x='ew1type')
+ax.tick_params(axis='x', labelrotation=90, labelsize=8)
+plt.show()
+
+# %% [markdown]
+# ## e2006 (ds=3)
+#
+# e2006_mapping.csv (from retinal_neuron_data_collection's
+# export_e2006_skeletons.py) now has one row per skeleton *tracing*: a cell
+# with several redundant tracings repeats its cell_id across several rows,
+# distinguished by skeleton_id ("203" for a singleton, "203_a"/"203_b"/...
+# for several). Cell/SpreadsheetCell need one entry per tracing (so
+# Mesh/Skel can be built per tracing, matching the one-.swc-per-tracing
+# files on disk).
+#
+# `row` (SpreadsheetRow's own varchar PK) just needs to be a stable unique
+# string, and skeleton_id already is one -- so it's used directly, no
+# encoding needed. `cell` is int64 though (everything downstream -- Mesh,
+# Skel -- keys off it), so it can't hold "203_a" directly: each tracing
+# gets a numeric pseudo id instead (eyewire2_datajoint.utils.e2006:
+# cell_id*1000 + suffix_index), which Mesh/Skel decode back to the actual
+# .swc file on disk.
+#
+# IMPORTANT: col_dict is always passed explicitly below, on *every* call,
+# including sync_csv() -- if omitted there, DataJoint falls back to
+# whatever col_dict was stored on the very first add1() call for this
+# (ds, spsh_id), which add1()'s skip_duplicates=True silently never
+# updates on a later call. (This bit us once already: an old stored
+# col_dict pointed row_col/cell_col at the raw 'cell_id' column, which
+# still exists in the new CSV, so it silently ingested un-encoded cell_ids
+# as `cell` instead of erroring -- decode_pseudo_cell_id() then choked on
+# them since they were never actually pseudo-encoded.)
+
+# %%
+from eyewire2_datajoint.utils.e2006 import add_pseudo_cell_id
+
+E2006_RAW_CSV = "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/e2006_mapping.csv"
+E2006_DJ_CSV_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/csv/"
+
+def load_e2006_df():
+    df_e2006 = add_pseudo_cell_id(pd.read_csv(E2006_RAW_CSV))
+    df_e2006["cell_class"] = df_e2006["cell_class"].replace({
+        "glia": "Glia",
+        "GC": "RGC",
+        "PR": "Other",
+        "unclassified": "Other",
+    })
+    df_e2006 = df_e2006.loc[df_e2006["cell_class"].isin(['AC', 'RGC', 'BC'])].copy()
+    return df_e2006
+
+
+# %%
+COL_DICT = {
+    'row_col': 'skeleton_id',
+    'cell_col': 'pseudo_cell_id',
+    'celltype_col': 'cell_type',
+    'cellclass_col': 'cell_class',
+}
+
+df_e2006 = load_e2006_df()
+
+Spreadsheet().add1(ds=3, df=df_e2006, save_dir=E2006_DJ_CSV_DIR, col_dict=COL_DICT)
+
+# %%
+spsh_file, latest_csv = (Spreadsheet() & "ds=3").fetch1('spsh_file', 'latest_csv')
+
+csv_file = latest_csv if latest_csv is not None else spsh_file
+Spreadsheet().sync_csv(ds=3, spsh_id=1, csv_path=spsh_file, col_dict=COL_DICT,
+                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(),  confirm_deletions=True, run_if_name_not_new=True)
+
+# %% [markdown]
+# ## JSON states
+
+# %%
+restriction = "ds=2"
+JsonState().populate(restriction, processes=5, make_kwargs=dict(exists='accept'),
+                     display_progress=True, suppress_errors=True)
+JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
+
+# %% [markdown]
+# ## Lineages
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_supervoxel_lineages
+
+populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-05-08")
+
+# %%
+print('done')
+
+# %%
+# SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
+
+# SupervoxelFromCoord().export_csv()
+
+# SupervoxelFromCoord().sync_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
+
+# SupervoxelFromCoord().export_csv()
+
+# SupervoxelLineage().populate_from_csv(verbose=True)
+
+# SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
+
+# %%
+#SupervoxelLineage().export_csv()
+
+# %% [markdown]
+# # Mesh download
+
+# %%
+Mesh().compress_existing(ds=1, verbose=True, n_workers=20)
+
+# %%
+Mesh().compress_existing(ds=2, verbose=True, n_workers=20)
+
+# %%
+check_corrupted = True
+if check_corrupted:
+    Mesh().remove_corrupted_meshes(ds=2, restriction=Mesh.proj() - Skel.proj(), verbose=True)
+
+# %%
+# Dummy meshes
+Mesh().populate(dict(ds=3), make_kwargs=dict(verbose=False, download_missing=True), processes=10, display_progress=True, suppress_errors=True)
+
+# %%
+# Add already downloaded meshes
+Mesh().populate(make_kwargs=dict(verbose=False, download_missing=False), processes=30, display_progress=True)
+
+# %%
+len(Cell() - Mesh())
+
+# %%
+# Download new meshes
+Mesh().download_batches(verbose=True, batch_size=10)
+
+# %%
+# Download new meshes
+Mesh().populate("ds=3", make_kwargs=dict(verbose=False, download_missing=True), processes=20, display_progress=True, suppress_errors=False)
+
+# %% [markdown]
+# # Raw skeletons
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_skel_params
+
+populate_skel_params()
+
+# %%
+SkelParams()
+
+# %%
+# Skel().update_soma_check()
+
+# %%
+(Skel() & "n_nodes>5000 AND ds=2").plot1();
+
+# %%
+for ds in [3, 2, 1]:
+    print('#'*60, f'\n{ds=}', '\n' + '#'*60)
+    Skel().populate(
+        f"ds={ds}",
+        display_progress=True, suppress_errors=True,
+        make_kwargs=dict(exists='accept', verbose=False, expect_soma=(ds==2)),
+        processes=5)
+
+# %%
+for ds in [3]:
+    (Skel() & f"{ds=} AND n_nodes>100").plot1()
+
+# %% [markdown]
+# # Warpers
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import CONFIG
+
+CONFIG['sac_surfaces']
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_sac_surface_warper
+
+populate_sac_surface_warper()
+
+# %%
+SACSurface()
+
+# %%
+Warper()
+
+# %% [markdown]
+# # Final skeletons
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_skel_final
+
+populate_skel_final()
+
+# %%
+DEBUG = True
+
+for ds in [3]:
+    print('#'*60, f'\n{ds=}', '\n' + '#'*60)
+    SkelFinal().populate(
+        f"ds={ds}",
+        Skel & "n_nodes>10 AND cell=246000",
+        
+        display_progress=True, suppress_errors=False,
+        make_kwargs=dict(exists='overwrite', verbose=False),
+        processes=1 if DEBUG else 5,
+        max_calls=50 if DEBUG else None,
+    )
+
+# %%
+SkelFinal()
+
+# %%
+# (SkelFinal * SkelFinal.Soma() & "cell='720575940537038003'").fetch1()
+
+# %%
+# (Skel & "cell='720575940537038003'").plot1();
+# (SkelFinal & "cell='720575940537038003'").plot1();
+
+# %%
+# (Skel & "cell='720575940538363059'").plot1();
+# (SkelFinal & "cell='720575940538363059'").plot1();
+
+# %%
+(SkelFinal & "ds=3").plot1();
+
+# %%
+(SkelFinal & "cell=246000").plot1();
+
+# %%
+(Skel & "cell=246000").plot1()
+
+# %%
+for cell in (SpreadsheetCell() & "ds=3 AND celltype='H33'").to_arrays('cell'):
+    tab = (SkelFinal() & f"ds=3 AND cell={cell} AND n_nodes>10")
+    if len(tab) > 0:
+        tab.plot1()
+
+# %%
+for post_has_axon in [0, 1]:
+    for post_has_soma in [0, 1]:
+        for ds in [3]:
+            tab = SkelFinal() & f"{ds=} AND n_nodes>50 AND {post_has_soma=} AND {post_has_axon=}"
+            if len(tab) > 0:
+                (tab).plot1()
+
+# %% [markdown]
+# # Radius calibration
+
+# %%
+len(SkelFinalCal())
+
+# %%
+cells = ((SkelFinal - SkelFinalCal.proj()) & "ds=2").to_arrays('cell')
+
+# %%
+len(cells)
+
+# %%
+np.sort(cells)[len(cells)//2]
+
+# %%
+SkelFinal & "cell>720575940560946097"
+
+# %%
+for ds in [2]:
+    print('#'*60, f'\n{ds=}', '\n' + '#'*60)
+    SkelFinalCal().populate(
+        f"ds={ds}",
+        SkelFinal & "n_nodes > 10",
+        display_progress=True, suppress_errors=False,
+        make_kwargs=dict(verbose=False),
+        processes=10,
+    )
+
+# %%
+(SkelFinalCal() & (SkelFinal & "n_nodes>50")).plot1();
+
+# %%
+link = SkelFinalCal().spawn_neuroglancer_link()
+
+# %% [markdown]
+# # Bulbs
+
+# %%
+BulbDetection().populate(
+    SkelFinal & "n_nodes > 10",
+    display_progress=True, suppress_errors=False,
+    make_kwargs=dict(verbose=False),
+    processes=20,
+)
+
+# %%
+BulbDetection()
+
+# %%
+(BulbDetection & "cell='720575940548230344'").plot1();
+
+# %%
+SpreadsheetCell & "celltype='H18'"
+
+# %%
+link = BulbDetection().spawn_neuroglancer_link("cell=720575940565021172")
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_bulb_profiles
+
+populate_bulb_profiles()
+
+# %%
+BulbProfile()
+
+# %%
+(BulbProfile() & "n_bulbs>200").plot1()
+
+# %% [markdown]
+# # Features
+
+# %% [markdown]
+# ## Convex hull
+
+# %%
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", RuntimeWarning)
+    ConvexHullIPL().populate(processes=20, display_progress=True, suppress_errors=True)
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", RuntimeWarning)
+    ConvexHull().populate(processes=20, display_progress=True, suppress_errors=True)
+
+# %%
+(ConvexHull() & "ds=3").plot1()
+
+# %% [markdown]
+# ## Stats
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_morphopy_stats
+
+populate_morphopy_stats()
+
+# %%
+(MorphoPyStat() & "ds=3").plot1()
+
+# %% [markdown]
+# ## Density
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_polar_density
+
+populate_polar_density()
+
+# %%
+DensityPolarParams()
+
+# %%
+DensityPolarMarginals().plot1()
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_z_properties
+
+populate_z_properties()
+
+# %%
+PercentilesZmarg().plot1()
+
+# %% [markdown]
+# ## Sholl
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_sholl
+
+populate_sholl()
+
+# %% [markdown]
+# # Hits edge
+
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_hits_edge
+
+populate_hits_edge()
+
+# %%
+HitsEdge()
+
+# %%

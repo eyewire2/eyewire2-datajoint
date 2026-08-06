@@ -1,4 +1,5 @@
 from .coords import *
+from .e2006 import *
 from .ew1 import *
 from .ew2 import *
 from .gauss import *
@@ -6,7 +7,7 @@ from .io import *
 from .load_cell_ids import *
 from .morphopy import project_to_2d
 from .params import *
-from .paths import *
+from eyewire2_datajoint.paths import *
 from .ribbon import *
 from .sac import *
 from .spreadsheet import *

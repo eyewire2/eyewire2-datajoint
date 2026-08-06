@@ -1,0 +1,114 @@
+# Config for reference_classifier.py — trains an RGC-subtype celltype classifier
+# from the ew1 (ds=1) reference dataset (372 cells, all RGC, all status=Complete)
+# and predicts celltype for ds=2 cells already predicted RGC by CellClassClassifier.
+#
+# ew1 has no cellclass variation (always RGC) and no `celltype`/`celltype_alt`
+# labels at all — the only populated type label is `ew1type` (the original EW1
+# RGC-subtype naming, e.g. "5ti", "2an", "63").
+#
+# Axon reconstructions are ~72% missing in ew1 (dendrite-focused project), so
+# axon_* features are intentionally excluded below.
+
+input:
+  reference:
+    dir: ew1
+  target:
+    dir: all_cells
+
+reference_ds: 1
+target_ds: 2
+
+filters:
+  valid_statuses: ["Complete"]
+  # ew1 is already 100% RGC, but restrict explicitly rather than relying on that.
+  restrict_reference_to_cellclass: [RGC]
+  # ew1 is RGC-only — applying its classifier to a non-RGC ds=2 cell is meaningless,
+  # so only score cells CellClassClassifier already predicted as RGC.
+  restrict_target_to_cellclass: [RGC]
+  restrict_target_to_cellclass_source:
+    connection:
+      schema: morph
+      schema_name: ageuler_eyewire_ii_morph_v2
+    classifier_table: CellClassClassifier
+    label_table: CellClass
+
+features:
+  polar_dens_id: 1
+  rad_basis: {type: bspline, n_basis: 7}
+  z_basis: {type: bspline, n_basis: 22}
+  n_r: 4
+  n_t: 0
+  n_z: 12
+  log_scale_vars:
+    - total_length_1
+    - hull_diameter
+    - hull_perimeter
+    - tips
+    - branch_points
+    - tortuosity_mean
+    - tortuosity_median
+    - tortuosity_std
+    - radius_mean
+    - radius_median
+    - radius_std
+    - radius_q5
+    - radius_q95
+    - median_intermediate_segment_pl
+    - median_terminal_segment_pl
+  add_features:
+    - log_total_length_1
+    - soma_z_um
+    - log_hull_diameter
+    - log_hull_perimeter
+    - log_tips
+    - log_branch_points
+    - log_median_intermediate_segment_pl
+    - log_median_terminal_segment_pl
+    - log_tortuosity_median
+    - branch_angle_median
+    - branch_angle_mean
+    - path_angle_median
+    - path_angle_mean
+    - log_radius_median
+    - log_radius_q5
+    - log_radius_q95
+  clip_range_pc: [-20, 20]
+  clip_range_scalar: [-20, 20]
+  prefix: "EW1emb_"
+
+classifier:
+  target_col: ew1type
+  apply_augmentation: false
+  balance_rare_classes: false
+  augment_ratio: 0.5
+  noise_level: 0.1
+  # NOT "balanced": ew1type has purely-numeric-looking labels ("25", "63", "915", ...),
+  # and sklearn's class_weight="balanced" dict-expansion path does int(label) when
+  # checking dict membership, which desyncs those labels from their own weight entry
+  # and raises "The classes, [...], are not in class_weight". "balanced_subsample"
+  # (with bootstrap=True, always set in train_random_forest) computes weights per
+  # bootstrap sample instead and never hits that code path.
+  class_weight: balanced_subsample
+  random_state: 100
+  max_depth: 8
+  calibrate: true
+  test_size: 0.2
+  val_size: 0.2
+  top_k: 3
+  other_threshold: 0.0
+  ultra_rare_min_count: 3
+  ignore_types_extra: []
+
+output:
+  dir: ref_ew1
+  filename_template: "df_ew1_celltype_{timestamp}.pickle"
+  feat_names_filename_template: "df_ew1_celltype_feat_names_{timestamp}.csv"
+
+db_write:
+  connection:
+    schema: morph
+    schema_name: ageuler_eyewire_ii_morph_v2
+  classifier_table: Ew1CellTypeClassifier
+  label_table: Ew1CellType
+  classifier_name_prefix: EW1
+  valid_cellclass: false

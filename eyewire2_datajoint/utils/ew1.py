@@ -136,6 +136,33 @@ def get_label_palette():
     return palette
 
 
+def export_to_csv(save_path):
+    """
+    Export all EW1 museum cells (RGCs + SACs) to a CSV file.
+
+    Columns: Index, Cell ID, Cell Class, Cell Type, Status, Soma Layer
+    Suitable for use with SpreadsheetRowTemplate via a col_dict mapping.
+    """
+    rows = []
+    for key, url in ew1_urls.items():
+        cellclass = 'AC' if key in ('OFF-SAC', 'ON-SAC') else 'RGC'
+        for cell_id in extract_neuron_ids(url):
+            rows.append({
+                'Cell ID': cell_id,
+                'Cell Class': cellclass,
+                'Cell Type': key,
+                'Status': 'Complete',
+                'Soma Layer': 'GCL',
+            })
+
+    df = pd.DataFrame(rows)
+    df.index = df.index + 1  # 1-based row index
+    df.to_csv(save_path, index=True, index_label='Index')
+    n_rgc = (df['Cell Class'] == 'RGC').sum()
+    n_ac = (df['Cell Class'] == 'AC').sum()
+    print(f"Exported {len(df)} cells to {save_path} ({n_rgc} RGCs, {n_ac} ACs).")
+
+
 def get_df_ew1(add_categories=False, exclude_types=('OFF-SAC', 'ON-SAC')):
     ew1_rgc_labels = {cell_id: key
                       for key, url in ew1_urls.items()

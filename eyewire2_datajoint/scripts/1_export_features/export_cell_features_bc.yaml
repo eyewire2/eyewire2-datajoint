@@ -1,0 +1,40 @@
+# Export config for bc_schema (all bcs).
+# See export_cell_features.py for how each section is used.
+
+connection:
+  schema: bc
+  schema_name: ageuler_eyewire_ii_bc_v2
+
+dataset:
+  ds: 2
+  spsh_ids: [2]
+
+joins:
+  json_annots: false
+  morph_stats: true
+  axon_stats: false
+  convex_hull: true
+  convex_hull_ipl: false
+  sholl: false
+  hits_edge: false
+  layer_name : false
+  ribbon_counts: true
+  bulb_stats: false
+  bulb_profile: false
+  # Reference-classifier predictions only exist for ds=2's morph_schema cells --
+  # see export_cell_features_morph.yaml, the only config that enables these.
+  ew1_celltype: false
+  e2006_celltype: false
+
+density:
+  polar_dens_ids: [1]
+  # polar_dens_id values to also pull PercentilesZmarg for (a subset of polar_dens_ids —
+  # only some density params have z-percentiles computed). Independent of layer_name_polar_dens_ids.
+  z_percentile_polar_dens_ids: [1]
+  # polar_dens_id values to also pull LayerNameZmarg for (only used if joins.layer_name is true).
+  # Independent of z_percentile_polar_dens_ids.
+  layer_name_polar_dens_ids: [1]
+
+output:
+  dir: all_bcs
+  filename_template: "df_all_bcs_{timestamp}.pickle"

@@ -17,11 +17,11 @@ class GaussXYTemplate(dj.Computed):
         definition = f"""
         -> self.tab_xy_dens
         ---
-        xy_gauss_fit : blob 
-        xy_gauss_qi : float  # quality index of the Gaussian fit
-        xy_gauss_area_um2 : float  # area of the Gaussian fit in um^2
-        xy_gauss_diameter_um : float  # diameter of the Gaussian fit in um
-        xy_gauss_log_axis_ratio : float  # log of the axis ratio of the Gaussian fit
+        xy_gauss_fit : <blob>
+        xy_gauss_qi : float32  # quality index of the Gaussian fit
+        xy_gauss_area_um2 : float32  # area of the Gaussian fit in um^2
+        xy_gauss_diameter_um : float32  # diameter of the Gaussian fit in um
+        xy_gauss_log_axis_ratio : float32  # log of the axis ratio of the Gaussian fit
         """
         return definition
 
@@ -73,7 +73,7 @@ class GaussXYTemplate(dj.Computed):
 
         xy_dens, xmin, xmax, ymin, ymax = (self.tab_xy_dens & key).fetch1('xy_dens', 'xmin', 'xmax', 'ymin', 'ymax')
         xy_gauss_fit, xy_gauss_qi = (self & key).fetch1('xy_gauss_fit', 'xy_gauss_qi')
-        skel = sk.io.load_npz((self.tab_skel_final & key).fetch1('skel_file'))
+        skel = sk.io.load_npz((self.tab_skel_final & key).fetch1('skel_file').full_path)
 
         plot_dist2d_comparison(
             skel=skel,

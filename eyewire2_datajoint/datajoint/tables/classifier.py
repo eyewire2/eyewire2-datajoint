@@ -10,11 +10,11 @@ class ClassifierTemplate(dj.Manual):
     @property
     def definition(self):
         definition = f"""
-        classifier_id : tinyint unsigned
+        classifier_id : int8
         ---
         classifier_name: varchar(16)
-        valid_cellclass : blob  # List of valid classes for the classifier
-        time_stamp : timestamp  # Timestamp of when the classifier was added
+        valid_cellclass : <blob>  # List of valid classes for the classifier
+        time_stamp : datetime  # Timestamp of when the classifier was added
         """
         return definition
 
@@ -47,9 +47,9 @@ class LabelsTemplate(dj.Manual):
         label1: varchar(63)  # Most likely label for the cell class
         label2 = NULL: varchar(63)  # Alternative label for the cell class
         label3 = NULL: varchar(63)  # Alternative label for the cell class
-        label1_prob : float  # Probability of label1
-        label2_prob = NULL : float  # Probability of label2
-        label3_prob = NULL : float  # Probability of label3
+        label1_prob : float32  # Probability of label1
+        label2_prob = NULL : float32  # Probability of label2
+        label3_prob = NULL : float32  # Probability of label3
         """
         return definition
 

@@ -1,0 +1,14 @@
+# Fit-SAC-surface config for ds=3 (e2006).
+# See fit_SAC_surface.py for how each key is used.
+
+sac_lists_dir: sac_lists_e2006
+data_root: /gpfs01/berens/data/data/Eyewire2/morphologies-e2006
+# Skeletons here are already .swc, so convert_npz_to_swc stays off.
+skel_dir: /gpfs01/berens/data/data/Eyewire2/morphologies-e2006/skel_source
+convert_npz_to_swc: false
+min_nodes: 10
+bounds: [0, 80, 0, 120]
+grid_spacing: 5.0
+smoothness: 15
+conformal_jump: 1
+n_anchors: 4

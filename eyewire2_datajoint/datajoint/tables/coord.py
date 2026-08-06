@@ -45,12 +45,12 @@ class CellCoordTemplate(dj.Computed):
         -> self.tab_mesh
         -> self.tab_skel
         ---
-        seg_vox_x        : int unsigned
-        seg_vox_y        : int unsigned
-        seg_vox_z        : int unsigned
+        seg_vox_x        : int64
+        seg_vox_y        : int64
+        seg_vox_z        : int64
         super_vox_id     : varchar(18)
-        n_contours       : tinyint unsigned   # contour count at chosen z (1 = clean lumen)
-        candidate_rank   : tinyint unsigned   # 0-indexed rank of first passing candidate
+        n_contours       : int8   # contour count at chosen z (1 = clean lumen)
+        candidate_rank   : int8   # 0-indexed rank of first passing candidate
         """
 
     class Lineage(dj.Part):
@@ -60,7 +60,7 @@ class CellCoordTemplate(dj.Computed):
         ---
         seg_timestamp    : datetime           # when this root ID was created
         """
-        # is_current_root  : tinyint unsigned   # 1 for the root at time of insertion
+        # is_current_root  : bool   # 1 for the root at time of insertion
 
     @property
     @abstractmethod
@@ -123,8 +123,8 @@ class CellCoordTemplate(dj.Computed):
         cell_id = str(key[self._cell_id_field])
 
         # 1. Load mesh and skeleton
-        mesh_file = (self.tab_mesh & key).fetch1('mesh_file')
-        skel_file = (self.tab_skel & key).fetch1('skel_file')
+        mesh_file = (self.tab_mesh & key).fetch1('mesh_file').full_path
+        skel_file = (self.tab_skel & key).fetch1('skel_file').full_path
         mesh = load_mesh(mesh_file)
         skel = self._load_skel(skel_file, target_unit='nm')
 

@@ -1,0 +1,35 @@
+# Update config for morph_schema (all cells).
+# See update_spreadsheet.py for how each section is used.
+
+connection:
+  schema: morph
+  schema_name: ageuler_eyewire_ii_morph_v2
+
+dataset:
+  ds: 2
+  spsh_id: 1
+  # Whether cells in this schema are expected to have a Nuc ID recorded -- controls
+  # whether Step 1's nuc-based matching tier is attempted.
+  expect_nuc: true
+
+spreadsheet:
+  # Subdirectory of morphologies-ew2/csv/, resolved against data.morphologies_root in
+  # config.yaml (optionally overridden by a workspace-level config.yaml -- see
+  # paths.py / spreadsheet.resolve_ew2_main_dir()). Set ew2_main_dir instead to
+  # override with an absolute path directly.
+  main_all_dir: main_all_cells
+  filename_prefix: "Eyewire II Proofread Cells Main List - All Cells"
+  row_col: "Index"
+
+update:
+  clear_missing_predictions: false
+  # Overwrite existing columns directly instead of creating separate "NEW ..."/"CHANGED
+  # ..." columns -- see --inplace in update_spreadsheet.py.
+  inplace: false
+
+# Writes LayerNameZmarg's layer_name/w_l* columns (for this polar_dens_id) into the
+# spreadsheet's "EW auto layer type"/"LN weight" columns. Only meaningful for morph_schema
+# (LayerNameZmarg isn't computed for bc_schema), so omitted from update_all_cells_bc.yaml.
+# Matches export_cell_features_morph.yaml's density.layer_name_polar_dens_ids.
+layer_name:
+  polar_dens_id: 1

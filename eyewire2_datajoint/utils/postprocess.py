@@ -2,18 +2,26 @@ import time
 from copy import deepcopy
 from warnings import warn
 
+import igraph as ig
 import numpy as np
 import skeliner as sk
 import trimesh
 from matplotlib import pyplot as plt
 from pywarper.warpers import warp_nodes, normalize_nodes
+from scipy.spatial import QhullError
 from skeliner import Skeleton
+from skeliner.dataclass import Soma
+
+from eyewire2_datajoint.utils.skel import compute_convex_hull_features
 
 
 def detect_soma_and_connect_skeleton(
         skel: Skeleton,
         mesh: trimesh.Trimesh,
         *,
+        soma_seed_point: np.ndarray | None = None,
+        soma_shift_warn_factor: float = 5.0,
+        soma_seed_reroot_factor: float = 5.0,
         soma_radius_percentile_threshold=99.9,
         soma_radius_distance_factor=4.0,
         soma_min_nodes=3,
@@ -29,6 +37,13 @@ def detect_soma_and_connect_skeleton(
 
     mesh_vertices = np.asarray(mesh.vertices, dtype=np.float64)
     skel.ntype[:] = 3
+
+    # Always run detect_soma() first: it fits the soma from the fattest node(s)
+    # and the surrounding mesh vertices, giving a realistic soma radius. Rerooting
+    # directly to a seed point instead (the old behaviour) bootstrapped the soma
+    # from a single node's cross-section radius, which is far smaller than the true
+    # soma. merge_near_soma_nodes() below is gated by that radius (near/fat tests),
+    # so a too-small seed radius stalls the merge and leaves the soma too small.
     skel = skel.detect_soma(
         soma_radius_percentile_threshold=soma_radius_percentile_threshold,
         soma_radius_distance_factor=soma_radius_distance_factor,
@@ -37,30 +52,153 @@ def detect_soma_and_connect_skeleton(
         verbose=verbose,
     )
 
-    skel = skel.merge_near_soma_nodes(
-        mesh_vertices=mesh_vertices,
-        inside_tol=inside_tol,
-        near_factor=near_factor,
-        fat_factor=fat_factor,
-        verbose=verbose,
-    )
+    if soma_seed_point is not None:
+        # The seed point is a known-good soma location (manual annotation). Use it
+        # to validate detect_soma(): measure how far the detected soma landed from
+        # the annotation, relative to the detected soma radius.
+        seed_point = np.asarray(soma_seed_point, dtype=np.float64)
+        det_center = skel.soma.center
+        det_radius = float(skel.soma.spherical_radius)
+        shift = float(np.linalg.norm(det_center - seed_point))
+        post_info["soma_seed_shift"] = shift
+        post_info["soma_seed_shift_factor"] = shift / det_radius if det_radius > 0 else float("inf")
+
+        if det_radius > 0 and shift > soma_shift_warn_factor * det_radius:
+            warn(
+                f"detected soma is {shift:.1f} away from soma_seed_point "
+                f"({shift / det_radius:.1f}x the detected soma radius of {det_radius:.1f}) "
+                "-- verify soma_seed_point matches this mesh/skeleton before trusting the result.",
+                stacklevel=2,
+            )
+
+        # Only override detect_soma() when it clearly disagrees with the
+        # annotation (wrong node/cluster picked). Reroot to the seed node, but keep
+        # detect_soma()'s radius estimate as the soma bootstrap so the merge loop
+        # still collapses the right nodes instead of stalling on a single node.
+        if det_radius > 0 and shift > soma_seed_reroot_factor * det_radius:
+            seed_node = int(np.argmin(np.linalg.norm(skel.nodes - seed_point, axis=1)))
+            skel = skel.reroot(node_id=seed_node, set_soma_ntype=True, verbose=verbose)
+            # skel.reroot() no-ops (incl. skipping the ntype update) when seed_node
+            # is already node 0. Mark it explicitly so it isn't left as whatever
+            # `skel.ntype[:] = 3` set above.
+            skel.ntype[0] = 1
+            skel.soma = Soma.from_sphere(skel.nodes[0], det_radius, verts=None)
+            post_info["soma_seed_rerooted"] = True
+        else:
+            post_info["soma_seed_rerooted"] = False
+
+    # merge_near_soma_nodes tests neighbors against the *current* soma radius,
+    # which starts out too small for broad/irregular somas (bootstrapped from a
+    # single node's radius). Each merge refits a bigger soma, so repeat until
+    # a pass merges nothing new, instead of leaving real soma nodes stranded
+    # outside the first pass's too-small radius.
+    n_nodes_prev = None
+    while n_nodes_prev != skel.nodes.shape[0]:
+        n_nodes_prev = skel.nodes.shape[0]
+        skel = skel.merge_near_soma_nodes(
+            mesh_vertices=mesh_vertices,
+            inside_tol=inside_tol,
+            near_factor=near_factor,
+            fat_factor=fat_factor,
+            verbose=verbose,
+        )
 
     skel.bridge_gaps(
-        bridge_max_factor=None,  # adaptive heuristic
+        bridge_max_factor=None,
         bridge_recalc_after=None,
-        rebuild_mst=False,  # rebuild happens in the next stage
+        rebuild_mst=False,
         verbose=verbose,
     )
 
-    skel = skel.rebuild_mst(verbose=verbose)
+    if skel.nodes.shape[0] > 1:
+        skel = skel.rebuild_mst(verbose=verbose)
+        skel = skel.prune_neurites(
+            mesh_vertices=mesh_vertices,
+            tip_extent_factor=tip_extent_factor,
+            stem_extent_factor=stem_extent_factor,
+            drop_single_node_branches=True,
+            verbose=verbose,
+        )
 
-    skel = skel.prune_neurites(
-        mesh_vertices=mesh_vertices,
-        tip_extent_factor=tip_extent_factor,
-        stem_extent_factor=stem_extent_factor,
-        drop_single_node_branches=True,
+    return skel, post_info
+
+
+def _soma_radius_to_reconnect(skel: Skeleton) -> float:
+    """Smallest soma radius that brings every disconnected component's nearest
+    node within reach of merge_near_soma_nodes' `near_factor * r_soma` test."""
+    g = ig.Graph(n=len(skel.nodes), edges=[tuple(map(int, e)) for e in skel.edges], directed=False)
+    membership = np.asarray(g.components().membership)
+    soma_cid = membership[0]
+    other_cids = set(membership.tolist()) - {soma_cid}
+    if not other_cids:
+        return float(skel.soma.spherical_radius) or 1.0
+
+    d2c = np.linalg.norm(skel.nodes - np.asarray(skel.soma.center), axis=1)
+    return float(max(d2c[membership == cid].min() for cid in other_cids))
+
+
+def connect_skeleton_without_mesh(
+        skel: Skeleton,
+        *,
+        soma_radius_nm: float | None = None,
+        soma_radius_margin: float = 1.05,
+        near_factor: float = 1.2,
+        fat_factor: float = 0.20,
+        bridge_max_factor: float | None = None,
+        bridge_recalc_after: int | None = None,
+        verbose: bool = False,
+) -> tuple[Skeleton, dict]:
+    """Mesh-free counterpart to detect_soma_and_connect_skeleton(), for a
+    skeleton with no mesh at all (e.g. an externally supplied SWC skeleton).
+
+    An SWC-derived soma is often just a point (radius ~ 0, from a missing or
+    unreliable SWC radius column). merge_near_soma_nodes()'s near/fat test is
+    gated on `near_factor * r_soma`, so a ~0 soma radius means it never
+    triggers -- primary neurites that were traced as separate root branches
+    (not graph-linked to the soma node in the source file) stay disconnected.
+
+    This gives the soma a physically plausible radius first -- `soma_radius_nm`
+    if given, else the largest soma-to-nearest-node gap across all
+    currently-disconnected components (so every one of them is guaranteed to
+    fall inside the merge radius) -- then runs the same merge_near_soma_nodes /
+    bridge_gaps / rebuild_mst sequence the mesh-based pipeline uses, minus
+    detect_soma() and prune_neurites() (which need mesh vertices / node2verts
+    that don't exist here). A no-op if the skeleton is already connected.
+    """
+    post_info = {'ran': False}
+    if skel.check_connectivity():
+        return skel, post_info
+    post_info['ran'] = True
+
+    if soma_radius_nm is None:
+        soma_radius_nm = _soma_radius_to_reconnect(skel) * soma_radius_margin
+    post_info['soma_radius_nm'] = float(soma_radius_nm)
+    skel.soma = Soma.from_sphere(skel.soma.center, soma_radius_nm, verts=None)
+
+    n_nodes_prev = None
+    while n_nodes_prev != skel.nodes.shape[0]:
+        n_nodes_prev = skel.nodes.shape[0]
+        skel = skel.merge_near_soma_nodes(
+            mesh_vertices=None,
+            near_factor=near_factor,
+            fat_factor=fat_factor,
+            verbose=verbose,
+        )
+
+    skel.bridge_gaps(
+        bridge_max_factor=bridge_max_factor,
+        bridge_recalc_after=bridge_recalc_after,
+        rebuild_mst=False,
         verbose=verbose,
     )
+
+    if skel.nodes.shape[0] > 1:
+        skel = skel.rebuild_mst(verbose=verbose)
+
+    post_info['connected'] = bool(skel.check_connectivity())
+    if not post_info['connected']:
+        warn(f"connect_skeleton_without_mesh: skeleton still disconnected after "
+             f"merge+bridge (soma_radius_nm={soma_radius_nm:.1f})", stacklevel=2)
 
     return skel, post_info
 
@@ -132,30 +270,52 @@ def warp_skeleton(
     return skel_norm, post_info
 
 
+def reroot_if_soma_in_ipl(skel: Skeleton, z_min: float = -5.0, z_max: float = 22.0) -> Skeleton:
+    """Reject a soma detection that landed inside the IPL -- real somas never
+    sit there, so this indicates a bad detection (e.g. a truncated mesh).
+    Rerooting to the most-vitread (min-z) leaf gives a better-placed root than
+    keeping the implausible one; the new root is not marked as a soma.
+
+    Assumes `skel` has already been through `warp_skeleton` (z = IPL depth,
+    0 = ON-SAC, 12 = OFF-SAC).
+    """
+    if z_min <= skel.soma.center[2] <= z_max:
+        skel = skel.reroot(axis="z", mode="min", prefer_leaves=True, rebuild_mst=True, verbose=False)
+        skel.ntype[skel.ntype == 1] = 3
+        skel.ntype[0] = -1
+    return skel
+
+
 def postprocess_axon(
         skel: Skeleton,
         *,
-        cellclass: str | None,
         ais_xyz_um: tuple[float, float, float] | None,
         vanishing_point_xy: np.ndarray | None = None,
         drop_proximal_um: float = 150.0,
         max_angle_deg: float = 45.0,
         max_meanz_axon: float = -15,
         max_ais_dist_um: float | None = None,
+        max_ais_dz_um: float | None = None,
+        min_field_diameter_um: float | None = None,
+        max_field_diameter_um: float | None = None,
+        cone_halfangle_deg: float = 40.0,
+        max_axon_cone_crowding: float | None = None,
+        axon_deep_z: float | None = None,
+        min_axon_deep_nodes: int = 10,
+        min_axon_main_path_frac: float | None = None,
+        rescue_isolated_axon: bool = False,
+        min_axon_z_drop_um: float = 5.0,
+        min_rescue_distal_nodes: int = 5,
         max_subtree_eval_um: float = 250.0,
         reset_axon_ntypes: bool = True,
         verbose: bool = False,
         plot: bool = False,
 ):
-    if cellclass is not None:
-        cellclass = cellclass.lower()
-        if not cellclass in ['rgc', 'bc', 'hc', 'ac', 'glia', 'nucleus', 'fragment']:
-            raise ValueError(f"Unknown cellclass: {cellclass}")
     post_info = {}
     if ais_xyz_um is not None:
         post_info['input_ais'] = ais_xyz_um
 
-    detected_axon, ais, status = detect_axon(
+    detected_axon, ais, status, metrics = detect_axon(
         skel=skel,
         ais_xyz_um=ais_xyz_um,
         vanishing_point_xy=vanishing_point_xy,
@@ -163,6 +323,17 @@ def postprocess_axon(
         max_angle_deg=max_angle_deg,
         max_meanz_axon=max_meanz_axon,
         max_ais_dist_um=max_ais_dist_um,
+        max_ais_dz_um=max_ais_dz_um,
+        min_field_diameter_um=min_field_diameter_um,
+        max_field_diameter_um=max_field_diameter_um,
+        cone_halfangle_deg=cone_halfangle_deg,
+        max_axon_cone_crowding=max_axon_cone_crowding,
+        axon_deep_z=axon_deep_z,
+        min_axon_deep_nodes=min_axon_deep_nodes,
+        min_axon_main_path_frac=min_axon_main_path_frac,
+        rescue_isolated_axon=rescue_isolated_axon,
+        min_axon_z_drop_um=min_axon_z_drop_um,
+        min_rescue_distal_nodes=min_rescue_distal_nodes,
         max_subtree_eval_um=max_subtree_eval_um,
         reset_axon_ntypes=reset_axon_ntypes,
         plot_edgecases=plot,
@@ -172,6 +343,7 @@ def postprocess_axon(
     post_info['detected_axon'] = detected_axon
     post_info['detected_axon_status'] = status
     post_info['detected_axon_ais'] = ais
+    post_info.update(metrics)
 
     return skel, post_info
 
@@ -650,6 +822,174 @@ def find_deepest_subtree(
                 plot_edgecases=plot_edgecases)
 
 
+def _dendritic_field_diameter_um(
+        skel: Skeleton,
+        exclude_node_idx: np.ndarray | list[int],
+) -> tuple[float, int, bool]:
+    """XY convex-hull equivalent-circle diameter (µm) of the dendritic field.
+
+    The soma node(s) (ntype==1) and the given node indices (the candidate
+    axon subtree(s)) are excluded, so the diameter reflects the dendritic
+    arbor only. Returns (diameter_um, n_points, degenerate); diameter is 0.0
+    when fewer than 3 points remain or the hull is degenerate (collinear)."""
+    keep = np.ones(len(skel.nodes), dtype=bool)
+    keep[skel.ntype == 1] = False
+    exclude_node_idx = np.asarray(exclude_node_idx, dtype=int)
+    if exclude_node_idx.size:
+        keep[exclude_node_idx] = False
+
+    pts = skel.nodes[keep, :2]
+    n_points = int(pts.shape[0])
+    if n_points < 3:
+        return 0.0, n_points, False
+    try:
+        hull = compute_convex_hull_features(pts)
+    except QhullError:
+        return 0.0, n_points, True
+    return float(hull['hull_diameter']), n_points, False
+
+
+def _cone_crowding_fraction(
+        skel: Skeleton,
+        soma_xyz: np.ndarray,
+        axon_node_idx: np.ndarray | list[int],
+        *,
+        drop_proximal_um: float,
+        cone_halfangle_deg: float,
+        min_axon_z_drop_um: float,
+        crowd_min_dist_um: float = 20.0,
+) -> tuple[float, np.ndarray, int, int]:
+    """Fraction of the dendritic arbor that shares the candidate axon's path: same
+    XY heading from the soma AND descending like the axon. A low value means the
+    axon heads off on its own (isolated, like an RGC axon diving toward the optic
+    nerve while dendrites spread outward in-plane); a high value means many
+    neurites go the same way and depth (bushy AC clutter).
+
+    The direction test is in XY only, with a separate depth test, because the
+    warped space is anisotropic (z is in IPL units, xy in µm): a full 3D cone
+    around a shallow-pitched axon would wrongly count in-plane dendrites that merely
+    share its XY heading. `min_axon_z_drop_um` defines "descending" (z at least this
+    far below the soma). The axon's XY heading is taken from its nodes beyond
+    `drop_proximal_um`; dendrite nodes within `crowd_min_dist_um` of the soma are
+    ignored (noisy direction / soma blob). Returns
+    (crowding, axon_xy_dir, n_dend_crowding, n_dend_total); crowding is 0.0 when
+    there are no dendrite nodes to compare against."""
+    axon_node_idx = np.asarray(axon_node_idx, dtype=int)
+    soma_z = float(soma_xyz[2])
+
+    # axon XY heading: soma -> mean of the candidate's distal nodes (XY only)
+    axon_pts = skel.nodes[axon_node_idx]
+    axon_far = np.linalg.norm(axon_pts - soma_xyz, axis=1) > drop_proximal_um
+    ref_pts = axon_pts[axon_far] if np.any(axon_far) else axon_pts
+    axon_dir = ref_pts[:, :2].mean(axis=0) - soma_xyz[:2]
+    norm = float(np.linalg.norm(axon_dir))
+    if norm < 1e-9:
+        return 0.0, np.zeros(2), 0, 0
+    axon_dir = axon_dir / norm
+
+    # dendrite nodes: everything except soma and the candidate, beyond a small radius
+    keep = np.ones(len(skel.nodes), dtype=bool)
+    keep[skel.ntype == 1] = False
+    if axon_node_idx.size:
+        keep[axon_node_idx] = False
+    dend = skel.nodes[keep]
+    dend = dend[np.linalg.norm(dend - soma_xyz, axis=1) > crowd_min_dist_um]
+    n_total = int(dend.shape[0])
+    if n_total == 0:
+        return 0.0, axon_dir, 0, 0
+
+    dend_xy = dend[:, :2] - soma_xyz[:2]
+    dend_xy_dir = dend_xy / np.linalg.norm(dend_xy, axis=1, keepdims=True)
+    in_cone = (dend_xy_dir @ axon_dir) >= np.cos(np.radians(cone_halfangle_deg))
+    descending = dend[:, 2] <= soma_z - min_axon_z_drop_um
+    n_crowd = int((in_cone & descending).sum())
+    return n_crowd / n_total, axon_dir, n_crowd, n_total
+
+
+def _isolated_primary_neurite_candidates(
+        skel: Skeleton,
+        soma_xyz: np.ndarray,
+        *,
+        drop_proximal_um: float,
+        vanishing_point_xy: np.ndarray | None,
+        max_angle_deg: float,
+        min_axon_z_drop_um: float,
+        min_distal_nodes: int,
+) -> list[tuple[list[int], int]]:
+    """Rescue generator for short/shallow axons that the deep-z branchpoint walk
+    misses. Enumerates the primary neurites hanging directly off the soma (node 0)
+    and keeps those that (a) descend below the soma by at least `min_axon_z_drop_um`
+    and (b) point toward the vanishing point (when provided). Isolation is not
+    tested here -- that is the caller's cone-crowding gate.
+
+    Returns (axon_nodes, ais_node) candidates, where ais_node is the soma neighbour."""
+    soma_z = float(soma_xyz[2])
+    candidates: list[tuple[list[int], int]] = []
+    for nb in skel.neighbors(0):
+        nodes_arr = np.asarray(skel.extract_neurites(root=int(nb)), dtype=int)
+        dist = np.linalg.norm(skel.nodes[nodes_arr] - soma_xyz, axis=1)
+        distal = nodes_arr[dist > drop_proximal_um]
+        if distal.size < min_distal_nodes:
+            continue
+        # must descend below the soma (axons head vitread toward the fibre layer)
+        if float(skel.nodes[distal, 2].mean()) > soma_z - min_axon_z_drop_um:
+            continue
+        # must point toward the vanishing point, if one is provided
+        if vanishing_point_xy is not None:
+            angle = _angle_to_vanishing_point_deg(
+                subtree_xy=skel.nodes[distal, :2],
+                ais_xy=soma_xyz[:2],
+                vanishing_point_xy=np.asarray(vanishing_point_xy, dtype=float),
+                drop_proximal_um=drop_proximal_um,
+            )
+            if angle is not None and angle > max_angle_deg:
+                continue
+        candidates.append((list(nodes_arr), int(nb)))
+    return candidates
+
+
+def _axon_shape_stats(
+        skel: Skeleton,
+        axon_node_idx: np.ndarray | list[int],
+        ais_node: int,
+        *,
+        axon_deep_z: float,
+) -> tuple[int, float]:
+    """Shape descriptors for a candidate axon subtree.
+
+    - ``n_deep``: number of candidate nodes below ``axon_deep_z``. Real axons
+      eventually reach genuine axon depth even if they start shallow / point the
+      wrong way near the soma; dendritic false positives never get that deep.
+    - ``main_path_frac``: length of the longest AIS->tip path over the candidate's
+      total path length. A real axon is dominated by a single neurite (~1.0, with
+      only small collaterals); a heavily-branching dendritic tree is well below 1.
+
+    Returns ``(n_deep, main_path_frac)``; ``main_path_frac`` is 1.0 for a
+    single-node or zero-length candidate."""
+    axon_node_idx = np.asarray(axon_node_idx, dtype=int)
+    n_deep = int((skel.nodes[axon_node_idx, 2] < axon_deep_z).sum())
+
+    node_set = {int(i) for i in axon_node_idx}
+    ids = sorted(node_set)
+    remap = {n: i for i, n in enumerate(ids)}
+    edges, weights = [], []
+    for a, b in skel.edges:
+        a, b = int(a), int(b)
+        if a in node_set and b in node_set:
+            edges.append((remap[a], remap[b]))
+            weights.append(float(np.linalg.norm(skel.nodes[a] - skel.nodes[b])))
+
+    total_len = float(sum(weights))
+    if total_len <= 0.0 or int(ais_node) not in remap:
+        return n_deep, 1.0
+
+    g = ig.Graph(n=len(ids), edges=edges)
+    g.es['weight'] = weights
+    dists = np.asarray(g.distances(source=remap[int(ais_node)], weights='weight')[0], dtype=float)
+    dists[~np.isfinite(dists)] = 0.0
+    return n_deep, float(dists.max()) / total_len
+
+
 def detect_axon(
         skel: Skeleton,
         *,
@@ -660,13 +1000,28 @@ def detect_axon(
         drop_proximal_um: float = 200.0,
         max_angle_deg: float = 45.0,
         max_ais_dist_um: float | None = None,
+        max_ais_dz_um: float | None = None,
+        min_field_diameter_um: float | None = None,
+        max_field_diameter_um: float | None = None,
+        cone_halfangle_deg: float = 40.0,
+        max_axon_cone_crowding: float | None = None,
+        axon_deep_z: float | None = None,
+        min_axon_deep_nodes: int = 10,
+        min_axon_main_path_frac: float | None = None,
+        rescue_isolated_axon: bool = False,
+        min_axon_z_drop_um: float = 5.0,
+        min_rescue_distal_nodes: int = 5,
         max_subtree_eval_um: float = 250.0,
         reset_axon_ntypes: bool = True,
         verbose: bool = False,
         plot_normal_outcomes: bool = False,
         plot_edgecases: bool = False,
-) -> tuple[bool, list, str]:
+) -> tuple[bool, list, str, dict]:
     """Detect axon in the skeleton and set the types of the axon nodes accordingly.
+
+    Returns ``(detected_axon, ais, status, metrics)``. ``metrics`` is a flat dict
+    of measured quantities (field diameter, AIS distances, ...) recorded on every
+    path so thresholds can be calibrated from population distributions.
 
     `vanishing_point_xy`, `drop_proximal_um`, and `max_angle_deg` together
     define an optional direction filter: candidate axon subtrees whose distal
@@ -674,10 +1029,58 @@ def detect_axon(
     vanishing point by more than `max_angle_deg` are rejected as false
     positives.  Pass `vanishing_point_xy=None` to disable the filter.
 
-    `max_ais_dist_um`: if set, any detected AIS node further than this distance
-    (µm, Euclidean) from the soma center is rejected.  For multiple axons, each
-    AIS is checked individually and out-of-range ones are dropped; if all are
-    dropped the detection is treated as failed."""
+    RGC-specific gates (each disabled when its threshold is None):
+    - `max_ais_dist_um`: reject a candidate whose AIS is further than this
+      (µm, Euclidean) from the soma center.
+    - `max_ais_dz_um`: reject a candidate whose AIS z differs from the soma z by
+      more than this (µm). Axons originate near the soma, especially in z.
+    - `min_field_diameter_um` / `max_field_diameter_um`: only keep axons when the
+      XY dendritic-field diameter (convex-hull equivalent circle, EXCLUDING the
+      candidate axon nodes and soma) lies within this band. Below the band the
+      cell is too small to be an RGC (AC/BC/glia); above it, it is a wide-field
+      AC. The band is measured after AIS filtering so AIS-rejected subtrees count
+      as dendrites.
+    - `max_axon_cone_crowding` (+ `cone_halfangle_deg`): isolation gate. Reject a
+      candidate when too much of the dendritic arbor shares its direction from the
+      soma (see `_cone_crowding_fraction`). An RGC axon heads off on its own
+      (crowding ~0); a bushy AC's low-z neurite sits in a crowd (high crowding).
+    - `axon_deep_z` (+ `min_axon_deep_nodes`): depth gate. `max_meanz_axon` lets an
+      axon start shallow, but a real axon must *eventually* reach genuine depth, so
+      require at least `min_axon_deep_nodes` candidate nodes below `axon_deep_z`.
+    - `min_axon_main_path_frac`: branchiness gate. A real axon is dominated by a
+      single neurite (longest-path length is ~all of its length, with only small
+      collaterals); reject candidates whose main-path fraction is below this, i.e.
+      heavily-branching dendritic trees.
+
+    Short/shallow axon rescue (`rescue_isolated_axon`): when the deep-z branchpoint
+    walk finds nothing, primary neurites off the soma that descend by at least
+    `min_axon_z_drop_um` (and point toward the vanishing point) are proposed as
+    candidates and then subjected to the same AIS / isolation / field gates. This
+    catches clearly-isolated short axons that never reach `max_meanz_axon`.
+
+    When several candidates survive every gate, the single most isolated (lowest
+    crowding) is chosen -- RGCs have one axon; polyaxonal-AC multi-axon output is
+    intentionally not produced."""
+
+    metrics = {
+        'field_diameter_um': None,
+        'field_n_points': None,
+        'field_degenerate': False,
+        'ais_dist_um': None,
+        'ais_dz_um': None,
+        'axon_cone_crowding': None,
+        'axon_cone_crowding_all': None,
+        'n_dend_in_cone': None,
+        'n_dend_total': None,
+        'axon_n_deep_nodes': None,
+        'axon_n_deep_nodes_all': None,
+        'axon_main_path_frac': None,
+        'axon_main_path_frac_all': None,
+        'axon_rescued': False,
+        'n_candidates_pre_ais_gate': 0,
+        'n_candidates_post_ais_gate': 0,
+        'axon_reject_reason': None,
+    }
 
     if ais_xyz_um is not None:
         raise NotImplementedError("Manual annotation of AIS not implemented yet.")
@@ -685,15 +1088,22 @@ def detect_axon(
     if len(skel.nodes) < 20:
         if verbose:
             warn('Aborting axon detection: Skeleton has too few nodes.')
-        detected_axon = False
-        return detected_axon, [], "ERR1"
+        metrics['axon_reject_reason'] = 'too few nodes'
+        return False, [], "ERR1", metrics
+
+    if 1 not in skel.ntype:
+        if verbose:
+            warn('Aborting axon detection: Skeleton has no soma node.')
+        metrics['axon_reject_reason'] = 'no soma'
+        return False, [], "ERR2", metrics
 
     if reset_axon_ntypes:
         dendrite_type = 3 if np.any(skel.ntype == 3) else 0
         sk.post.set_ntype(skel, node_ids=np.where(skel.ntype == 2)[0], code=dendrite_type)
 
     soma_xyz = np.array(skel.soma.center)
-    
+    soma_z = float(soma_xyz[2])
+
     branchpoints, dists_soma_to_branchpoints = order_branchpoints(skel)
     axon, ais, status = find_deepest_subtree(
         skel=skel,
@@ -709,36 +1119,176 @@ def detect_axon(
         plot_normal_outcomes=plot_normal_outcomes,
         plot_edgecases=plot_edgecases)
 
-    if status == 'No axon found':
-        detected_axon = False
-    elif status == 'Axon found':
-        if max_ais_dist_um is not None:
-            ais_dist = float(np.linalg.norm(skel.nodes[ais] - soma_xyz))
-            if ais_dist > max_ais_dist_um:
-                if verbose:
-                    warn(f'Rejecting axon: AIS distance {ais_dist:.1f} µm exceeds max_ais_dist_um={max_ais_dist_um}.')
-                return False, [], 'AIS too far from soma'
-        sk.post.set_ntype(skel, root=ais, code=2)
-        detected_axon = True
+    # Normalize single/multiple results into one list of (axon_nodes, ais) candidates.
+    if status == 'Axon found':
+        candidates = [(list(axon), int(ais))]
     elif status == 'Multiple axons found':
-        if max_ais_dist_um is not None:
-            valid = [(a, r) for a, r in zip(axon, ais)
-                     if np.linalg.norm(skel.nodes[r] - soma_xyz) <= max_ais_dist_um]
-            if not valid:
-                if verbose:
-                    warn('Rejecting all axons: all AIS nodes exceed max_ais_dist_um.')
-                return False, [], 'AIS too far from soma'
-            axon, ais = map(list, zip(*valid))
-            status = 'Axon found' if len(ais) == 1 else status
-        for single_ais in ais:
-            sk.post.set_ntype(skel, root=single_ais, code=2)
-        detected_axon = True
-    elif status == 'INL cell?':
-        detected_axon = False
-    else:
-        detected_axon = False
+        candidates = [(list(a), int(r)) for a, r in zip(axon, ais)]
+    else:  # 'No Axon found', 'INL cell?', or anything unexpected
+        candidates = []
 
-    return detected_axon, ais, status
+    # --- Rescue: if the deep-z walk found nothing, look for a short/shallow but
+    # clearly isolated axon among the primary neurites off the soma.
+    rescued = False
+    if not candidates and rescue_isolated_axon:
+        candidates = _isolated_primary_neurite_candidates(
+            skel,
+            soma_xyz,
+            drop_proximal_um=drop_proximal_um,
+            vanishing_point_xy=vanishing_point_xy,
+            max_angle_deg=max_angle_deg,
+            min_axon_z_drop_um=min_axon_z_drop_um,
+            min_distal_nodes=min_rescue_distal_nodes,
+        )
+        rescued = len(candidates) > 0
+
+    if not candidates:
+        metrics['axon_reject_reason'] = 'no candidate'
+        return False, [], status, metrics
+
+    metrics['n_candidates_pre_ais_gate'] = len(candidates)
+
+    # --- AIS gates (per candidate): Euclidean distance and z-difference to soma.
+    ais_dxys = [float(np.linalg.norm(skel.nodes[r, :2] - soma_xyz[:2])) for _, r in candidates]
+    ais_dzs = [abs(float(skel.nodes[r][2]) - soma_z) for _, r in candidates]
+    metrics['ais_dist_um'] = ais_dxys[0] if len(ais_dxys) == 1 else ais_dxys
+    metrics['ais_dz_um'] = ais_dzs[0] if len(ais_dzs) == 1 else ais_dzs
+
+    survivors = [
+        (a, r) for (a, r), d, dz in zip(candidates, ais_dxys, ais_dzs)
+        if (max_ais_dist_um is None or d <= max_ais_dist_um)
+        and (max_ais_dz_um is None or dz <= max_ais_dz_um)
+    ]
+    metrics['n_candidates_post_ais_gate'] = len(survivors)
+
+    if not survivors:
+        if verbose:
+            warn('Rejecting axon(s): AIS gate (distance/z) failed for all candidates.')
+        metrics['axon_reject_reason'] = 'AIS gate'
+        return False, [], 'AIS too far from soma', metrics
+
+    # --- Axon-shape gates: a real axon must eventually reach genuine depth (even if
+    # it starts shallow) AND be dominated by a single neurite -- not a
+    # heavily-branching dendritic tree that merely dips low and points the right way.
+    shapes = [
+        _axon_shape_stats(
+            skel, np.asarray(a, dtype=int), r,
+            axon_deep_z=(axon_deep_z if axon_deep_z is not None else -np.inf),
+        )
+        for a, r in survivors
+    ]
+    metrics['axon_n_deep_nodes_all'] = [nd for nd, _ in shapes]
+    metrics['axon_main_path_frac_all'] = [mf for _, mf in shapes]
+
+    kept = [
+        (sr, sh) for sr, sh in zip(survivors, shapes)
+        if (axon_deep_z is None or sh[0] >= min_axon_deep_nodes)
+        and (min_axon_main_path_frac is None or sh[1] >= min_axon_main_path_frac)
+    ]
+    if not kept:
+        best_deep = max(nd for nd, _ in shapes)
+        best_frac = max(mf for _, mf in shapes)
+        metrics['axon_n_deep_nodes'] = best_deep
+        metrics['axon_main_path_frac'] = best_frac
+        if axon_deep_z is not None and best_deep < min_axon_deep_nodes:
+            reason, status_txt = 'too shallow', 'Axon too shallow'
+        else:
+            reason, status_txt = 'too branchy', 'Axon too branchy'
+        if verbose:
+            warn(f'Rejecting axon(s): {reason} '
+                 f'(deep_nodes={best_deep}, main_path_frac={best_frac:.2f}).')
+        metrics['axon_reject_reason'] = reason
+        return False, [], status_txt, metrics
+    survivors = [sr for sr, _ in kept]
+    shapes = [sh for _, sh in kept]
+
+    # --- Isolation gate: how much of the dendritic arbor shares each candidate's
+    # direction from the soma. A lone RGC axon has near-zero crowding; a bushy AC's
+    # low-z neurite sits in a crowd. This is what rejects the MF-AC false positives.
+    crowdings = [
+        _cone_crowding_fraction(
+            skel, soma_xyz, np.asarray(a, dtype=int),
+            drop_proximal_um=drop_proximal_um,
+            cone_halfangle_deg=cone_halfangle_deg,
+            min_axon_z_drop_um=min_axon_z_drop_um,
+        )
+        for a, _ in survivors
+    ]
+    metrics['axon_cone_crowding_all'] = [c for c, _, _, _ in crowdings]
+
+    if max_axon_cone_crowding is not None:
+        kept = [
+            (sr, cr, sh) for sr, cr, sh in zip(survivors, crowdings, shapes)
+            if cr[0] <= max_axon_cone_crowding
+        ]
+        if not kept:
+            metrics['axon_cone_crowding'] = min(c for c, _, _, _ in crowdings)
+            if verbose:
+                warn(f'Rejecting axon(s): not isolated (min crowding '
+                     f'{metrics["axon_cone_crowding"]:.2f} > {max_axon_cone_crowding}).')
+            metrics['axon_reject_reason'] = 'not isolated'
+            return False, [], 'Axon not isolated', metrics
+        survivors = [sr for sr, _, _ in kept]
+        crowdings = [cr for _, cr, _ in kept]
+        shapes = [sh for _, _, sh in kept]
+
+    # --- Select the single most isolated candidate (RGCs have one axon).
+    best = int(np.argmin([c for c, _, _, _ in crowdings]))
+    survivors = [survivors[best]]
+    sel_crowding, _, sel_in, sel_total = crowdings[best]
+    metrics['axon_cone_crowding'] = sel_crowding
+    metrics['n_dend_in_cone'] = sel_in
+    metrics['n_dend_total'] = sel_total
+    metrics['axon_n_deep_nodes'] = shapes[best][0]
+    metrics['axon_main_path_frac'] = shapes[best][1]
+    metrics['axon_rescued'] = rescued
+
+    # --- Field-size gate: measure the XY dendritic field EXCLUDING the selected
+    # axon + soma, so wide-field ACs (too large) and small ACs/BCs/glia (too small)
+    # are vetoed even after passing the z / direction / isolation tests.
+    exclude = np.asarray(survivors[0][0], dtype=int)
+    field_diameter, field_n, field_degenerate = _dendritic_field_diameter_um(skel, exclude)
+    metrics['field_diameter_um'] = field_diameter
+    metrics['field_n_points'] = field_n
+    metrics['field_degenerate'] = field_degenerate
+
+    in_band = (
+        (min_field_diameter_um is None or field_diameter >= min_field_diameter_um)
+        and (max_field_diameter_um is None or field_diameter <= max_field_diameter_um)
+    )
+    if not in_band:
+        if verbose:
+            warn(f'Rejecting axon(s): dendritic field diameter {field_diameter:.1f} µm '
+                 f'outside RGC band [{min_field_diameter_um}, {max_field_diameter_um}].')
+        metrics['axon_reject_reason'] = 'field size'
+        return False, [], 'Field size out of RGC band', metrics
+
+    # --- Label the selected axon.
+    ais_node = survivors[0][1]
+    sk.post.set_ntype(skel, root=ais_node, code=2)
+    return True, [ais_node], 'Axon found', metrics
+
+
+def apply_manual_axon(skel, *, has_axon: bool, ais_um_list=None) -> list[int]:
+    """Relabel a skeleton's axon(s) from a manual annotation, in place.
+
+    Resets any existing axon (ntype 2 -> dendrite). If ``has_axon`` and
+    ``ais_um_list`` is given, labels the subtree rooted at the node nearest each
+    point in ``ais_um_list`` (xyz in the skeleton's current units) as axon (ntype
+    2) -- most cells have one entry, but a polyaxonal/two-axon RGC can have more.
+    Returns the chosen AIS node indices (possibly empty).
+    """
+    axon_idx = np.where(skel.ntype == 2)[0]
+    if axon_idx.size:
+        dendrite_type = 3 if np.any(skel.ntype == 3) else 0
+        sk.post.set_ntype(skel, node_ids=axon_idx, code=dendrite_type)
+    ais_nodes = []
+    if has_axon and ais_um_list:
+        for ais_um in ais_um_list:
+            ais_node = int(np.argmin(np.linalg.norm(skel.nodes - np.asarray(ais_um, dtype=float), axis=1)))
+            sk.post.set_ntype(skel, root=ais_node, code=2)
+            ais_nodes.append(ais_node)
+    return ais_nodes
 
 
 def calibrate_radii(skel, mesh, verbose: bool = False):
@@ -756,36 +1306,108 @@ def calibrate_radii(skel, mesh, verbose: bool = False):
         rays_thresh_outer=0.2,
     )
 
-def reroot_cellclass_based(skel, cellclass):
-    soma_layer_plausible = (skel.soma.center[2] > 12) or (skel.soma.center[2] < 0)
-    if cellclass is not None:
-        if cellclass.lower() in ['bc']:
-            soma_layer_plausible = skel.soma.center[2] > 20
-        elif cellclass.lower() in ['hc']:
-            soma_layer_plausible = skel.soma.center[2] > 30
-        elif cellclass.lower() in ['rgc', 'ac']:
-            soma_layer_plausible = (skel.soma.center[2] > 20) or (skel.soma.center[2] < -5)
-
-    post_has_soma = (
-            (1 in skel.ntype)  # Has soma type
-            & soma_layer_plausible  # Soma is in nucleus layer
-            & (len(skel.node2verts[0]) > 10)  # Soma has a minimum number of mesh vertices
-            & (skel.soma.equiv_radius > 1.7)  # Soma has a minimum size
-    )
-
-    if not post_has_soma:  # If soma is not present, set soma to max z-value
-        old_root_pos = skel.soma.center.copy()
-        skel = skel.reroot(
-            axis="z", mode="max", prefer_leaves=True, rebuild_mst=True, verbose=False)
-        skel.ntype[skel.ntype == 1] = 3
-        skel.ntype[0] = -1
-        new_root_pos = skel.soma.center.copy()
-
-        if 'postprocessing' not in skel.extra:
-            skel.extra['postprocessing'] = {}
-
-        skel.extra['postprocessing']['rerooted_no_soma'] = True
-        skel.extra['postprocessing']['rerooted_no_soma_old_root_pos'] = old_root_pos
-        skel.extra['postprocessing']['rerooted_no_soma_new_root_pos'] = new_root_pos
-
+def reanchor_soma(
+    skel,
+    soma_seed_point,
+    *,
+    verbose: bool = True,
+):
+    """Reroot skel to the node closest to soma_seed_point."""
+    seed_point = np.asarray(soma_seed_point, dtype=np.float64)
+    seed_node = int(np.argmin(np.linalg.norm(skel.nodes - seed_point, axis=1)))
+    skel = skel.reroot(node_id=seed_node, set_soma_ntype=True, verbose=verbose)
     return skel
+
+
+def finalize_skel(
+        skel: Skeleton,
+        mesh: trimesh.Trimesh,
+        *,
+        global_map: dict,
+        soma_seed_point_nm: np.ndarray | None = None,
+        soma_ipl_exclusion_zbounds: tuple[float, float] | None = None,
+        vanishing_point_xy: np.ndarray | None = None,
+        drop_proximal_um: float = 150.0,
+        max_angle_deg: float = 45.0,
+        max_meanz_axon: float = -15,
+        max_ais_dist_um: float | None = None,
+        max_ais_dz_um: float | None = None,
+        min_field_diameter_um: float | None = None,
+        max_field_diameter_um: float | None = None,
+        cone_halfangle_deg: float = 40.0,
+        max_axon_cone_crowding: float | None = None,
+        axon_deep_z: float | None = None,
+        min_axon_deep_nodes: int = 10,
+        min_axon_main_path_frac: float | None = None,
+        rescue_isolated_axon: bool = False,
+        min_axon_z_drop_um: float = 5.0,
+        min_rescue_distal_nodes: int = 5,
+        max_subtree_eval_um: float = 250.0,
+        run_stage_soma: bool = True,
+        run_stage_warp: bool = True,
+        run_stage_axon: bool = True,
+        verbose: bool = False,
+) -> tuple[Skeleton, dict]:
+    post_info = {}
+
+    if run_stage_soma:
+        if verbose:
+            print("[finalize_skel] Finalizing skeleton - detect_soma_and_connect_skeleton...")
+
+        skel.convert_unit(target_unit='nm')
+        skel, post_info_soma = detect_soma_and_connect_skeleton(
+            skel=skel,
+            mesh=mesh,
+            soma_seed_point=soma_seed_point_nm,
+            verbose=verbose,
+        )
+        post_info['soma'] = post_info_soma
+
+    if run_stage_warp:
+        if verbose:
+            print("[finalize_skel] Finalizing skeleton - warp_skeleton...")
+
+        skel.convert_unit(target_unit='um')
+        skel, post_info_warp = warp_skeleton(
+            skel=skel,
+            surface_mapping=global_map,
+            verbose=verbose,
+        )
+        post_info['warp'] = post_info_warp
+
+    if soma_ipl_exclusion_zbounds is not None:
+        if verbose:
+            print("[finalize_skel] Finalizing skeleton - rejecting implausible in-IPL soma...")
+        skel.convert_unit(target_unit='um')
+        skel = reroot_if_soma_in_ipl(skel, *soma_ipl_exclusion_zbounds)
+
+    if run_stage_axon:
+        if verbose:
+            print("[finalize_skel] Finalizing skeleton - postprocess_axon...")
+        skel.convert_unit(target_unit='um')
+        skel, post_info_axon = postprocess_axon(
+            skel=skel,
+            ais_xyz_um=None,
+            vanishing_point_xy=vanishing_point_xy,
+            drop_proximal_um=drop_proximal_um,
+            max_angle_deg=max_angle_deg,
+            max_meanz_axon=max_meanz_axon,
+            max_ais_dist_um=max_ais_dist_um,
+            max_ais_dz_um=max_ais_dz_um,
+            min_field_diameter_um=min_field_diameter_um,
+            max_field_diameter_um=max_field_diameter_um,
+            cone_halfangle_deg=cone_halfangle_deg,
+            max_axon_cone_crowding=max_axon_cone_crowding,
+            axon_deep_z=axon_deep_z,
+            min_axon_deep_nodes=min_axon_deep_nodes,
+            min_axon_main_path_frac=min_axon_main_path_frac,
+            rescue_isolated_axon=rescue_isolated_axon,
+            min_axon_z_drop_um=min_axon_z_drop_um,
+            min_rescue_distal_nodes=min_rescue_distal_nodes,
+            max_subtree_eval_um=max_subtree_eval_um,
+            verbose=verbose,
+        )
+        post_info['class'] = post_info_axon
+
+    skel.convert_unit(target_unit='um')
+    return skel, post_info

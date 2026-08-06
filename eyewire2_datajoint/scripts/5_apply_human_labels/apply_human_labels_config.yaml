@@ -1,0 +1,53 @@
+# Config for apply_human_labels.py -- writes hand-curated cluster labels (see
+# new_cell_type_labels.yaml) into the master Eyewire II spreadsheet.
+#
+# Recommended flow: run update_spreadsheet.py first (writes the machine columns + a
+# " with_updates.csv"), then point spreadsheet.input_csv at that output so the final
+# CSV carries both machine and human columns.
+
+connection:
+  schema: morph
+  schema_name: ageuler_eyewire_ii_morph_v2
+
+dataset:
+  ds: 2
+  spsh_id: 1
+  # Whether cells in this schema are expected to have a Nuc ID recorded -- controls
+  # whether the nuc-based matching tier is attempted.
+  expect_nuc: true
+
+spreadsheet:
+  # If set, read this CSV instead of the raw master spreadsheet (e.g.
+  # update_spreadsheet.py's own " with_updates.csv" output). Null falls back to
+  # ew2_main_dir/filename_prefix below (the raw master spreadsheet).
+  input_csv: null
+  # Subdirectory of morphologies-ew2/csv/, resolved against data.morphologies_root in
+  # config.yaml (optionally overridden by a workspace-level config.yaml -- see
+  # paths.py / spreadsheet.resolve_ew2_main_dir()). Set ew2_main_dir instead to
+  # override with an absolute path directly.
+  main_all_dir: main_all_cells
+  filename_prefix: "Eyewire II Proofread Cells Main List - All Cells"
+  row_col: "Index"
+
+labels:
+  # Hand-curated cluster labels: see new_cell_type_labels.yaml for the format
+  # (cluster name -> {is_new_type, celltype, cellclass, ids}).
+  input_path: eyewire2_datajoint/scripts/5_apply_human_labels/new_cell_type_labels.yaml
+  celltype_col: "Cell Type"
+  cellclass_col: "Cell Class"
+  typer_col: "Cell Typer Name"
+  # Whoever is running this script -- recorded in typer_col for every row whose
+  # celltype gets written: blank -> set outright, non-blank -> appended as
+  # "existing, typer_name" (e.g. "DB, JO"), unless already present.
+  typer_name: "JO"
+  # How to write matched rows (see apply_human_labels.py docstring):
+  #   new     -- copy "Cell Type"/"Cell Class" into "NEW ... (human)" columns, then
+  #              write matched rows there. Leaves authoritative columns untouched. (default)
+  #   fill    -- write directly into "Cell Type"/"Cell Class", but raise if a matched
+  #              row already holds a non-placeholder value.
+  #   inplace -- write directly into "Cell Type"/"Cell Class", unconditionally.
+  mode: new
+  # Values treated as "no real label yet" for mode='fill''s conflict check.
+  placeholder_values: ['', 'nan', 'none', 'unknown', 'other', 'new-other']
+  # Optional: column to record which cluster labeled each matched row. Null skips it.
+  note_col: "Human Label Note"

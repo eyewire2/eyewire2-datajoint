@@ -15,12 +15,12 @@ class GaussXYStatsTemplate(dj.Computed):
         definition = f"""
         -> self.tab_gauss_xy
         ---
-        xy_gauss_soma_d_um : float  # offset of the Gaussian center from soma in um
-        xy_gauss_soma_dx_um : float  # x offset of the Gaussian center from soma in um
-        xy_gauss_soma_dy_um : float  # y offset of the Gaussian center from soma in um
-        xy_gauss_soma_angle_deg : float  # angle of the vector from soma to Gaussian center
-        xy_gauss_proj_width : float  # width of the gauss in um orthogonal to the vector from soma to Gaussian center
-        xy_gauss_proj_length : float  # length of the gauss in um along the vector from soma to Gaussian center
+        xy_gauss_soma_d_um : float32  # offset of the Gaussian center from soma in um
+        xy_gauss_soma_dx_um : float32  # x offset of the Gaussian center from soma in um
+        xy_gauss_soma_dy_um : float32  # y offset of the Gaussian center from soma in um
+        xy_gauss_soma_angle_deg : float32  # angle of the vector from soma to Gaussian center
+        xy_gauss_proj_width : float32  # width of the gauss in um orthogonal to the vector from soma to Gaussian center
+        xy_gauss_proj_length : float32  # length of the gauss in um along the vector from soma to Gaussian center
         """
         return definition
 
@@ -62,7 +62,7 @@ class GaussXYStatsTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
 
-        skel_file = (self.tab_skel_final & key).fetch1('skel_file')
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
         skel = sk.io.load_npz(skel_file)
 
         model_params = (self.tab_gauss_xy & key).fetch1('xy_gauss_fit')
