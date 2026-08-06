@@ -223,6 +223,9 @@ populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-05-08")
 print('done')
 
 # %%
+SupervoxelFromCoord()
+
+# %%
 # SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
 
 # SupervoxelFromCoord().export_csv()
@@ -436,7 +439,8 @@ BulbDetection()
 SpreadsheetCell & "celltype='H18'"
 
 # %%
-link = BulbDetection().spawn_neuroglancer_link("cell=720575940565021172")
+cells_to_compute = [720575940563660917, 720575940563663430, 720575940580710552]
+link = BulbDetection().spawn_neuroglancer_link("cell=720575940563660917")
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_bulb_profiles
@@ -508,6 +512,9 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema imp
 
 populate_sholl()
 
+# %%
+MorphoPySholl()._radii
+
 # %% [markdown]
 # # Hits edge
 
@@ -518,5 +525,9 @@ populate_hits_edge()
 
 # %%
 HitsEdge()
+
+# %%
+
+# %%
 
 # %%

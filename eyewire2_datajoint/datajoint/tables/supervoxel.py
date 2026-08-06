@@ -79,6 +79,39 @@ class SupervoxelFromCoordTemplate(dj.Manual):
                 return None
             raise
 
+    def refresh_supervoxel(self, seg_vox_x, seg_vox_y, seg_vox_z, verbose=False):
+        """Re-resolve the supervoxel ID for an existing voxel coordinate from the
+        current segmentation and update the stored row in place.
+
+        Useful when a stored super_vox_id has gone stale — e.g. a local
+        segmentation edit ("redraw") replaced the supervoxel at that voxel with
+        a new one, orphaning the old ID so chunkedgraph lineage lookups on it
+        start failing (500 "Cannot find root id ...") even though the physical
+        coordinate is still correct.
+
+        Returns (old_sv_id, new_sv_id). new_sv_id is None if the fresh lookup
+        itself fails (e.g. the coordinate is now outside the segmentation);
+        the stored row is left untouched in that case.
+        """
+        coord_key = {'seg_vox_x': int(seg_vox_x), 'seg_vox_y': int(seg_vox_y), 'seg_vox_z': int(seg_vox_z)}
+        old_sv_id = (self & coord_key).fetch1('super_vox_id')
+
+        try:
+            new_sv_id = int(self._cv[seg_vox_x, seg_vox_y, seg_vox_z].item())
+            if new_sv_id == 0:
+                raise ValueError(f"Supervoxel ID is 0 at voxel {coord_key} — outside segmentation")
+        except Exception as e:
+            if verbose:
+                print(f"[refresh_supervoxel] fresh lookup failed for {coord_key}: {e}")
+            return old_sv_id, None
+
+        if new_sv_id != old_sv_id:
+            self.update1({**coord_key, 'super_vox_id': new_sv_id, 'error_msg': None})
+            if verbose:
+                print(f"[refresh_supervoxel] {coord_key}: {old_sv_id} -> {new_sv_id}")
+
+        return old_sv_id, new_sv_id
+
     # --- CSV cache helpers -----------------------------------------------
 
     def export_csv(self, path=None):
@@ -234,12 +267,12 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         cached_rows = []
         for coord in cached_coords:
             sv_id = csv_cache[coord]
-            row = {'seg_vox_x': coord[0], 'seg_vox_y': coord[1], 'seg_vox_z': coord[2]}
             if sv_id is None:
                 n_failed += 1  # known failure — re-record without hitting _cv
-            else:
-                row['super_vox_id'] = sv_id
-            cached_rows.append(row)
+            cached_rows.append({
+                'seg_vox_x': coord[0], 'seg_vox_y': coord[1], 'seg_vox_z': coord[2],
+                'super_vox_id': sv_id,
+            })
 
         n_inserted = len(cached_rows) - n_failed
         chunk_size = 5000
@@ -400,6 +433,31 @@ class SupervoxelLineageTemplate(dj.Manual):
         current_root = self._client.chunkedgraph.get_root_id(int(sv_id))
         graph = self._client.chunkedgraph.get_lineage_graph(current_root)
         return int(current_root), graph['nodes']
+
+    def _refresh_stale_supervoxel(self, sv_id: int, verbose=False):
+        """Re-resolve every `tab_sv` voxel coord currently pointing at `sv_id`,
+        in case a local segmentation edit ("redraw") orphaned it — see
+        `SupervoxelFromCoordTemplate.refresh_supervoxel`. Updates `tab_sv` in
+        place for any coord whose fresh lookup differs.
+
+        Returns the fresh supervoxel ID if exactly one distinct value was
+        found across all matching coords, else None (no coords, all fresh
+        lookups failed, or the coords disagree on the fresh id).
+        """
+        coords = (self.tab_sv & {'super_vox_id': int(sv_id)}).fetch(
+            'seg_vox_x', 'seg_vox_y', 'seg_vox_z')
+        fresh_ids = set()
+        for x, y, z in zip(*coords):
+            _, new_id = self.tab_sv().refresh_supervoxel(x, y, z, verbose=verbose)
+            if new_id is not None:
+                fresh_ids.add(new_id)
+
+        if len(fresh_ids) == 1:
+            return fresh_ids.pop()
+        if verbose:
+            print(f"[sync_from_coords] refresh for sv {sv_id}: "
+                  f"{len(fresh_ids)} distinct fresh id(s) across {len(coords[0])} coord(s)")
+        return None
 
     @staticmethod
     def _node_to_row(key: dict, node: dict) -> dict:
@@ -567,7 +625,8 @@ class SupervoxelLineageTemplate(dj.Manual):
     # --- main entry point ------------------------------------------------
 
     def sync_from_coords(self, cutoff=None, max_n=None, archive_csv=True,
-                         suppress_errors=True, display_progress=True, verbose=False) -> int:
+                         suppress_errors=True, display_progress=True, verbose=False,
+                         refresh_stale=False) -> int:
         """Fetch and store lineage for every supervoxel in `tab_sv` not yet in this table.
 
         Replaces the old dj.Computed populate()/make() flow: many voxel coords in
@@ -579,6 +638,14 @@ class SupervoxelLineageTemplate(dj.Manual):
         Per-supervoxel try/except: a CAVE failure on one supervoxel does not
         abort the batch (unless suppress_errors=False); the failure is printed
         and the next supervoxel is processed.
+
+        If `refresh_stale` is True, a failed lineage fetch triggers a fresh
+        CloudVolume lookup at the `tab_sv` voxel coord(s) for that supervoxel
+        (see `_refresh_stale_supervoxel`) before giving up — this recovers from
+        stale IDs left behind by a local segmentation edit ("redraw") that
+        orphaned the old supervoxel, as opposed to an ordinary merge/split
+        (which only creates new roots and never invalidates the supervoxel
+        itself). `tab_sv` is updated in place when this happens.
 
         Returns the number of supervoxels newly inserted.
         """
@@ -604,6 +671,7 @@ class SupervoxelLineageTemplate(dj.Manual):
 
         n_inserted = 0
         n_failed = 0
+        n_refreshed = 0
         for sv_id in tqdm(sorted(new_ids), desc="[sync_from_coords] fetching lineage"):
             key = {'super_vox_id': int(sv_id)}
             if verbose:
@@ -612,12 +680,46 @@ class SupervoxelLineageTemplate(dj.Manual):
             try:
                 current_root, nodes = self._fetch_lineage(sv_id)
             except Exception as e:
-                n_failed += 1
-                msg = f"[sync_from_coords] lineage fetch failed for sv {sv_id}: {e}"
-                if suppress_errors:
-                    print(msg)
+                refreshed_id = self._refresh_stale_supervoxel(sv_id, verbose=verbose) \
+                    if refresh_stale else None
+
+                if refreshed_id is None or refreshed_id == sv_id:
+                    n_failed += 1
+                    msg = f"[sync_from_coords] lineage fetch failed for sv {sv_id}: {e}"
+                    if suppress_errors:
+                        print(msg)
+                        continue
+                    raise
+
+                # tab_sv now points this coord at refreshed_id instead of sv_id. If
+                # refreshed_id already has lineage (e.g. another coord resolved to it
+                # earlier), there's nothing left to fetch — just skip.
+                if len(self & {'super_vox_id': refreshed_id}) > 0:
+                    n_refreshed += 1
                     continue
-                raise
+
+                try:
+                    current_root, nodes = self._fetch_lineage(refreshed_id)
+                except Exception as e2:
+                    n_failed += 1
+                    msg = (f"[sync_from_coords] lineage fetch failed for sv {sv_id} "
+                           f"even after refresh to {refreshed_id}: {e2}")
+                    if suppress_errors:
+                        print(msg)
+                        continue
+                    raise
+                n_refreshed += 1
+                sv_id = refreshed_id
+                key = {'super_vox_id': int(sv_id)}
+
+            # A refresh can resolve to an id that's also its own entry in new_ids
+            # (or the target of another coord's refresh earlier this run) — guard
+            # against inserting the same super_vox_id twice regardless of which
+            # iteration gets there first.
+            if len(self & key) > 0:
+                if verbose:
+                    print(f"[sync_from_coords] sv {sv_id} already inserted this run — skipping duplicate")
+                continue
 
             all_rows = [self._node_to_row(key, node) for node in nodes]
             master_row = {
@@ -641,7 +743,9 @@ class SupervoxelLineageTemplate(dj.Manual):
             self.Lineage().insert(rows=lineage_rows)
             n_inserted += 1
 
-        print(f"[sync_from_coords] done: {n_inserted} supervoxel(s) inserted, {n_failed} failed")
+        refreshed_note = f", {n_refreshed} resolved via ID refresh" if refresh_stale else ""
+        print(f"[sync_from_coords] done: {n_inserted} supervoxel(s) inserted, "
+              f"{n_failed} failed{refreshed_note}")
         return n_inserted
 
     # --- CSV cache helpers -----------------------------------------------
