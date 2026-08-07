@@ -108,26 +108,10 @@ JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_
 # %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
 
-populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-05-08")
+populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-08-07")
 
 # %%
-SupervoxelFromCoord() & "super_vox_id=72624392752217168"
-
-# %%
-
-max_age_days=None
-cutoff = None
-date="2026-05-08"
-if date is None:
-    import datetime
-    date = datetime.datetime.now().strftime("%Y-%m-%d")
-if max_age_days is not None:
-    import datetime
-    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_age_days)
-
-SupervoxelLineage().sync_from_coords(cutoff=cutoff, refresh_stale=True, suppress_errors=True, display_progress=True)
-    
-#SupervoxelLineage().update_lineage(f"fetched_at<'{date}'", cutoff=cutoff, verbose=1, display_progress=True)
+SupervoxelLineage().update_lineage()
 
 # %%
 # SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
