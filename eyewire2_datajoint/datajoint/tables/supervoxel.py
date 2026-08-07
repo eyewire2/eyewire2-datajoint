@@ -34,6 +34,7 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         seg_vox_y        : int64
         seg_vox_z        : int64
         ---
+        kind                : enum('soma', 'nuc')  # Annotation this coord was looked up for
         super_vox_id = NULL : int64       # Neuroglancer supervoxel ID; NULL if lookup failed
         error_msg = NULL    : varchar(255) # Error message if lookup failed
         """
@@ -41,6 +42,7 @@ class SupervoxelFromCoordTemplate(dj.Manual):
     def insert_from_coord(
             self,
             vox,
+            kind: str,
             suppress_errors: bool = False,
             skip_duplicates: bool = False,
             verbose: bool = False,
@@ -66,7 +68,7 @@ class SupervoxelFromCoordTemplate(dj.Manual):
                     f"Supervoxel ID is 0 at voxel {vox.tolist()} — outside segmentation"
                 )
 
-            row = {**coord_key, 'super_vox_id': int(sv_id)}
+            row = {**coord_key, 'kind': kind, 'super_vox_id': int(sv_id)}
             if verbose:
                 print(f"[insert_from_coord] {row}")
             self.insert1(row, skip_duplicates=skip_duplicates)
@@ -75,7 +77,7 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         except Exception as e:
             if suppress_errors:
                 print(f"[insert_from_coord] failed for vox {vox}: {e}")
-                self.insert1({**coord_key, 'error_msg': str(e)[:255]}, skip_duplicates=True)
+                self.insert1({**coord_key, 'kind': kind, 'error_msg': str(e)[:255]}, skip_duplicates=True)
                 return None
             raise
 
@@ -115,10 +117,14 @@ class SupervoxelFromCoordTemplate(dj.Manual):
     # --- CSV cache helpers -----------------------------------------------
 
     def export_csv(self, path=None):
-        """Append new rows from this table to the CSV cache (never overwrites).
+        """Sync this table's state into the CSV cache, keyed by coord (upsert).
 
-        Rows already present in the CSV (matched by coord PK) are skipped.
-        Both successful lookups and recorded failures are exported.
+        Unlike a plain append, a coord already present in the CSV has its
+        cached `super_vox_id`/`error_msg` OVERWRITTEN with the current DB
+        value. This matters because `refresh_supervoxel`/`refresh_stale` can
+        correct a coord's `super_vox_id` in the DB after a redraw orphans the
+        old id — without this, the CSV would freeze on the first-ever-resolved
+        id forever and silently drift out of sync with the DB.
         Creates the file if it does not yet exist.
 
         Args:
@@ -133,24 +139,15 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         df_table = pd.DataFrame(self.fetch(as_dict=True))[cols]
 
         if os.path.isfile(path):
-            df_existing = pd.read_csv(path)
-            existing_coords = set(zip(
-                df_existing['seg_vox_x'].astype(int),
-                df_existing['seg_vox_y'].astype(int),
-                df_existing['seg_vox_z'].astype(int),
-            ))
-            table_coords = list(zip(
-                df_table['seg_vox_x'].astype(int),
-                df_table['seg_vox_y'].astype(int),
-                df_table['seg_vox_z'].astype(int),
-            ))
-            df_new = df_table[[c not in existing_coords for c in table_coords]]
-            if df_new.empty:
-                print(f"[export_csv] nothing new to append ({len(df_existing)} rows already in {path})")
-                return
-            df_new.to_csv(path, mode='a', header=False, index=False)
-            print(f"[export_csv] appended {len(df_new)} new rows to {path} "
-                  f"(total now {len(df_existing) + len(df_new)})")
+            df_existing = pd.read_csv(path)[cols]
+            key_cols = ['seg_vox_x', 'seg_vox_y', 'seg_vox_z']
+            # concat with df_table last + keep='last' -> DB rows win on conflict
+            combined = pd.concat([df_existing, df_table], ignore_index=True) \
+                .drop_duplicates(subset=key_cols, keep='last')
+            n_new = len(combined) - len(df_existing)
+            combined.to_csv(path, index=False)
+            print(f"[export_csv] synced {path}: {len(df_existing)} -> {len(combined)} rows "
+                  f"({n_new} new, existing entries refreshed to current DB values)")
         else:
             df_table.to_csv(path, index=False)
             print(f"[export_csv] created {path} with {len(df_table)} rows")
@@ -184,33 +181,38 @@ class SupervoxelFromCoordTemplate(dj.Manual):
 
     # --------------------------------------------------------------------
 
-    def _target_coords(self, ds: int, spsh_id: int, spreadsheet_cell_tab) -> set:
-        """Soma + nucleus voxel coords annotated for (ds, spsh_id) in spreadsheet_cell_tab."""
+    def _target_coords(self, ds: int, spsh_id: int, spreadsheet_cell_tab) -> dict:
+        """Soma + nucleus voxel coords annotated for (ds, spsh_id) in spreadsheet_cell_tab,
+        mapped to the annotation kind ('soma' or 'nuc') they came from.
+
+        If the same coordinate is annotated as both soma and nucleus (coincidental
+        overlap), 'soma' wins.
+        """
         spreadsheet_row_tab = spreadsheet_cell_tab & {'ds': ds, 'spsh_id': spsh_id}
 
-        target_coords = set()
-
-        soma = spreadsheet_row_tab.fetch(
-            'soma_annot_x_vox', 'soma_annot_y_vox', 'soma_annot_z_vox', as_dict=True
-        )
-        for row in soma:
-            if row['soma_annot_x_vox'] is not None:
-                target_coords.add((
-                    int(row['soma_annot_x_vox']),
-                    int(row['soma_annot_y_vox']),
-                    int(row['soma_annot_z_vox']),
-                ))
+        target_coords = {}
 
         nuc = spreadsheet_row_tab.fetch(
             'nuc_annot_x_vox', 'nuc_annot_y_vox', 'nuc_annot_z_vox', as_dict=True
         )
         for row in nuc:
             if row['nuc_annot_x_vox'] is not None:
-                target_coords.add((
+                target_coords[(
                     int(row['nuc_annot_x_vox']),
                     int(row['nuc_annot_y_vox']),
                     int(row['nuc_annot_z_vox']),
-                ))
+                )] = 'nuc'
+
+        soma = spreadsheet_row_tab.fetch(
+            'soma_annot_x_vox', 'soma_annot_y_vox', 'soma_annot_z_vox', as_dict=True
+        )
+        for row in soma:
+            if row['soma_annot_x_vox'] is not None:
+                target_coords[(
+                    int(row['soma_annot_x_vox']),
+                    int(row['soma_annot_y_vox']),
+                    int(row['soma_annot_z_vox']),
+                )] = 'soma'
 
         return target_coords
 
@@ -247,13 +249,13 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         target_coords = self._target_coords(ds, spsh_id, spreadsheet_cell_tab)
         existing_coords = self._existing_coords()
 
-        new_coords = target_coords - existing_coords
+        new_coords = {c: k for c, k in target_coords.items() if c not in existing_coords}
         print(f"[add_from_spreadsheet] {len(new_coords)} new coords to insert "
               f"(total target={len(target_coords)}, existing={len(existing_coords)})")
 
         csv_cache = self._load_csv_cache()
-        cached_coords = [c for c in new_coords if c in csv_cache]
-        uncached_coords = [c for c in new_coords if c not in csv_cache]
+        cached_coords = [(c, k) for c, k in new_coords.items() if c in csv_cache]
+        uncached_coords = [(c, k) for c, k in new_coords.items() if c not in csv_cache]
         print(f"[add_from_spreadsheet] {len(cached_coords)} coord(s) found in CSV cache "
               f"(fast batch insert), {len(uncached_coords)} require a live "
               f"CloudVolume lookup (slow, one at a time)")
@@ -265,13 +267,13 @@ class SupervoxelFromCoordTemplate(dj.Manual):
 
         n_failed = 0
         cached_rows = []
-        for coord in cached_coords:
+        for coord, kind in cached_coords:
             sv_id = csv_cache[coord]
             if sv_id is None:
                 n_failed += 1  # known failure — re-record without hitting _cv
             cached_rows.append({
                 'seg_vox_x': coord[0], 'seg_vox_y': coord[1], 'seg_vox_z': coord[2],
-                'super_vox_id': sv_id,
+                'kind': kind, 'super_vox_id': sv_id,
             })
 
         n_inserted = len(cached_rows) - n_failed
@@ -280,8 +282,8 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         for chunk in tqdm(chunks, desc="[add_from_spreadsheet] batch-inserting cached coords"):
             self.insert(chunk, skip_duplicates=True)
 
-        for coord in tqdm(uncached_coords, desc="[add_from_spreadsheet] CloudVolume lookups"):
-            result = self.insert_from_coord(coord, skip_duplicates=True, suppress_errors=True)
+        for coord, kind in tqdm(uncached_coords, desc="[add_from_spreadsheet] CloudVolume lookups"):
+            result = self.insert_from_coord(coord, kind, skip_duplicates=True, suppress_errors=True)
             if result is not None:
                 n_inserted += 1
             else:
@@ -313,7 +315,7 @@ class SupervoxelFromCoordTemplate(dj.Manual):
         """
         target_coords = self._target_coords(ds, spsh_id, spreadsheet_cell_tab)
         existing_coords = self._existing_coords()
-        stale_coords = existing_coords - target_coords
+        stale_coords = existing_coords - set(target_coords.keys())
 
         if not stale_coords:
             print(f"[remove_not_in_spreadsheet] no stale coords for ds={ds}, spsh_id={spsh_id}")

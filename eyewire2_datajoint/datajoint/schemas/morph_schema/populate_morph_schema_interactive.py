@@ -42,10 +42,28 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema imp
 morph_schema = setup(create_tables=True)
 
 # %%
-diagram = dj.Diagram(
-    morph_schema,
-)
+diagram = dj.Diagram(morph_schema)
 diagram
+
+# %%
+SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
+
+# %%
+SupervoxelFromCoord() & "kind='soma'"
+
+# %%
+coords = list(zip(*SupervoxelFromCoord().fetch('seg_vox_x', 'seg_vox_y', 'seg_vox_z')))
+n_changed = 0
+for x, y, z in tqdm(coords):
+    old, new = SupervoxelFromCoord().refresh_supervoxel(int(x), int(y), int(z), verbose=False)
+    if new is not None and new != old:
+        n_changed += 1
+print(f"{n_changed}/{len(coords)} coord(s) corrected")
+
+
+# %%
+SupervoxelLineage().populate_from_csv(source=SupervoxelFromCoord())
+SupervoxelLineage().sync_from_coords(suppress_errors=True, display_progress=True, refresh_stale=True)
 
 # %%
 # morph_schema.drop()
