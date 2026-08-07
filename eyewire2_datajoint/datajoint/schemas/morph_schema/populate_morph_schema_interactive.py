@@ -212,12 +212,15 @@ JsonState().populate(restriction, processes=5, make_kwargs=dict(exists='accept')
 JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
-# ## Lineages
+# # Lineages
+
+# %%
+f"{len(Cell())=}"
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_supervoxel_lineages
 
-populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-05-08")
+populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-08-07")
 
 # %%
 print('done')
