@@ -3,9 +3,10 @@
 
 sac_lists_dir: sac_lists
 data_root: /gpfs01/berens/data/data/Eyewire2/morphologies-ew2
-# Skeletons here are still .npz -- convert_npz_to_swc converts them to .swc in place.
+# Skeletons here are still .npz.
 skel_dir: /gpfs01/berens/data/data/Eyewire2/morphologies-ew2/skel/197572403d25843e47aacdafefbf1fed
-convert_npz_to_swc: true
+# Soma-collapsed .swc copies are written here (relative to data_root) before fitting.
+post_soma_dir: skel_post_soma
 min_nodes: 0
 bounds: [0, 1311, 0, 1311]
 grid_spacing: 5.0

@@ -15,6 +15,36 @@ from skeliner.dataclass import Soma
 from eyewire2_datajoint.utils.skel import compute_convex_hull_features
 
 
+def merge_near_soma_nodes_until_stable(
+        skel: Skeleton,
+        *,
+        mesh_vertices: np.ndarray | None = None,
+        inside_tol: float = 0.0,
+        near_factor: float = 1.2,
+        fat_factor: float = 0.20,
+        verbose: bool = False,
+) -> Skeleton:
+    """Repeatedly collapse near-soma nodes into node 0 until a pass merges nothing new.
+
+    merge_near_soma_nodes() tests neighbors against the *current* soma radius, which
+    starts out too small for broad/irregular somas (bootstrapped from a single node's
+    radius). Each merge refits a bigger soma, so a single pass can leave real soma
+    nodes stranded outside the first pass's too-small radius -- repeat until nothing
+    new merges instead.
+    """
+    n_nodes_prev = None
+    while n_nodes_prev != skel.nodes.shape[0]:
+        n_nodes_prev = skel.nodes.shape[0]
+        skel = skel.merge_near_soma_nodes(
+            mesh_vertices=mesh_vertices,
+            inside_tol=inside_tol,
+            near_factor=near_factor,
+            fat_factor=fat_factor,
+            verbose=verbose,
+        )
+    return skel
+
+
 def detect_soma_and_connect_skeleton(
         skel: Skeleton,
         mesh: trimesh.Trimesh,
@@ -87,21 +117,14 @@ def detect_soma_and_connect_skeleton(
         else:
             post_info["soma_seed_rerooted"] = False
 
-    # merge_near_soma_nodes tests neighbors against the *current* soma radius,
-    # which starts out too small for broad/irregular somas (bootstrapped from a
-    # single node's radius). Each merge refits a bigger soma, so repeat until
-    # a pass merges nothing new, instead of leaving real soma nodes stranded
-    # outside the first pass's too-small radius.
-    n_nodes_prev = None
-    while n_nodes_prev != skel.nodes.shape[0]:
-        n_nodes_prev = skel.nodes.shape[0]
-        skel = skel.merge_near_soma_nodes(
-            mesh_vertices=mesh_vertices,
-            inside_tol=inside_tol,
-            near_factor=near_factor,
-            fat_factor=fat_factor,
-            verbose=verbose,
-        )
+    skel = merge_near_soma_nodes_until_stable(
+        skel,
+        mesh_vertices=mesh_vertices,
+        inside_tol=inside_tol,
+        near_factor=near_factor,
+        fat_factor=fat_factor,
+        verbose=verbose,
+    )
 
     skel.bridge_gaps(
         bridge_max_factor=None,
@@ -175,15 +198,13 @@ def connect_skeleton_without_mesh(
     post_info['soma_radius_nm'] = float(soma_radius_nm)
     skel.soma = Soma.from_sphere(skel.soma.center, soma_radius_nm, verts=None)
 
-    n_nodes_prev = None
-    while n_nodes_prev != skel.nodes.shape[0]:
-        n_nodes_prev = skel.nodes.shape[0]
-        skel = skel.merge_near_soma_nodes(
-            mesh_vertices=None,
-            near_factor=near_factor,
-            fat_factor=fat_factor,
-            verbose=verbose,
-        )
+    skel = merge_near_soma_nodes_until_stable(
+        skel,
+        mesh_vertices=None,
+        near_factor=near_factor,
+        fat_factor=fat_factor,
+        verbose=verbose,
+    )
 
     skel.bridge_gaps(
         bridge_max_factor=bridge_max_factor,

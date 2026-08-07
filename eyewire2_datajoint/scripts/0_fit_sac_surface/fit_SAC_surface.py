@@ -36,7 +36,8 @@ import numpy as np
 import skeliner as sk
 from tqdm import tqdm
 
-from eyewire2_datajoint.utils.io import load_config
+from eyewire2_datajoint.utils.io import load_config, load_skel
+from eyewire2_datajoint.utils.postprocess import merge_near_soma_nodes_until_stable
 from eyewire2_datajoint.utils.sac import build_sac_layers, plot_sac_points, read_sac_trace
 
 # %%
@@ -82,30 +83,48 @@ skel_dir = cfg["skel_dir"]
 len(os.listdir(skel_dir))
 
 # %% [markdown]
-# ## Skel dir
+# ## Collapse soma nodes
 #
-# `skel_dir` holds `.npz` skeletons for some datasets (e.g. ew2) and
-# already-converted `.swc` files for others (e.g. e2006); `convert_npz_to_swc`
-# in the config toggles the conversion step below.
+# `skel_dir` holds raw (pre-final) skeletons -- `.npz` for some datasets (e.g.
+# ew2), already-converted `.swc` for others (e.g. e2006) -- where the soma is
+# still a cluster of individual nodes rather than a single collapsed one.
+# Those extra near-soma nodes bias the surface fit below, so run skeliner's
+# mesh-free soma-merge post-processing step (same routine the final-skeleton
+# pipeline uses for mesh-free datasets) on every SAC skeleton and write the
+# cleaned-up result as `.swc` into `post_soma_dir`, a new folder next to the
+# raw skeletons. The surface fit reads from `post_soma_dir`, not `skel_dir`.
 
 # %%
-if cfg.get("convert_npz_to_swc", False):
-    for cell in tqdm(np.concatenate([on_sacs, off_sacs])):
-        npz_file = os.path.join(skel_dir, f"{cell}.npz")
-        swc_file = npz_file.replace(".npz", ".swc")
+post_soma_dir = os.path.join(data_root, cfg.get("post_soma_dir", "skel_post_soma"))
+os.makedirs(post_soma_dir, exist_ok=True)
+print(f"Post-soma SWCs: {post_soma_dir}")
 
-        if os.path.isfile(swc_file):
-            continue
+# %%
+for cell in tqdm(np.concatenate([on_sacs, off_sacs])):
+    swc_file = os.path.join(post_soma_dir, f"{cell}.swc")
+    if os.path.isfile(swc_file):
+        continue
 
-        skel = sk.io.load_npz(npz_file)
-        sk.io.to_swc(skel, path=swc_file, radius_metric="trim")
+    npz_path = os.path.join(skel_dir, f"{cell}.npz")
+    swc_path = os.path.join(skel_dir, f"{cell}.swc")
+    src_path = npz_path if os.path.isfile(npz_path) else swc_path
+
+    skel = load_skel(src_path, target_unit="nm")
+    if skel.node2verts is not None and len(skel.node2verts) == 0:
+        # An npz round-trip turns an originally-None node2verts (e.g. a pure-SWC
+        # source) into an empty list rather than None; merge_near_soma_nodes only
+        # checks `is not None` and indexes it per node, so this would otherwise
+        # IndexError. Same guard used in eyewire2_datajoint's skel_final pipeline.
+        skel.node2verts = None
+    skel = merge_near_soma_nodes_until_stable(skel, mesh_vertices=None, verbose=False)
+    sk.io.to_swc(skel, path=swc_file, radius_metric="trim")
 
 # %% [markdown]
 # ## Fit surface
 
 # %%
-on_sac_swc_paths = [os.path.join(skel_dir, f"{cell}.swc") for cell in on_sacs]
-off_sac_swc_paths = [os.path.join(skel_dir, f"{cell}.swc") for cell in off_sacs]
+on_sac_swc_paths = [os.path.join(post_soma_dir, f"{cell}.swc") for cell in on_sacs]
+off_sac_swc_paths = [os.path.join(post_soma_dir, f"{cell}.swc") for cell in off_sacs]
 
 assert len(set(on_sacs).intersection(set(off_sacs))) == 0
 
