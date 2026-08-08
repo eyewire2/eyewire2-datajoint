@@ -949,7 +949,7 @@ class SupervoxelLineageTemplate(dj.Manual):
 
     # --- update path -----------------------------------------------------
 
-    def update_lineage(self, restriction=None, cutoff=None, max_n=None,
+    def update_lineage(self, keys=None, restriction=None, cutoff=None, max_n=None,
                        archive_csv=True, verbose=0, display_progress=True):
         """
         Re-query CAVE for every row in `self & restriction` (default: all
@@ -979,8 +979,12 @@ class SupervoxelLineageTemplate(dj.Manual):
 
         Parameters
         ----------
+        keys : list of dict, optional
+            If given, only refresh these keys (each a dict with 'super_vox_id').
+            Either `keys` or `restriction` can be given, but not both.
         restriction : DataJoint restriction, optional
             Restrict which rows to refresh. Defaults to all rows.
+            Either `keys` or `restriction` can be given, but not both.
         cutoff : datetime / pandas.Timestamp / str, optional
             Date cutoff for DB inserts. Falls back to _lineage_max_age_days.
         max_n : int, optional
@@ -994,8 +998,12 @@ class SupervoxelLineageTemplate(dj.Manual):
             1 — also print one line per key where new nodes were added.
             2 — also print one line per key with no changes.
         """
-        target = self if restriction is None else (self & restriction)
-        keys = target.fetch('KEY')
+        if keys is not None:
+            if restriction is not None:
+                raise ValueError("Cannot specify both `keys` and `restriction`.")
+        else:
+            target = self if restriction is None else (self & restriction)
+            keys = target.fetch('KEY')
 
         print(f"[update_lineage] starting refresh for {len(keys)} key(s)")
         if restriction is not None:

@@ -45,23 +45,6 @@ bc_schema = setup(create_tables=True)
 diagram = dj.Diagram(bc_schema)
 diagram
 
-# %%
-SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
-
-# %%
-coords = list(zip(*SupervoxelFromCoord().fetch('seg_vox_x', 'seg_vox_y', 'seg_vox_z')))
-n_changed = 0
-for x, y, z in tqdm(coords):
-    old, new = SupervoxelFromCoord().refresh_supervoxel(int(x), int(y), int(z), verbose=False)
-    if new is not None and new != old:
-        n_changed += 1
-print(f"{n_changed}/{len(coords)} coord(s) corrected")
-
-
-# %%
-SupervoxelLineage().populate_from_csv(source=SupervoxelFromCoord())
-SupervoxelLineage().sync_from_coords(suppress_errors=True, display_progress=True, refresh_stale=True)
-
 # %% [markdown]
 # # Datasets
 
@@ -95,7 +78,6 @@ files = [f for f in sorted(os.listdir(EW2_MAIN_DIR)) if f.startswith("Eyewire II
 latest_spsh = files[-1]
 print(latest_spsh)
 
-# %%
 Spreadsheet().sync_csv(ds=2, spsh_id=2, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
 
@@ -118,7 +100,24 @@ JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'
 JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
-# ## Lineages
+# # Lineages
+
+# %%
+date="2026-08-07"
+cutoff = None
+max_age_days = None
+if max_age_days is not None:
+    import datetime
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_age_days)
+soma_ids = (SupervoxelFromCoord() & 'kind="soma" AND super_vox_id IS NOT NULL').to_arrays('super_vox_id')
+sv_ids = (SupervoxelLineage() & f"fetched_at<'{date}'").to_arrays('super_vox_id')
+
+keys = [{'super_vox_id': sv} for sv in np.intersect1d(soma_ids, sv_ids)]
+print(f"{len(keys)=}")
+
+SupervoxelLineage().update_lineage(
+    keys=keys,
+    cutoff=cutoff, verbose=1, display_progress=True)
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
@@ -329,15 +328,12 @@ df_ribbons.head()
 RibbonCounts().insert(df_ribbons, skip_duplicates=True)
 
 # %% [markdown]
-# # Cell coordinates
+# # Cell Type
 
 # %%
-SpreadsheetCell()
+CellTypeClassifier()
 
 # %%
-df_no_coords = (SpreadsheetCell() & "ds=2 AND (soma_annot_x_vox IS NULL) AND (status_alt='Include' OR status_alt IS NULL) AND (cell IS NOT NULL)").proj("cell").to_pandas()
-CellCoord().populate(df_no_coords, processes=1, make_kwargs=dict(verbose=True), display_progress=True, suppress_errors=True)
-
-# %%
+np.unique((CellType() & "classifier_id=7").fetch('label1'))
 
 # %%

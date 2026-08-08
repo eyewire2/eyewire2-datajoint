@@ -46,26 +46,6 @@ diagram = dj.Diagram(morph_schema)
 diagram
 
 # %%
-SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
-
-# %%
-SupervoxelFromCoord() & "kind='soma'"
-
-# %%
-coords = list(zip(*SupervoxelFromCoord().fetch('seg_vox_x', 'seg_vox_y', 'seg_vox_z')))
-n_changed = 0
-for x, y, z in tqdm(coords):
-    old, new = SupervoxelFromCoord().refresh_supervoxel(int(x), int(y), int(z), verbose=False)
-    if new is not None and new != old:
-        n_changed += 1
-print(f"{n_changed}/{len(coords)} coord(s) corrected")
-
-
-# %%
-SupervoxelLineage().populate_from_csv(source=SupervoxelFromCoord())
-SupervoxelLineage().sync_from_coords(suppress_errors=True, display_progress=True, refresh_stale=True)
-
-# %%
 # morph_schema.drop()
 
 # %% [markdown]
@@ -107,7 +87,6 @@ files = [f for f in sorted(os.listdir(EW2_MAIN_DIR)) if f.startswith("Eyewire II
 latest_spsh = files[-1]
 print(latest_spsh)
 
-# %%
 Spreadsheet().sync_csv(ds=2, spsh_id=1, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
 
@@ -233,31 +212,26 @@ JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_
 # # Lineages
 
 # %%
-f"{len(Cell())=}"
+date="2026-08-07"
+cutoff = None
+max_age_days = None
+if max_age_days is not None:
+    import datetime
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_age_days)
+soma_ids = (SupervoxelFromCoord() & 'kind="soma" AND super_vox_id IS NOT NULL').to_arrays('super_vox_id')
+sv_ids = (SupervoxelLineage() & f"fetched_at<'{date}'").to_arrays('super_vox_id')
+
+keys = [{'super_vox_id': sv} for sv in np.intersect1d(soma_ids, sv_ids)]
+print(f"{len(keys)=}")
+
+SupervoxelLineage().update_lineage(
+    keys=keys,
+    cutoff=cutoff, verbose=1, display_progress=True)
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_supervoxel_lineages
 
 populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-08-07")
-
-# %%
-print('done')
-
-# %%
-SupervoxelFromCoord()
-
-# %%
-# SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
-
-# SupervoxelFromCoord().export_csv()
-
-# SupervoxelFromCoord().sync_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
-
-# SupervoxelFromCoord().export_csv()
-
-# SupervoxelLineage().populate_from_csv(verbose=True)
-
-# SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
 
 # %%
 #SupervoxelLineage().export_csv()
