@@ -210,28 +210,9 @@ JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_
 
 # %% [markdown]
 # # Lineages
+from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
 
-# %%
-date="2026-08-07"
-cutoff = None
-max_age_days = None
-if max_age_days is not None:
-    import datetime
-    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_age_days)
-soma_ids = (SupervoxelFromCoord() & 'kind="soma" AND super_vox_id IS NOT NULL').to_arrays('super_vox_id')
-sv_ids = (SupervoxelLineage() & f"fetched_at<'{date}'").to_arrays('super_vox_id')
-
-keys = [{'super_vox_id': sv} for sv in np.intersect1d(soma_ids, sv_ids)]
-print(f"{len(keys)=}")
-
-SupervoxelLineage().update_lineage(
-    keys=keys,
-    cutoff=cutoff, verbose=1, display_progress=True)
-
-# %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_supervoxel_lineages
-
-populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-08-07")
+populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-08-07")
 
 # %%
 #SupervoxelLineage().export_csv()
