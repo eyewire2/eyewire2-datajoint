@@ -263,6 +263,54 @@ def populate_z_properties(z_restriction = "polar_dens_id=1"):
     # LayerNameZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=True)
 
 # ============================================================
+# One-off maintenance helpers -- NOT part of the default pipeline (STEPS/main).
+# Call these by hand after setup().
+# ============================================================
+
+def reflatten_for_new_sac_surface(old_warper_key, new_warper_key, restriction=None,
+                                  processes=5, populate_downstream=True, verbose=True):
+    """Update SkelFinal (and everything below it) for a NEW SAC surface,
+    without rerunning soma/axon detection.
+
+    For when more SACs have been traced and a new surface/global map is
+    available -- reflattening is much cheaper than a full `populate_skel_final()`
+    rerun. Typical usage::
+
+        setup()
+        SACSurface().add1(surface_id=NEW_ID, ds=ds, surface_path=..., global_map_path=...)
+        Warper().add1(surface_id=NEW_ID, ds=ds, warper_id=WARPER_ID, warper_kws={...})
+        reflatten_for_new_sac_surface(
+            old_warper_key=dict(surface_id=OLD_ID, ds=ds, warper_id=WARPER_ID),
+            new_warper_key=dict(surface_id=NEW_ID, ds=ds, warper_id=WARPER_ID),
+        )
+
+    This calls `SkelFinal.reflatten()` -- which re-warps each cell's stored
+    raw (pre-warp) node positions and carries everything else (axon labels,
+    radii, soma shape, ...) over unchanged; see its docstring for exactly
+    what is/isn't recomputed and which cells it skips (they need a normal
+    `populate_skel_final()` pass instead). bc_schema has no SkelFinalCal /
+    HitsEdge / Sholl / bulb tables, so unlike the morph_schema equivalent
+    there is no calibration to carry forward. If `populate_downstream`, the
+    usual downstream feature-table populates run afterward -- cheap, since
+    they only compute the newly-inserted keys.
+    """
+    result = SkelFinal().reflatten(old_warper_key, new_warper_key, restriction=restriction,
+                                   processes=processes, verbose=verbose)
+    if verbose:
+        print(f"reflatten_for_new_sac_surface: {len(result['inserted'])} inserted, "
+              f"{len(result['skipped'])} skipped -- skipped cells need a normal "
+              f"populate_skel_final() pass for {new_warper_key}")
+
+    if populate_downstream:
+        populate_convex_hull()
+        populate_morphopy_stats()
+        populate_polar_density()
+        populate_z_properties()
+
+    return result
+
+
+# ============================================================
 # Main
 # ============================================================
 
