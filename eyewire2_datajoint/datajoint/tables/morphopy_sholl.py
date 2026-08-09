@@ -4,8 +4,100 @@ from abc import abstractmethod
 import datajoint as dj
 import numpy as np
 from matplotlib import pyplot as plt
+from shapely.geometry import MultiLineString
 
 from eyewire2_datajoint.utils import load_skel, skel_to_morphopy_tree
+
+
+def sholl_intersection_profile_fast(tree, proj="xy", steps=36, centroid="soma", radii=None):
+    """Faster equivalent of ``NeuronTree.get_sholl_intersection_profile``.
+
+    A neuron skeleton is a tree (no cycles), so along any single straight edge
+    the (squared) distance to the sholl center is a convex function of the
+    edge parameter t in [0, 1] - it is maximal at the edge's endpoints and has
+    one minimum somewhere on (or clamped to) the edge. That means the number
+    of times a circle of radius r crosses an edge is fully determined by three
+    precomputed numbers per edge (its closest approach to the center, and its
+    two endpoint distances), with no need to solve a line-circle intersection
+    or deduplicate intersection points per radius:
+
+    - r <= closest approach: circle never reaches the edge -> 0 crossings
+    - closest approach < r <= min(endpoint distances): both endpoints are
+      outside/on the circle but the edge dips inside it -> 2 crossings
+    - min(endpoint distances) < r <= max(endpoint distances): one endpoint is
+      inside, the other outside -> 1 crossing
+    - r > max(endpoint distances): the whole edge is inside the circle -> 0
+
+    This lets every radius be evaluated with one vectorized comparison across
+    all edges at once instead of a per-radius quadratic solve + point-dedup.
+
+    Matches the signature and return value of
+    ``NeuronTree.get_sholl_intersection_profile``.
+    """
+    G = tree.get_graph()
+
+    if proj == "xy":
+        indx = [0, 1]
+    elif proj == "xz":
+        indx = [0, 2]
+    elif proj == "yz":
+        indx = [1, 2]
+    else:
+        raise ValueError("Projection %s not implemented" % proj)
+
+    pos_by_node = {n: np.round(np.asarray(data["pos"])[indx], 2) for n, data in G.nodes(data=True)}
+    coords = [(pos_by_node[u], pos_by_node[v]) for u, v in G.edges()]
+    # remove illegal (projected-degenerate) edges, matching the baseline
+    coords = [c for c in coords if (c[0][0] != c[1][0] or c[0][1] != c[1][1])]
+
+    if len(coords) == 0:
+        if radii is None:
+            radii = [(0.0 / steps) * k for k in range(1, steps + 1)]
+        return [0] * len(radii), [0] + list(radii)
+
+    p1 = np.array([c[0] for c in coords], dtype=float)
+    p2 = np.array([c[1] for c in coords], dtype=float)
+
+    if centroid == "centroid":
+        lines = MultiLineString([(tuple(c[0]), tuple(c[1])) for c in coords])
+        center = np.array(lines.convex_hull.centroid.coords[0], dtype=float)
+    elif centroid == "soma":
+        center = np.asarray(G.nodes[tree.get_root()]["pos"], dtype=float)[indx]
+    else:
+        raise ValueError("Centroid %s is not defined" % centroid)
+
+    if radii is None:
+        endpoint_dists = np.sqrt(np.maximum(
+            np.sum((p1 - center) ** 2, axis=1),
+            np.sum((p2 - center) ** 2, axis=1),
+        ))
+        r_max = np.max(endpoint_dists) if endpoint_dists.size > 0 else 0.0
+        radii = [(r_max / steps) * k for k in range(1, steps + 1)]
+
+    d = p2 - p1
+    a = np.sum(d * d, axis=1)
+
+    p1c = p1 - center
+    p2c = p2 - center
+    d1 = np.sqrt(np.sum(p1c * p1c, axis=1))
+    d2 = np.sqrt(np.sum(p2c * p2c, axis=1))
+    lo_endpoint = np.minimum(d1, d2)
+    hi_endpoint = np.maximum(d1, d2)
+
+    # closest approach of the (clamped) edge to the center
+    b = 2.0 * np.sum(p1c * d, axis=1)
+    t_star = np.clip(-b / (2.0 * a), 0.0, 1.0)
+    closest = p1 + t_star[:, None] * d
+    closest_dist = np.sqrt(np.sum((closest - center) ** 2, axis=1))
+
+    radii_arr = np.asarray(list(radii), dtype=float)[:, None]  # (n_radii, 1)
+    two_crossings = (closest_dist[None, :] < radii_arr) & (radii_arr <= lo_endpoint[None, :])
+    one_crossing = (lo_endpoint[None, :] < radii_arr) & (radii_arr <= hi_endpoint[None, :])
+    counts = np.sum(2 * two_crossings + one_crossing, axis=1)
+
+    intersections = counts.astype(int).tolist()
+    intervals = [0] + list(radii)
+    return intersections, intervals
 
 
 class MorphoPyShollTemplate(dj.Computed):
@@ -46,8 +138,8 @@ class MorphoPyShollTemplate(dj.Computed):
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            counts, radii = tree.get_sholl_intersection_profile(
-                proj='xy', steps=None, centroid='soma', radii=self._radii)
+            counts, radii = sholl_intersection_profile_fast(
+                tree, proj='xy', steps=None, centroid='soma', radii=self._radii)
 
         if verbose:
             print(f"Sholl profile: {counts}")
