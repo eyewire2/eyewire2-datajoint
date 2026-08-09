@@ -2,11 +2,14 @@ from tabnanny import verbose
 import time
 import warnings
 from abc import abstractmethod
+from itertools import combinations
 
 import datajoint as dj
+import networkx as nx
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
+from morphopy.neurontree.utils import angle_between
 
 from eyewire2_datajoint.utils import load_skel, skel_to_morphopy_tree
 
@@ -42,6 +45,137 @@ def _branch_order(neurontree):
             if child not in visited:
                 stack.append((child, child_bo))
     return order
+
+
+def _split_xy_z(vec):
+    """Split a 3D direction vector into an xy-component and a (radial, z) component.
+
+    ``xy`` is the vector projected onto the xy-plane (z dropped). ``rz`` pairs the
+    xy-radial magnitude (always >= 0) with the z-component, so that feeding two
+    such pairs into MorphoPy's ``angle_between`` yields exactly the difference
+    between the two vectors' elevation angles off the xy-plane - i.e. the change
+    in vertical tilt, independent of any turning within the xy-plane.
+
+    Both are padded to 3 components (trailing zero) since ``np.cross`` (used by
+    ``angle_between``) requires 3-dimensional vectors; the padding is a no-op
+    mathematically.
+    """
+    xy = np.array([vec[0], vec[1], 0.0])
+    rz = np.array([np.linalg.norm(vec[:2]), vec[2], 0.0])
+    return xy, rz
+
+
+def _path_angles_xy_z(neurontree):
+    """xy/z counterpart of ``NeuronTree.get_path_angles()``.
+
+    Mirrors its traversal exactly, but reports the turning angle within the
+    xy-plane and the change in elevation angle separately instead of one
+    combined 3D angle.
+    """
+    root = neurontree.get_root()
+    branchpoints = list(neurontree.get_branchpoints())
+    if root in branchpoints:
+        branchpoints.remove(root)
+    tips = neurontree.get_tips()
+    successors = nx.dfs_successors(neurontree.get_graph(), root)
+    nodes_data = neurontree.get_graph().nodes(data=True)
+
+    xy_angle, z_angle = {}, {}
+    for u, v in neurontree.edges():
+        if v not in branchpoints and v not in tips:
+            e1_xy, e1_rz = _split_xy_z(nodes_data[v]["pos"] - nodes_data[u]["pos"])
+            for w in successors[v]:
+                e2_xy, e2_rz = _split_xy_z(nodes_data[w]["pos"] - nodes_data[v]["pos"])
+                xy_angle[v] = angle_between(e1_xy, e2_xy) * 180.0 / np.pi
+                z_angle[v] = angle_between(e1_rz, e2_rz) * 180.0 / np.pi
+    return xy_angle, z_angle
+
+
+def _branch_angles_xy_z(neurontree):
+    """xy/z counterpart of ``NeuronTree.get_branch_angles()``.
+
+    Keeps the same (branchpoint, succ1, succ2) pairs get_branch_angles() would
+    keep (the len(branches) - 1 smallest full 3D angles at each branch point),
+    but reports their xy-plane turning angle and elevation-angle change
+    separately instead of one combined 3D angle.
+    """
+    branchpoints = list(neurontree.get_branchpoints())
+    soma = neurontree.get_root()
+    if soma in branchpoints:
+        branchpoints.remove(soma)
+
+    xy_angle, z_angle = {}, {}
+    for bp in branchpoints:
+        successors = list(neurontree.get_graph().adj[bp].keys())
+        pos_bp = neurontree.get_graph().nodes[bp]["pos"]
+        branches = [
+            (succ, *_split_xy_z(neurontree.get_graph().nodes[succ]["pos"] - pos_bp))
+            for succ in successors
+        ]
+
+        full_angle, xy_pair, z_pair = {}, {}, {}
+        for (s1, xy1, rz1), (s2, xy2, rz2) in combinations(branches, 2):
+            key = (bp, s1, s2)
+            full_angle[key] = angle_between(
+                neurontree.get_graph().nodes[s1]["pos"] - pos_bp,
+                neurontree.get_graph().nodes[s2]["pos"] - pos_bp,
+            ) * 180.0 / np.pi
+            xy_pair[key] = angle_between(xy1, xy2) * 180.0 / np.pi
+            z_pair[key] = angle_between(rz1, rz2) * 180.0 / np.pi
+
+        kept_keys = [k for k, _ in sorted(full_angle.items(), key=lambda item: item[1])[: len(branches) - 1]]
+        for key in kept_keys:
+            xy_angle[key] = xy_pair[key]
+            z_angle[key] = z_pair[key]
+    return xy_angle, z_angle
+
+
+def _tortuosity_components_xy_z(neurontree):
+    """xy/z counterpart of the path_length / euclidean_dist ratio behind tortuosity.
+
+    Mirrors ``NeuronTree.get_topological_minor()``'s walk from each tip back to
+    the nearest branch point/root, but accumulates the xy and z contributions to
+    path_length and euclidean_dist separately instead of the full 3D versions.
+    """
+    root = neurontree.get_root()
+    other_points = set(np.unique(np.append(neurontree.get_branchpoints(), root)).tolist())
+    tips_raw = neurontree.get_tips()
+    tips = set(tips_raw.tolist() if hasattr(tips_raw, "tolist") else tips_raw)
+    G = neurontree.get_graph()
+    nodes_data = G.nodes(data=True)
+
+    def _xy_len(a, b):
+        return float(np.linalg.norm(nodes_data[a]["pos"][:2] - nodes_data[b]["pos"][:2]))
+
+    def _z_len(a, b):
+        return float(abs(nodes_data[a]["pos"][2] - nodes_data[b]["pos"][2]))
+
+    xy_tortuosity, z_tortuosity = [], []
+    nodes = set(tips)
+    while nodes:
+        current_node = nodes.pop()
+        if current_node == root:
+            continue
+
+        cn = current_node
+        pred = next(iter(G.predecessors(current_node)))
+        xy_path_len = _xy_len(cn, pred)
+        z_path_len = _z_len(cn, pred)
+        while pred not in other_points:
+            cn = pred
+            pred = next(iter(G.predecessors(pred)))
+            xy_path_len += _xy_len(cn, pred)
+            z_path_len += _z_len(cn, pred)
+
+        xy_dist = _xy_len(current_node, pred)
+        z_dist = _z_len(current_node, pred)
+        if xy_dist > 0:
+            xy_tortuosity.append(xy_path_len / xy_dist)
+        if z_dist > 0:
+            z_tortuosity.append(z_path_len / z_dist)
+
+        nodes.add(pred)
+    return xy_tortuosity, z_tortuosity
 
 
 class MorphoPyStatTemplate(dj.Computed):
@@ -144,6 +278,149 @@ class MorphoPyStatTemplate(dj.Computed):
             key = np.random.choice(self.fetch('KEY'))
         stats = (self & key).fetch1()
         
+        swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
+        swc_file = swc_file.full_path
+        post_has_axon = 0 if post_has_axon is None else post_has_axon
+
+        skel = load_skel(swc_file, target_unit='um',
+                         zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
+        tree = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
+
+        soma_xyz = skel.soma.center
+        non_axon = skel.ntype != 2
+        xlim = (skel.nodes[non_axon, 0].min() - soma_xyz[0] - 10, skel.nodes[non_axon, 0].max() - soma_xyz[0] + 10)
+        ylim = (skel.nodes[non_axon, 1].min() - soma_xyz[1] - 10, skel.nodes[non_axon, 1].max() - soma_xyz[1] + 10)
+
+        fig, ax = plt.subplots(1, 1, figsize=(6, 6))
+        print(stats)
+        tree.draw_2D(fig, projection='xy')
+        ax.set_aspect('equal', 'box')
+        ax.plot(0, 0, marker='o', color='red', markersize=8, label='soma')
+        ax.set(xlim=xlim, ylim=ylim)
+        plt.show()
+
+
+class MorphoPyStatXYZTemplate(dj.Computed):
+    """Copy of ``MorphoPyStatTemplate`` with ``path_angle``, ``tortuosity`` and
+    ``branch_angle`` each split into an ``xy_`` component (within the xy-plane,
+    x and y not split further) and a ``z_`` component (change in elevation off
+    the xy-plane, resp. vertical excursion), instead of one combined 3D value.
+    """
+
+    database = ""
+    _zlim = None
+    _rlim = None
+    _r_center = 'soma'
+    _radius_metric = 'calibrated'
+
+    @property
+    def definition(self):
+        definition = f"""
+            -> self.tab_skel_final
+            post_has_axon : bool  # Has Axon?
+            ---
+            branch_points : int32
+            width : float32
+            depth : float32
+            height : float32
+            stems : int32
+            tips : int32
+            total_length : float32
+            total_surface : float32
+            total_volume : float32
+            max_branch_order : int32
+            tree_asymmetry : float32
+            max_segment_path_length : float32
+            median_intermediate_segment_pl : float32
+            median_terminal_segment_pl : float32
+            xy_path_angle_median : float32
+            xy_path_angle_mean : float32
+            xy_path_angle_std : float32
+            xy_path_angle_q5 : float32
+            xy_path_angle_q95 : float32
+            z_path_angle_median : float32
+            z_path_angle_mean : float32
+            z_path_angle_std : float32
+            z_path_angle_q5 : float32
+            z_path_angle_q95 : float32
+            xy_tortuosity_median : float32
+            xy_tortuosity_mean : float32
+            xy_tortuosity_std : float32
+            xy_tortuosity_q5 : float32
+            xy_tortuosity_q95 : float32
+            z_tortuosity_median : float32
+            z_tortuosity_mean : float32
+            z_tortuosity_std : float32
+            z_tortuosity_q5 : float32
+            z_tortuosity_q95 : float32
+            xy_branch_angle_median : float32
+            xy_branch_angle_mean : float32
+            xy_branch_angle_std : float32
+            xy_branch_angle_q5 : float32
+            xy_branch_angle_q95 : float32
+            z_branch_angle_median : float32
+            z_branch_angle_mean : float32
+            z_branch_angle_std : float32
+            z_branch_angle_q5 : float32
+            z_branch_angle_q95 : float32
+            radius_median : float32
+            radius_mean : float32
+            radius_std : float32
+            radius_q5 : float32
+            radius_q95 : float32
+            max_path_dist_to_soma = NULL : float32
+            mean_soma_exit_angle = NULL : float32
+            """
+        return definition
+
+    @property
+    @abstractmethod
+    def tab_skel_final(self):
+        pass
+
+    @property
+    def key_source(self):
+        try:
+            return (self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>3").proj()
+        except (AttributeError, TypeError):
+            pass
+
+    def make(self, key, verbose=False, dry_run=False, timeit=False):
+        t0 = time.time()
+
+        swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
+        swc_file = swc_file.full_path
+        post_has_axon = 0 if post_has_axon is None else post_has_axon
+
+        skel = load_skel(swc_file, target_unit='um',
+                         zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
+        morph = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
+
+        t1 = time.time()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            morph_stats = dict(compute_morphometric_statistics(
+                neurontree=morph, incl_no_radii=True, incl_radii=True, split_xy_z=True).iloc[0])
+
+        t2 = time.time()
+
+        row = dict(**key, post_has_axon=post_has_axon, **morph_stats)
+        if not dry_run:
+            self.insert1(row)
+
+        t3 = time.time()
+        if timeit:
+            print(f"[make] load took {t1 - t0:.2f} seconds")
+            print(f"[make] compute_morphometric_statistics took {t2 - t1:.2f} seconds")
+            print(f"[make] insert1 took {t3 - t2:.2f} seconds")
+            print(f"[make] Total time: {t3 - t0:.2f} seconds")
+
+
+    def plot1(self, key=None):
+        if key is None:
+            key = np.random.choice(self.fetch('KEY'))
+        stats = (self & key).fetch1()
+
         swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
         swc_file = swc_file.full_path
         post_has_axon = 0 if post_has_axon is None else post_has_axon
@@ -343,12 +620,18 @@ class MorphoPyStatAxonTemplate(dj.Computed):
             print(f"[make] Total time: {t3 - t0:.2f} seconds")
 
 
-def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_radii=True, format="wide", verbose=False):
+def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_radii=True, format="wide", verbose=False,
+                                     split_xy_z=False):
     """
     Compute various morphometric statistics of a NeuronTree.
 
     Robust to degenerate / tiny trees: empty arrays are replaced by
     sensible dummy values so all non-nullable schema fields get filled.
+
+    :param split_xy_z: if True, report ``path_angle``, ``branch_angle`` and
+        ``tortuosity`` as separate ``xy_`` (within the xy-plane) and ``z_``
+        (change in elevation off the xy-plane, resp. vertical excursion) fields
+        instead of one combined 3D field each.
     """
     if neurontree is None:
         return None
@@ -409,11 +692,20 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
         # --- gather raw quantities defensively -----------------------------------
         tips = neurontree.get_tips()
 
-        try:
-            path_angles = list(neurontree.get_path_angles().values())
-        except (ValueError, IndexError) as e:
-            print(f"[morphopy] path_angles failed: {e}")
-            path_angles = []
+        if split_xy_z:
+            try:
+                xy_path_angles, z_path_angles = _path_angles_xy_z(neurontree)
+                xy_path_angles = list(xy_path_angles.values())
+                z_path_angles = list(z_path_angles.values())
+            except (ValueError, IndexError) as e:
+                print(f"[morphopy] path_angles (xy/z) failed: {e}")
+                xy_path_angles, z_path_angles = [], []
+        else:
+            try:
+                path_angles = list(neurontree.get_path_angles().values())
+            except (ValueError, IndexError) as e:
+                print(f"[morphopy] path_angles failed: {e}")
+                path_angles = []
 
         # topological minor — may fail on degenerate trees
         try:
@@ -431,27 +723,46 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
             terminal_segment_pl = [v for k, v in segment_length.items() if k[1] in tips]
             intermediate_segment_pl = [v for k, v in segment_length.items() if k[1] not in tips]
 
-            try:
-                tortuosity = [
-                    e[2]["path_length"] / e[2]["euclidean_dist"]
-                    for e in R.edges(data=True)
-                    if e[2].get("euclidean_dist", 0) > 0
-                ]
-            except (ValueError, IndexError) as e:
-                print(f"[morphopy] tortuosity failed: {e}")
-                tortuosity = []
+            if split_xy_z:
+                try:
+                    xy_tortuosity, z_tortuosity = _tortuosity_components_xy_z(neurontree)
+                except (ValueError, IndexError) as e:
+                    print(f"[morphopy] tortuosity (xy/z) failed: {e}")
+                    xy_tortuosity, z_tortuosity = [], []
 
-            try:
-                branch_angles = list(R.get_branch_angles().values())
-            except (ValueError, IndexError) as e:
-                print(f"[morphopy] branch_angles failed: {e}")
-                branch_angles = []
+                try:
+                    xy_branch_angles, z_branch_angles = _branch_angles_xy_z(R)
+                    xy_branch_angles = list(xy_branch_angles.values())
+                    z_branch_angles = list(z_branch_angles.values())
+                except (ValueError, IndexError) as e:
+                    print(f"[morphopy] branch_angles (xy/z) failed: {e}")
+                    xy_branch_angles, z_branch_angles = [], []
+            else:
+                try:
+                    tortuosity = [
+                        e[2]["path_length"] / e[2]["euclidean_dist"]
+                        for e in R.edges(data=True)
+                        if e[2].get("euclidean_dist", 0) > 0
+                    ]
+                except (ValueError, IndexError) as e:
+                    print(f"[morphopy] tortuosity failed: {e}")
+                    tortuosity = []
+
+                try:
+                    branch_angles = list(R.get_branch_angles().values())
+                except (ValueError, IndexError) as e:
+                    print(f"[morphopy] branch_angles failed: {e}")
+                    branch_angles = []
         else:
             segment_length = {}
             terminal_segment_pl = []
             intermediate_segment_pl = []
-            tortuosity = []
-            branch_angles = []
+            if split_xy_z:
+                xy_tortuosity, z_tortuosity = [], []
+                xy_branch_angles, z_branch_angles = [], []
+            else:
+                tortuosity = []
+                branch_angles = []
 
         extent = neurontree.get_extent()
         z["width"] = extent[0]
@@ -496,9 +807,17 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
         z["median_terminal_segment_pl"] = _safe_median(terminal_segment_pl, default=0.0)
 
         for stat in ["median", "mean", "std", "q5", "q95"]:
-            z[f"path_angle_{stat}"]   = _get_stats(path_angles,   stat, dummy=EMPTY_DUMMY["path_angle"])
-            z[f"tortuosity_{stat}"]   = _get_stats(tortuosity,    stat, dummy=EMPTY_DUMMY["tortuosity"])
-            z[f"branch_angle_{stat}"] = _get_stats(branch_angles, stat, dummy=EMPTY_DUMMY["branch_angle"])
+            if split_xy_z:
+                z[f"xy_path_angle_{stat}"]   = _get_stats(xy_path_angles,   stat, dummy=EMPTY_DUMMY["path_angle"])
+                z[f"z_path_angle_{stat}"]    = _get_stats(z_path_angles,    stat, dummy=EMPTY_DUMMY["path_angle"])
+                z[f"xy_tortuosity_{stat}"]   = _get_stats(xy_tortuosity,    stat, dummy=EMPTY_DUMMY["tortuosity"])
+                z[f"z_tortuosity_{stat}"]    = _get_stats(z_tortuosity,     stat, dummy=EMPTY_DUMMY["tortuosity"])
+                z[f"xy_branch_angle_{stat}"] = _get_stats(xy_branch_angles, stat, dummy=EMPTY_DUMMY["branch_angle"])
+                z[f"z_branch_angle_{stat}"]  = _get_stats(z_branch_angles,  stat, dummy=EMPTY_DUMMY["branch_angle"])
+            else:
+                z[f"path_angle_{stat}"]   = _get_stats(path_angles,   stat, dummy=EMPTY_DUMMY["path_angle"])
+                z[f"tortuosity_{stat}"]   = _get_stats(tortuosity,    stat, dummy=EMPTY_DUMMY["tortuosity"])
+                z[f"branch_angle_{stat}"] = _get_stats(branch_angles, stat, dummy=EMPTY_DUMMY["branch_angle"])
 
         # tree asymmetry
         try:

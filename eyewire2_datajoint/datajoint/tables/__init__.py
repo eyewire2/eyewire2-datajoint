@@ -14,7 +14,7 @@ from .gauss_xy_stats import GaussXYStatsTemplate
 from .mesh import MeshTemplate
 from .morphopy_dists import MorphoPyDistsTemplate
 from .morphopy_sholl import MorphoPyShollTemplate
-from .morphopy_stats import MorphoPyStatTemplate, MorphoPyStatRadiiTemplate, MorphoPyStatAxonTemplate
+from .morphopy_stats import MorphoPyStatTemplate, MorphoPyStatXYZTemplate, MorphoPyStatRadiiTemplate, MorphoPyStatAxonTemplate
 from .pairwise_dist import HullOverlapTemplate, CrossHullOverlapTemplate, CrossSkelHullOverlapTemplate
 from .skel import SkelParamsTemplate, SkelTemplate
 from .skel_final import SkelFinalTemplate
