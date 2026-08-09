@@ -22,7 +22,7 @@ from tqdm import tqdm
 from eyewire2_datajoint.utils import plot_skel, load_mesh, load_skel
 from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils.postprocess import (
-    apply_manual_axon, connect_skeleton_without_mesh, finalize_skel, postprocess_axon,
+    apply_manual_axon, connect_skeleton_without_mesh, finalize_skel, postprocess_axon, warp_skeleton,
 )
 
 
@@ -93,6 +93,67 @@ def _rerun_axon_compute(args):
             old_has_axon=None, new_has_axon=None, changed=False,
             tmp_npz=None, tmp_swc=None, error=repr(e),
         )
+
+
+def _reflatten_compute(args):
+    """Worker: recompute ONLY the pywarper flattening for one already-final
+    skeleton, from its stored raw (pre-warp) node positions, through a NEW
+    SAC surface's global map (no DB access).
+
+    Everything else -- edges/topology, ntype (axon labels), radii (including
+    any 'calibrated' key from SkelFinalCal), node2verts/vert2node, and the
+    soma's shape (axes/rotation; only its center moves) -- is carried over
+    unchanged from the stored final skeleton. Writes the result to
+    ``new_npz``/``new_swc`` (unless ``dry_run``). Never raises (errors are
+    returned in ``error``)."""
+    (old_key, new_key, old_npz, new_npz, new_swc,
+     new_global_map_path, soma_ipl_exclusion_zbounds, dry_run) = args
+    try:
+        skel = load_skel(old_npz, target_unit='um')
+        nodes_raw = skel.extra.get('nodes_raw')
+        if nodes_raw is None:
+            return dict(old_key=old_key, new_key=new_key, ok=False, error=None,
+                        skip_reason="no 'nodes_raw' stored on this skeleton (predates this "
+                                    "feature) -- needs a full recompute")
+        if skel.ntype is not None and np.any(skel.ntype == -1):
+            return dict(old_key=old_key, new_key=new_key, ok=False, error=None,
+                        skip_reason="soma was rerooted out of the IPL under the old warp -- "
+                                    "nodes_raw no longer aligns with node order; needs a full recompute")
+
+        with np.load(new_global_map_path, allow_pickle=True) as data:
+            new_global_map = dict(data)
+
+        skel.nodes = np.asarray(nodes_raw, dtype=float)
+        skel_new, _ = warp_skeleton(skel=skel, surface_mapping=new_global_map, verbose=False)
+
+        if soma_ipl_exclusion_zbounds is not None:
+            z_min, z_max = soma_ipl_exclusion_zbounds
+            if z_min <= float(skel_new.soma.center[2]) <= z_max:
+                return dict(old_key=old_key, new_key=new_key, ok=False, error=None,
+                            skip_reason="soma lands inside the IPL exclusion zone under the new "
+                                        "surface -- needs a full recompute to reroot correctly")
+
+        old_post = skel.extra.get('postprocessing', {})
+        skel_new.extra['postprocessing'] = {**old_post, 'reflattened_from': old_key}
+
+        result = dict(
+            old_key=old_key, new_key=new_key, ok=True, error=None, skip_reason=None,
+            new_npz=new_npz, new_swc=new_swc,
+            n_nodes=len(skel_new.nodes), n_edges=len(skel_new.edges),
+            post_has_soma=bool(1 in skel_new.ntype), post_has_axon=bool(2 in skel_new.ntype),
+            soma_xyz_um=tuple(float(c) for c in skel_new.soma.center),
+            has_calibrated=bool('calibrated' in skel_new.radii),
+        )
+        if not dry_run:
+            skel_new.convert_unit(target_unit='um')
+            if skel_new.node2verts is not None and len(skel_new.node2verts) == 0:
+                skel_new.node2verts = None
+                skel_new.vert2node = None
+            skel_new.to_npz(path=new_npz)
+            skel_new.to_swc(new_swc)
+        return result
+    except Exception as e:  # noqa: BLE001 - report, never crash the pool
+        return dict(old_key=old_key, new_key=new_key, ok=False, error=repr(e), skip_reason=None)
 
 
 class _AxonCorrector:
@@ -1193,6 +1254,212 @@ class SkelFinalTemplate(dj.Computed):
                   f"(+{gained} gained axon, -{lost} lost axon, {relabelled} relabelled)"
                   + (" [DRY RUN - nothing written]" if dry_run else ""))
         return changed
+
+    def reflatten(self, old_warper_key, new_warper_key, restriction=None, *,
+                  exists='error', processes=1, dry_run=False, verbose=True):
+        """Recompute ONLY the pywarper flattening for cells already finalized
+        under ``old_warper_key``, writing new rows under ``new_warper_key``.
+
+        Meant for updating the SAC surface (e.g. after collecting more SACs)
+        without rerunning soma detection, axon detection, or mesh-based radius
+        calibration -- add the new surface/warp (``tab_warper.tab_surface`` +
+        ``tab_warper.add1``), then call this instead of a full ``populate()``.
+
+        For each matched cell this reuses the stored raw (pre-warp) node
+        positions (``skel.extra['nodes_raw']``, saved by ``warp_skeleton``),
+        re-warps them through ``new_warper_key``'s SAC surface mapping, and
+        keeps everything else -- edges/topology, ntype (axon labels, including
+        manual corrections), radii (including a 'calibrated' key if
+        SkelFinalCal already ran), node2verts/vert2node, and the soma's shape
+        (axes/rotation; only its center moves) -- exactly as stored.
+
+        A cell is skipped (warning logged, nothing written) when the fast path
+        can't be trusted:
+          - no ``nodes_raw`` was stored for it (skeleton predates this),
+          - its soma was rerooted out of the IPL under the OLD warp (ds==1
+            only) -- the reroot renumbers nodes without updating
+            ``nodes_raw``, so raw/warped alignment no longer holds,
+          - its soma newly lands inside the IPL exclusion zone under the NEW
+            surface (ds==1 only) -- needs a full recompute to reroot there.
+        Skipped cells still need a normal ``populate()``/``make()`` pass for
+        the new warper key.
+
+        Any pre-existing ``AxonManual`` rows are copied over to the new key
+        verbatim -- the axon labelling itself (``ntype``) is carried forward
+        exactly, so this is only bookkeeping, but note the stored AIS
+        coordinates are in the OLD warped space and may drift slightly under
+        the new one (they are only used as a nearest-node lookup on a future
+        ``rerun_axon_detection``).
+
+        If the source skeleton's radii already include a 'calibrated' key,
+        that key is carried over to the new file too, so
+        ``SkelFinalCal.populate_cheap()`` can write the new SkelFinalCal row
+        without touching the mesh again. Downstream feature tables
+        (ConvexHull, MorphoPyStat, Density*, Sholl, ...) key off
+        SkelFinal/SkelFinalCal as usual -- a normal ``.populate()`` on them
+        afterward is all they need.
+
+        Parameters
+        ----------
+        old_warper_key, new_warper_key
+            Restrictions each selecting exactly one row of ``self.tab_warper``
+            -- the source surface/warp to reflatten FROM, and the (already
+            inserted) target surface/warp to reflatten TO. Must share the
+            same ``ds``.
+        restriction
+            Further restricts which cells (of those already finalized under
+            ``old_warper_key``) to process. Default: all of them.
+        exists
+            'error' (default) raises if a row already exists for a cell under
+            ``new_warper_key``; 'skip' leaves it alone; 'overwrite' recomputes
+            and replaces it.
+        processes
+            Number of worker processes for the warp recompute (default 1).
+        dry_run
+            If True, report what would happen without writing files or the
+            database.
+        verbose
+            Print a progress bar and a summary.
+
+        Returns
+        -------
+        dict with ``'inserted'`` (list of new keys) and ``'skipped'`` (list of
+        ``{**key, 'reason'}``) entries.
+        """
+        if exists not in {'error', 'skip', 'overwrite'}:
+            raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'error', 'skip', or 'overwrite'.")
+        if restriction is None:
+            restriction = {}
+
+        old_warper_rows = (self.tab_warper & old_warper_key).fetch(as_dict=True)
+        new_warper_rows = (self.tab_warper & new_warper_key).fetch(as_dict=True)
+        if len(old_warper_rows) != 1:
+            raise ValueError(f"old_warper_key must select exactly one Warper row, matched {len(old_warper_rows)}.")
+        if len(new_warper_rows) != 1:
+            raise ValueError(f"new_warper_key must select exactly one Warper row, matched {len(new_warper_rows)}.")
+        old_warper_row, new_warper_row = old_warper_rows[0], new_warper_rows[0]
+        if old_warper_row['ds'] != new_warper_row['ds']:
+            raise ValueError(f"old_warper_key (ds={old_warper_row['ds']}) and new_warper_key "
+                             f"(ds={new_warper_row['ds']}) must be the same dataset.")
+        ds = int(new_warper_row['ds'])
+        new_global_map_path = (self.tab_warper.tab_surface & new_warper_key).fetch1('global_map_path')
+        soma_ipl_exclusion_zbounds = (-5.0, 22.0) if ds == 1 else None
+
+        pk = self.heading.primary_key
+        warper_pk = self.tab_warper.heading.primary_key
+        skel_pk = [k for k in pk if k not in warper_pk]
+
+        old_rows = (self & old_warper_key & restriction).fetch(as_dict=True)
+
+        tasks = []
+        skipped = []
+        for row in old_rows:
+            old_key = {k: row[k] for k in pk}
+            if row.get('skel_file') is None:  # error row -- nothing to reflatten
+                skipped.append({**old_key, 'reason': 'source row has no skel_file (errored)'})
+                continue
+            new_key = {**{k: row[k] for k in skel_pk}, **{k: new_warper_row[k] for k in warper_pk}}
+
+            if self & new_key:
+                if exists == 'error':
+                    raise FileExistsError(f"SkelFinal row already exists for {new_key}.")
+                elif exists == 'skip':
+                    skipped.append({**new_key, 'reason': 'already exists'})
+                    continue
+                elif exists == 'overwrite' and not dry_run:
+                    # cascades to downstream feature tables + this row's Soma/AxonManual
+                    # parts, which get reinserted below alongside the recomputed row.
+                    (self & new_key).delete(prompt=False)
+
+            cell = row['cell']
+            skel_hash = (self.tab_skel.tab_skel_params & new_key).fetch1('skel_hash')
+            location = get_data_dir(ds=ds, kind='skel_final')
+            skel_flat_dir = os.path.join(location, new_warper_row['warper_hash'], skel_hash)
+            os.makedirs(skel_flat_dir, exist_ok=True)
+            new_npz = os.path.join(skel_flat_dir, f"{cell}.npz")
+            new_swc = os.path.join(skel_flat_dir, f"{cell}.swc")
+
+            tasks.append((old_key, new_key, row['skel_file'].full_path, new_npz, new_swc,
+                         new_global_map_path, soma_ipl_exclusion_zbounds, dry_run))
+
+        if verbose:
+            tags = []
+            if dry_run:
+                tags.append("DRY RUN")
+            if processes and processes > 1:
+                tags.append(f"{processes} processes")
+            suffix = f" [{', '.join(tags)}]" if tags else ""
+            pre_skip = f" ({len(skipped)} pre-skipped)" if skipped else ""
+            print(f"reflatten: {len(tasks)} cell(s) {old_warper_key} -> {new_warper_key}{suffix}{pre_skip}")
+
+        inserted = []
+
+        def _handle(res):
+            if res['error'] is not None:
+                warnings.warn(f"reflatten failed for {res['old_key']}: {res['error']}")
+                skipped.append({**res['new_key'], 'reason': res['error']})
+                return
+            if not res['ok']:
+                warnings.warn(f"reflatten skipped {res['old_key']}: {res['skip_reason']}")
+                skipped.append({**res['new_key'], 'reason': res['skip_reason']})
+                return
+            if dry_run:
+                inserted.append(res['new_key'])
+                return
+
+            soma_rad_a_um, soma_rad_b_um, soma_rad_c_um, soma_rot = (
+                self.Soma & res['old_key']).fetch1(
+                    'soma_rad_a_um', 'soma_rad_b_um', 'soma_rad_c_um', 'soma_rot')
+            soma_rad_um = (soma_rad_a_um * soma_rad_b_um * soma_rad_c_um) ** (1 / 3)
+            soma_x_um, soma_y_um, soma_z_um = res['soma_xyz_um']
+
+            master_row = {
+                **res['new_key'],
+                'skel_file': res['new_npz'],
+                'swc_file': res['new_swc'],
+                'post_has_soma': res['post_has_soma'],
+                'post_has_axon': res['post_has_axon'],
+                'n_nodes': res['n_nodes'],
+                'n_edges': res['n_edges'],
+            }
+            soma_row = dict(
+                **res['new_key'],
+                soma_x_um=soma_x_um, soma_y_um=soma_y_um, soma_z_um=soma_z_um, soma_rad_um=soma_rad_um,
+                soma_rad_a_um=soma_rad_a_um, soma_rad_b_um=soma_rad_b_um, soma_rad_c_um=soma_rad_c_um,
+                soma_rot=soma_rot,
+            )
+            self.insert1(row=master_row)
+            self.Soma().insert1(row=soma_row)
+
+            axon_rows = (self.AxonManual & res['old_key']).fetch(as_dict=True)
+            if axon_rows:
+                # each row already carries old_key's pk fields (incl. axon_idx) plus its
+                # secondary columns; overwrite just the pk fields that differ (the warper
+                # ones) with new_key's values, leaving axon_idx and the annotation as-is.
+                self.AxonManual().insert(
+                    [{**r, **res['new_key']} for r in axon_rows],
+                    allow_direct_insert=True,
+                )
+            inserted.append(res['new_key'])
+
+        try:
+            if processes and processes > 1:
+                with mp.Pool(processes) as pool:
+                    for res in tqdm(pool.imap_unordered(_reflatten_compute, tasks),
+                                    total=len(tasks), disable=not verbose):
+                        _handle(res)
+            else:
+                for task in tqdm(tasks, disable=not verbose):
+                    _handle(_reflatten_compute(task))
+        except KeyboardInterrupt:
+            print(f"\nInterrupted after {len(inserted)}/{len(tasks)} cell(s) inserted "
+                  f"({len(skipped)} skipped so far).")
+            return {'inserted': inserted, 'skipped': skipped}
+
+        if verbose:
+            print(f"reflatten: {len(inserted)} inserted, {len(skipped)} skipped"
+                  + (" [DRY RUN - nothing written]" if dry_run else ""))
+        return {'inserted': inserted, 'skipped': skipped}
 
     def correct_axon(self, keys):
         """Open the interactive manual axon-correction tool for one cell, or a whole

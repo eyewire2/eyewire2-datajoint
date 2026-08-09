@@ -11,6 +11,7 @@ import pywarper
 import skeliner as sk
 from matplotlib import pyplot as plt
 from pywarper.unwarper import unwarp_nodes, unwarp_skeleton
+from tqdm import tqdm
 
 from eyewire2_datajoint.datajoint.tables.density_polar import (
     DensityPolarMarginalsTemplate, _plot_r_marginal, _plot_theta_marginal, _plot_z_marginal,
@@ -247,6 +248,51 @@ class SkelFinalCalTemplate(dj.Computed):
         skel.to_swc(swc_cal_file, radius_metric='calibrated')
 
         self.insert1({**key, 'swc_cal_file': swc_cal_file})
+
+    def make_cheap(self, key, verbose=False):
+        """Fast path for a SkelFinal row whose ``skel_file`` ALREADY carries a
+        'calibrated' radii key -- e.g. carried forward by
+        ``SkelFinal.reflatten()`` from a sibling row computed under a
+        different SAC surface. Mesh ray-casting only depends on the raw node
+        positions and the mesh, neither of which changed, so this skips
+        ``calibrate_radii()`` entirely and just writes the calibrated SWC.
+
+        Raises ``ValueError`` if the stored skeleton has no 'calibrated'
+        radii -- call ``make()`` for that cell instead.
+        """
+        skel_file = (self.tab_skel_final & key).fetch1('skel_file').full_path
+        skel = load_skel(skel_file, target_unit='um')
+        if 'calibrated' not in skel.radii:
+            raise ValueError(f"{key}: stored skeleton has no 'calibrated' radii; use make() instead.")
+
+        swc_cal_file = str(skel_file).replace('.npz', '_cal.swc')
+        skel.to_swc(swc_cal_file, radius_metric='calibrated')
+        if verbose:
+            print(f"[make_cheap] wrote {swc_cal_file} from already-calibrated radii (no mesh access)")
+        self.insert1({**key, 'swc_cal_file': swc_cal_file})
+
+    def populate_cheap(self, restriction=None, verbose=True):
+        """Bulk ``make_cheap()`` over ``key_source & restriction``, for after
+        ``SkelFinal.reflatten()`` has produced new rows that already carry
+        calibrated radii forward. Cells whose skeleton has no 'calibrated'
+        radii are left alone and returned, for a normal ``populate()`` (full
+        mesh calibration) to pick up instead.
+
+        Returns the list of keys that were NOT cheap-populatable.
+        """
+        if restriction is None:
+            restriction = {}
+        keys = ((self.key_source & restriction) - self.proj()).fetch('KEY')
+        needs_full = []
+        for key in tqdm(keys, disable=not verbose, desc='populate_cheap'):
+            try:
+                self.make_cheap(key, verbose=False)
+            except ValueError:
+                needs_full.append(key)
+        if verbose:
+            print(f"populate_cheap: {len(keys) - len(needs_full)} written cheaply, "
+                  f"{len(needs_full)} need a full make() (no calibrated radii stored)")
+        return needs_full
 
     def plot1(self, key=None, zoom_window_um: float = 5.0, save=False):
         if key is None:
