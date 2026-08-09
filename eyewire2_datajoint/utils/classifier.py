@@ -1,3 +1,4 @@
+import re
 import time
 
 import numpy as np
@@ -5,6 +6,7 @@ import pandas as pd
 import seaborn as sns
 import skfda.representation.basis
 from matplotlib import pyplot as plt
+from scipy.optimize import linear_sum_assignment
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.frozen import FrozenEstimator
@@ -177,7 +179,8 @@ def train_random_forest(
         X, y, apply_augmentation=True, max_depth=None, augment_ratio=0.2,
         noise_level=0.05, balance_rare_classes=False, n_estimators=500,
         class_weight='balanced_subsample', random_state=42, calibrate=True,
-        calibration_method="sigmoid", test_size=0.2, val_size=0.2):
+        calibration_method="sigmoid", test_size=0.2, val_size=0.2,
+        refit_on_all_data=False):
     """
     Train a random forest classifier with optional calibration for better probability estimates.
     Implementation details:
@@ -185,7 +188,22 @@ def train_random_forest(
     - Inner hold-out (20%) from original train for calibration (no augmentation on val)
     - Augment only the inner-train portion (light robustness)
     - Calibrate with cv='prefit' to avoid augmented siblings across folds
+
+    If `refit_on_all_data` is set, the split/train/(optional calibrate) above still runs and
+    its train/test accuracy is still reported, but purely as a diagnostic -- the model actually
+    returned as `rf`/`base_rf` is refit from scratch on 100% of X, y afterwards. Useful when the
+    caller will never score the labeled data itself (e.g. a reference-dataset classifier used only
+    to predict a disjoint target dataset), so holding out part of it buys no real validation of
+    the deployed model and only costs training examples ultra-rare classes can't spare. Not
+    compatible with calibrate=True (calibration needs its own held-out set, which refitting on
+    everything doesn't leave).
     """
+    if refit_on_all_data and calibrate:
+        raise ValueError(
+            "refit_on_all_data=True is not supported together with calibrate=True: "
+            "calibrating the final model would need its own held-out set, which refitting "
+            "on 100% of the data doesn't leave. Set calibrate=False or refit_on_all_data=False."
+        )
 
     print("=" * 60)
     print("RANDOM FOREST CLASSIFIER TRAINING (with calibration)" if calibrate else
@@ -228,7 +246,8 @@ def train_random_forest(
     # Train Random Forest
     print(f"\nTraining Random Forest...")
 
-    if max_depth is None:
+    max_depth_was_auto = max_depth is None
+    if max_depth_was_auto:
         max_depth = min(15, int(np.sqrt(len(X_train_aug))))
     min_samples_leaf = max(1, len(X_train_aug) // 200)
     min_samples_split = max(5, len(X_train_aug) // 100)
@@ -275,6 +294,38 @@ def train_random_forest(
     print(f"\nPerformance Results:")
     print(f"Training Accuracy (on inner augmented train): {train_accuracy:.4f}")
     print(f"Test Accuracy: {test_accuracy:.4f}")
+
+    if refit_on_all_data:
+        print(f"\nRefitting final model on 100% of the {len(X)} labeled rows "
+              f"(train/test accuracy above are diagnostics from the held-out split, "
+              f"not a measure of this model's own fit)...")
+        if apply_augmentation:
+            X_all_aug, y_all_aug = augment_data(
+                X, y,
+                augment_ratio=augment_ratio,
+                noise_level=noise_level,
+                balance_rare_classes=balance_rare_classes,
+                random_state=random_state
+            )
+        else:
+            X_all_aug, y_all_aug = X, y
+
+        final_max_depth = min(15, int(np.sqrt(len(X_all_aug)))) if max_depth_was_auto else max_depth
+        base_rf = RandomForestClassifier(
+            n_estimators=n_estimators,
+            random_state=random_state,
+            max_depth=final_max_depth,
+            min_samples_split=max(5, len(X_all_aug) // 100),
+            min_samples_leaf=max(1, len(X_all_aug) // 200),
+            max_features='sqrt',
+            bootstrap=True,
+            oob_score=True,
+            class_weight=class_weight,
+            n_jobs=-1
+        )
+        base_rf.fit(X_all_aug, y_all_aug)
+        rf = base_rf
+        y_pred = rf.predict(X)
 
     results = {
         'rf': rf,
@@ -353,6 +404,62 @@ def plot_confusion_matrix(y_test, y_pred, test_label='True Label', pred_label='P
     plt.yticks(rotation=0)
     plt.tight_layout()
     return fig, ax
+
+
+def _diagonalize_confusion(cm):
+    """Reorder rows/cols of a (square, same-vocabulary) confusion matrix DataFrame
+    to push mass onto the diagonal, via a maximum-weight bipartite matching
+    (Hungarian algorithm). Purely cosmetic -- doesn't change any values, just makes
+    correct predictions visually easier to spot in the heatmap."""
+    row_ind, col_ind = linear_sum_assignment(cm.values, maximize=True)
+
+    matched_rows = set(row_ind.tolist())
+    matched_cols = set(col_ind.tolist())
+
+    new_row_order = list(row_ind) + [r for r in range(cm.shape[0]) if r not in matched_rows]
+    new_col_order = list(col_ind) + [c for c in range(cm.shape[1]) if c not in matched_cols]
+
+    return cm.iloc[new_row_order, new_col_order]
+
+
+def _natural_sort_key(label):
+    """Sort key that orders embedded digit runs numerically (so 'H2' < 'H10'
+    instead of the lexicographic 'H10' < 'H2')."""
+    return [int(token) if token.isdigit() else token.lower()
+            for token in re.split(r'(\d+)', str(label))]
+
+
+def plot_train_test_confusion_matrices(y_train, y_train_pred, y_test, y_test_pred, save_path, figsize=None):
+    """Save a side-by-side, row-normalized (proportion of each true label) and
+    diagonalized confusion-matrix heatmap for the train and test splits, to a PNG
+    file at `save_path` (no interactive display -- meant for unattended runs)."""
+    labels = sorted(set(y_train) | set(y_train_pred) | set(y_test) | set(y_test_pred), key=_natural_sort_key)
+
+    if figsize is None:
+        side = min(20, 4 + len(labels) * 0.4)
+        figsize = (side * 2, side)
+    fig, axes = plt.subplots(1, 2, figsize=figsize)
+
+    for ax, name, y_true, y_pred in (
+        (axes[0], 'Train', y_train, y_train_pred),
+        (axes[1], 'Test', y_test, y_test_pred),
+    ):
+        cm = pd.crosstab(pd.Series(y_true, name='true'), pd.Series(y_pred, name='pred'))
+        cm = cm.reindex(index=labels, columns=labels, fill_value=0)
+        cm_norm = cm.div(cm.sum(axis=1).replace(0, 1), axis=0)
+        cm_norm = _diagonalize_confusion(cm_norm)
+
+        sns.heatmap(
+            cm_norm, annot=False, cmap='Blues', cbar_kws={'label': 'Proportion'},
+            xticklabels=True, yticklabels=True, linewidths=0.5, linecolor='lightgray', ax=ax,
+        )
+        ax.set_xlabel('Predicted')
+        ax.set_ylabel('True label')
+        ax.set_title(f'{name} confusion matrix (n={len(y_true)})')
+
+    plt.tight_layout()
+    fig.savefig(save_path, dpi=150)
+    plt.close(fig)
 
 
 def plot_feature_importance(rf, feature_names, nmax=10):

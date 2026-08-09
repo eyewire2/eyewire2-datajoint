@@ -63,9 +63,6 @@ Dataset()
 # ## DS2: main CSV spreadsheet
 
 # %%
-Spreadsheet().delete()
-
-# %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import MAIN_COL_DICT
 
 Spreadsheet().add1(ds=2, spsh_id=2,
@@ -111,7 +108,10 @@ JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_
 # %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
 
-populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-05-08")
+populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-08-07")
+
+# %%
+SupervoxelLineage().update_lineage()
 
 # %%
 # SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)

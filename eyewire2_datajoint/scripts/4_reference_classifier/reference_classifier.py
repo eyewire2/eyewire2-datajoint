@@ -39,7 +39,9 @@ import numpy as np
 import pandas as pd
 
 from eyewire2_datajoint.paths import resolve_io_dir, set_data_dir
-from eyewire2_datajoint.utils.classifier import make_basis, predict_top_classes, train_random_forest
+from eyewire2_datajoint.utils.classifier import (
+    make_basis, plot_train_test_confusion_matrices, predict_top_classes, train_random_forest,
+)
 from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_predictions
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
 from eyewire2_datajoint.utils.dj_connect import connect
@@ -65,6 +67,27 @@ def load_data(cfg):
     df = df[~df.index.duplicated(keep='first')]
     logger.info(f"Combined dataframe shape: {df.shape} ({n_dupes} duplicate index entries dropped)")
     return df.reset_index()
+
+
+def merge_labels(df, cfg):
+    """Optionally collapse reference-dataset labels that have too few examples to
+    learn reliably into a shared parent label, via an explicit remap given by
+    `classifier.merge_labels` (merged label -> list of labels it replaces). This is
+    a plain dict-based relabel with no assumption about label naming, so it's safe
+    to reuse across reference datasets whose label schemes are unrelated (e.g.
+    ew1's ew1type subtypes like '37c'/'37d' vs. e2006's celltype Hxx cluster ids)
+    -- each config just defines its own groups, or none."""
+    merge_cfg = cfg['classifier'].get('merge_labels') or {}
+    if not merge_cfg:
+        return df
+
+    target_col = cfg['classifier']['target_col']
+    remap = {source: merged for merged, sources in merge_cfg.items() for source in sources}
+    before = df[target_col].dropna().nunique()
+    df[target_col] = df[target_col].replace(remap)
+    after = df[target_col].dropna().nunique()
+    logger.info(f"Merged {target_col!r} labels via groups {sorted(merge_cfg)}: {before} -> {after} distinct values")
+    return df
 
 
 def compute_validity_mask(df, cfg):
@@ -120,6 +143,24 @@ def engineer_features(df, cfg):
     return df, feat_cols_norm
 
 
+def save_confusion_matrix_plot(clf, cfg):
+    """Save a train-vs-test confusion matrix heatmap (see `classifier.plot_confusion_matrix`
+    in the config) using the held-out split diagnostics from train_random_forest -- these are
+    populated the same way regardless of `refit_on_all_data`, so this reflects the split-based
+    evaluation even when the model actually used for prediction was refit on all reference data."""
+    out_cfg = cfg['output']
+    out_dir = resolve_io_dir(out_cfg)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().replace(minute=0, second=0, microsecond=0).strftime('%Y-%m-%d-%Hh')
+
+    filename_template = out_cfg.get('confusion_matrix_filename_template', 'confusion_matrix_{timestamp}.png')
+    save_path = out_dir / filename_template.format(timestamp=timestamp)
+    plot_train_test_confusion_matrices(
+        clf['y_train_aug'], clf['y_train_pred'], clf['y_test'], clf['y_test_pred'], save_path)
+    logger.info(f"Saved confusion matrix plot to {save_path}")
+    return save_path
+
+
 def train_and_predict(df, feat_cols_norm, cfg):
     clf_cfg = cfg['classifier']
     target_col = clf_cfg['target_col']
@@ -151,7 +192,11 @@ def train_and_predict(df, feat_cols_norm, cfg):
         calibrate=clf_cfg.get('calibrate', True),
         test_size=clf_cfg.get('test_size', 0.2),
         val_size=clf_cfg.get('val_size', 0.2),
+        refit_on_all_data=clf_cfg.get('refit_on_all_data', False),
     )
+
+    if clf_cfg.get('plot_confusion_matrix', False):
+        save_confusion_matrix_plot(clf, cfg)
 
     df_pred = predict_top_classes(
         clf['rf'], df[feat_cols_norm].values, df=df,
@@ -199,7 +244,7 @@ def restrict_to_cellclass(df_labels, cfg):
     classifier_table = getattr(tabs, src_cfg['classifier_table'])
     label_table = getattr(tabs, src_cfg['label_table'])
 
-    classifier_ids = classifier_table().fetch('classifier_id')
+    classifier_ids = classifier_table().to_arrays('classifier_id')
     if len(classifier_ids) == 0:
         raise RuntimeError(
             f"{src_cfg['classifier_table']} has no entries — run its classifier "
@@ -258,6 +303,7 @@ def main(config_path, data_dir=None, no_save=False, no_db_write=False, verbose=F
     cfg = load_config(config_path)
     logger.debug(f"Config: {cfg}")
     df = load_data(cfg)
+    df = merge_labels(df, cfg)
     df = compute_validity_mask(df, cfg)
     df, feat_cols_norm = engineer_features(df, cfg)
     df = train_and_predict(df, feat_cols_norm, cfg)

@@ -157,7 +157,7 @@ def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None, max_age_days=None):
     SupervoxelLineage().export_csv()
     SupervoxelLineage().prune_lineage(cutoff=cutoff, prompt=False, dry_run=False)
     SupervoxelLineage().populate_from_csv(cutoff=cutoff)
-    SupervoxelLineage().sync_from_coords(cutoff=cutoff, suppress_errors=True, display_progress=True)
+    SupervoxelLineage().sync_from_coords(cutoff=cutoff, suppress_errors=True, display_progress=True, refresh_stale=True)
     SupervoxelLineage().update_lineage(f"fetched_at<'{date}'", cutoff=cutoff,
                                        verbose=1, display_progress=True)
 

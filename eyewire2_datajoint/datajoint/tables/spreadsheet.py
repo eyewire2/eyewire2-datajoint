@@ -516,7 +516,9 @@ class SpreadsheetRowTemplate(dj.Computed):
 
         result['link'] = self._process_link_field(df, col_dict, row_values)
 
-        soma_coords = self._process_coord_field(df, col_dict, row_values, coord_key='soma_col')
+        soma_coords = self._process_coord_field(
+            df, col_dict, row_values, coord_key='soma_col', fallback_key='soma_fallback_col'
+        )
         result['soma_annot_x_vox'] = soma_coords['x_vox']
         result['soma_annot_y_vox'] = soma_coords['y_vox']
         result['soma_annot_z_vox'] = soma_coords['z_vox']
@@ -615,11 +617,14 @@ class SpreadsheetRowTemplate(dj.Computed):
         return result
 
     @staticmethod
-    def _process_coord_field(df, col_dict, row_ids, coord_key='soma_col'):
+    def _process_coord_field(df, col_dict, row_ids, coord_key='soma_col', fallback_key=None):
         """Processing of XYZ coordinate fields (parse + voxel-to-micron conversion).
 
         Args:
             coord_key: col_dict key for the coordinate column (e.g. 'soma_col', 'nuc_coords_col').
+            fallback_key: col_dict key for a fallback coordinate column, used only for rows
+                where coord_key yields no valid coordinate. If not present in col_dict (or
+                its column is missing from df), the fallback step is skipped entirely.
 
         Returns:
             DataFrame with columns 'x_um', 'y_um', 'z_um'.
@@ -631,27 +636,53 @@ class SpreadsheetRowTemplate(dj.Computed):
         }, index=df.index)
 
         col_name = SpreadsheetRowTemplate._get_col(df, col_dict, coord_key)
-        if col_name is None:
-            return result
+        if col_name is not None:
+            coord_raw = SpreadsheetRowTemplate._nullify_null_strings(df[col_name].astype(str))
+            valid_mask = coord_raw.notnull()
 
-        coord_raw = SpreadsheetRowTemplate._nullify_null_strings(df[col_name].astype(str))
-        valid_mask = coord_raw.notnull()
+            for idx in df.index[valid_mask]:
+                coord_val = coord_raw.loc[idx]
 
-        for idx in df.index[valid_mask]:
-            soma_coord_raw = coord_raw.loc[idx]
+                if coord_val in ["-", "N/A", "n/a", "0"]:  # Skip known placeholder values, raise warning for unexpected formats
+                    continue
 
-            if soma_coord_raw in ["-", "N/A", "n/a", "0"]:  # Skip known placeholder values, raise warning for unexpected formats
-                continue
+                try:
+                    x, y, z = SpreadsheetRowTemplate.infer_xyz_vox(coord_val)
+                    result.loc[idx, 'x_vox'] = x
+                    result.loc[idx, 'y_vox'] = y
+                    result.loc[idx, 'z_vox'] = z
+                except Exception as e:
+                    warnings.warn(
+                        f"Failed to parse coords for row {row_ids.loc[idx]} ({coord_key}): {e}"
+                    )
 
-            try:
-                x, y, z = SpreadsheetRowTemplate.infer_xyz_vox(soma_coord_raw)
-                result.loc[idx, 'x_vox'] = x
-                result.loc[idx, 'y_vox'] = y
-                result.loc[idx, 'z_vox'] = z
-            except Exception as e:
-                warnings.warn(
-                    f"Failed to parse coords for row {row_ids.loc[idx]} ({coord_key}): {e}"
-                )
+        if fallback_key:
+            fallback_col = SpreadsheetRowTemplate._get_col(df, col_dict, fallback_key)
+            if fallback_col is not None:
+                missing_mask = result['x_vox'].isnull()
+                if missing_mask.any():
+                    fallback_raw = SpreadsheetRowTemplate._nullify_null_strings(
+                        df.loc[missing_mask, fallback_col].astype(str)
+                    )
+                    n_used = 0
+                    for idx in fallback_raw.index[fallback_raw.notnull()]:
+                        fallback_val = fallback_raw.loc[idx]
+
+                        if fallback_val in ["-", "N/A", "n/a", "0"]:
+                            continue
+
+                        try:
+                            x, y, z = SpreadsheetRowTemplate.infer_xyz_vox(fallback_val)
+                            result.loc[idx, 'x_vox'] = x
+                            result.loc[idx, 'y_vox'] = y
+                            result.loc[idx, 'z_vox'] = z
+                            n_used += 1
+                        except Exception as e:
+                            warnings.warn(
+                                f"Failed to parse fallback coords for row {row_ids.loc[idx]} ({fallback_key}): {e}"
+                            )
+                    if n_used:
+                        print(f"Used fallback coordinate for {n_used} rows.")
 
         return result
 
