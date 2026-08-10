@@ -42,9 +42,7 @@ from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import CO
 bc_schema = setup(create_tables=True)
 
 # %%
-diagram = dj.Diagram(
-    bc_schema,
-)
+diagram = dj.Diagram(bc_schema)
 diagram
 
 # %% [markdown]
@@ -80,7 +78,6 @@ files = [f for f in sorted(os.listdir(EW2_MAIN_DIR)) if f.startswith("Eyewire II
 latest_spsh = files[-1]
 print(latest_spsh)
 
-# %%
 Spreadsheet().sync_csv(ds=2, spsh_id=2, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
 
@@ -103,40 +100,12 @@ JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'
 JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
-# ## Lineages
+# # Lineages
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
 
 populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-08-07")
-
-# %%
-SupervoxelLineage().update_lineage()
-
-# %%
-# SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
-
-# %%
-# SupervoxelFromCoord().export_csv()
-
-# %%
-# SupervoxelFromCoord().sync_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
-
-# %%
-# SupervoxelFromCoord().export_csv()
-
-# %%
-# SupervoxelLineage().populate_from_csv(verbose=True)
-
-# %%
-# #SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True)
-# SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
-
-# %%
-SupervoxelLineage()
-
-# %%
-#SupervoxelLineage().export_csv()
 
 # %% [markdown]
 # # Mesh download
@@ -227,7 +196,7 @@ len(Skel())
 # %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_skel_final
 
-populate_skel_final(processes=15, exists='overwrite')
+populate_skel_final(processes=15, exists='accept')
 
 # %%
 # DEBUG = True
@@ -314,14 +283,15 @@ df_ribbons.head()
 RibbonCounts().insert(df_ribbons, skip_duplicates=True)
 
 # %% [markdown]
-# # Cell coordinates
+# # Cell Type
 
 # %%
-SpreadsheetCell()
+CellTypeClassifier()
 
 # %%
-df_no_coords = (SpreadsheetCell() & "ds=2 AND (soma_annot_x_vox IS NULL) AND (status_alt='Include' OR status_alt IS NULL) AND (cell IS NOT NULL)").proj("cell").to_pandas()
-CellCoord().populate(df_no_coords, processes=1, make_kwargs=dict(verbose=True), display_progress=True, suppress_errors=True)
+np.unique((CellType() & "classifier_id=7").fetch('label1'))
+
+# %%
 
 # %%
 

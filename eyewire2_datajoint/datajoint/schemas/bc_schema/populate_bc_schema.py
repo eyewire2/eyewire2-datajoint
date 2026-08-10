@@ -153,10 +153,17 @@ def populate_supervoxel_lineages(ds=2, spsh_id=2, date=None, max_age_days=None):
     SupervoxelFromCoord().sync_from_spreadsheet(ds=ds, spsh_id=spsh_id, spreadsheet_cell_tab=SpreadsheetCell)
     SupervoxelLineage().export_csv()
     SupervoxelLineage().prune_lineage(cutoff=cutoff, prompt=False, dry_run=False)
-    SupervoxelLineage().populate_from_csv(cutoff=cutoff)
+    SupervoxelLineage().populate_from_csv(source=SupervoxelFromCoord(), cutoff=cutoff)
     SupervoxelLineage().sync_from_coords(cutoff=cutoff, suppress_errors=True, display_progress=True, refresh_stale=True)
-    SupervoxelLineage().update_lineage(f"fetched_at<'{date}'", cutoff=cutoff,
-                                       verbose=1, display_progress=True)
+
+    # Only refresh lineages needed for soma coords — nuc lineages rarely change and
+    # are not worth the CAVE round-trips.
+    soma_ids = (SupervoxelFromCoord() & 'kind="soma" AND super_vox_id iS NOT NULL').to_arrays('super_vox_id')
+    sv_ids = (SupervoxelLineage() & f"fetched_at<'{date}'").to_arrays('super_vox_id')
+    keys = [{'super_vox_id': sv} for sv in np.intersect1d(soma_ids, sv_ids)]
+    SupervoxelLineage().update_lineage(
+        keys=keys, restriction=None,
+        cutoff=cutoff, verbose=1, display_progress=True)
 
 
 def populate_skel_params():
