@@ -73,7 +73,7 @@ on_sacs = np.random.choice((SpreadsheetCell() & SkelFinal() & "celltype='ON SAC'
 on_sacs
 
 # %%
-cells_to_compute = [720575940563660917]
+cells_to_compute = [720575940563660917, 720575940563663430, 720575940580710552]
 # cells_to_compute = on_sacs
 # cells_to_compute = hcs
 
@@ -167,7 +167,6 @@ ContactRibbonMesh().plot_contact_stats_to_cell(cell=cell1, groups=bc_type_dict, 
 # %%
 fig = ContactRibbonMesh().plot_contact_stats_to_cell(
     cell=cell1, groups=bc_type_dict, group_order=plot_order, palette=palette)[0]
-fig.savefig(f'ContactRibbonMesh-{cell1}.svg')
 
 # %%
 for cell1 in cells_to_compute:

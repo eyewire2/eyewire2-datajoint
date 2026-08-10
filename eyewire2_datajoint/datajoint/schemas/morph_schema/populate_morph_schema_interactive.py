@@ -42,9 +42,7 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema imp
 morph_schema = setup(create_tables=True)
 
 # %%
-diagram = dj.Diagram(
-    morph_schema,
-)
+diagram = dj.Diagram(morph_schema)
 diagram
 
 # %%
@@ -89,7 +87,6 @@ files = [f for f in sorted(os.listdir(EW2_MAIN_DIR)) if f.startswith("Eyewire II
 latest_spsh = files[-1]
 print(latest_spsh)
 
-# %%
 Spreadsheet().sync_csv(ds=2, spsh_id=1, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
 
@@ -212,28 +209,11 @@ JsonState().populate(restriction, processes=5, make_kwargs=dict(exists='accept')
 JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
-# ## Lineages
-
+# # Lineages
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_supervoxel_lineages
 
-populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-05-08")
-
-# %%
-print('done')
-
-# %%
-# SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
-
-# SupervoxelFromCoord().export_csv()
-
-# SupervoxelFromCoord().sync_from_spreadsheet(ds=2, spsh_id=1, spreadsheet_cell_tab=SpreadsheetCell)
-
-# SupervoxelFromCoord().export_csv()
-
-# SupervoxelLineage().populate_from_csv(verbose=True)
-
-# SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
+populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-08-07")
 
 # %%
 #SupervoxelLineage().export_csv()
@@ -269,7 +249,7 @@ Mesh().download_batches(verbose=True, batch_size=10)
 
 # %%
 # Download new meshes
-Mesh().populate("ds=3", make_kwargs=dict(verbose=False, download_missing=True), processes=20, display_progress=True, suppress_errors=False)
+Mesh().populate(make_kwargs=dict(verbose=False, download_missing=True), processes=1, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
 # # Raw skeletons
@@ -436,7 +416,8 @@ BulbDetection()
 SpreadsheetCell & "celltype='H18'"
 
 # %%
-link = BulbDetection().spawn_neuroglancer_link("cell=720575940565021172")
+cells_to_compute = [720575940563660917, 720575940563663430, 720575940580710552]
+link = BulbDetection().spawn_neuroglancer_link("cell=720575940563660917")
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_bulb_profiles
@@ -508,6 +489,9 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema imp
 
 populate_sholl()
 
+# %%
+MorphoPySholl()._radii
+
 # %% [markdown]
 # # Hits edge
 
@@ -518,5 +502,9 @@ populate_hits_edge()
 
 # %%
 HitsEdge()
+
+# %%
+
+# %%
 
 # %%
