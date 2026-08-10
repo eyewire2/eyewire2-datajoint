@@ -161,7 +161,7 @@ def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None, max_age_days=None):
 
     # Only refresh lineages needed for soma coords — nuc lineages rarely change and
     # are not worth the CAVE round-trips.
-    soma_ids = (SupervoxelFromCoord() & 'kind="soma"').to_arrays('super_vox_id')
+    soma_ids = (SupervoxelFromCoord() & 'kind="soma" AND super_vox_id iS NOT NULL').to_arrays('super_vox_id')
     sv_ids = (SupervoxelLineage() & f"fetched_at<'{date}'").to_arrays('super_vox_id')
     keys = [{'super_vox_id': sv} for sv in np.intersect1d(soma_ids, sv_ids)]
     SupervoxelLineage().update_lineage(

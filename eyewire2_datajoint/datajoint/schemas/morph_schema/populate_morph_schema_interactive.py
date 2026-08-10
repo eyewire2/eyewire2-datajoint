@@ -210,9 +210,10 @@ JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_
 
 # %% [markdown]
 # # Lineages
-from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
+# %%
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_supervoxel_lineages
 
-populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-08-07")
+populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-08-07")
 
 # %%
 #SupervoxelLineage().export_csv()
@@ -248,7 +249,7 @@ Mesh().download_batches(verbose=True, batch_size=10)
 
 # %%
 # Download new meshes
-Mesh().populate("ds=3", make_kwargs=dict(verbose=False, download_missing=True), processes=20, display_progress=True, suppress_errors=False)
+Mesh().populate(make_kwargs=dict(verbose=False, download_missing=True), processes=1, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
 # # Raw skeletons

@@ -103,54 +103,9 @@ JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_
 # # Lineages
 
 # %%
-date="2026-08-07"
-cutoff = None
-max_age_days = None
-if max_age_days is not None:
-    import datetime
-    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_age_days)
-soma_ids = (SupervoxelFromCoord() & 'kind="soma" AND super_vox_id IS NOT NULL').to_arrays('super_vox_id')
-sv_ids = (SupervoxelLineage() & f"fetched_at<'{date}'").to_arrays('super_vox_id')
-
-keys = [{'super_vox_id': sv} for sv in np.intersect1d(soma_ids, sv_ids)]
-print(f"{len(keys)=}")
-
-SupervoxelLineage().update_lineage(
-    keys=keys,
-    cutoff=cutoff, verbose=1, display_progress=True)
-
-# %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
 
 populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-08-07")
-
-# %%
-SupervoxelLineage().update_lineage()
-
-# %%
-# SupervoxelFromCoord().add_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
-
-# %%
-# SupervoxelFromCoord().export_csv()
-
-# %%
-# SupervoxelFromCoord().sync_from_spreadsheet(ds=2, spsh_id=2, spreadsheet_cell_tab=SpreadsheetCell)
-
-# %%
-# SupervoxelFromCoord().export_csv()
-
-# %%
-# SupervoxelLineage().populate_from_csv(verbose=True)
-
-# %%
-# #SupervoxelLineage().populate(display_progress=True, processes=5, suppress_errors=True)
-# SupervoxelLineage().update_lineage("fetched_at<'2026-05-08'", verbose=1, display_progress=True)
-
-# %%
-SupervoxelLineage()
-
-# %%
-#SupervoxelLineage().export_csv()
 
 # %% [markdown]
 # # Mesh download
@@ -241,7 +196,7 @@ len(Skel())
 # %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_skel_final
 
-populate_skel_final(processes=15, exists='overwrite')
+populate_skel_final(processes=15, exists='accept')
 
 # %%
 # DEBUG = True
@@ -335,5 +290,9 @@ CellTypeClassifier()
 
 # %%
 np.unique((CellType() & "classifier_id=7").fetch('label1'))
+
+# %%
+
+# %%
 
 # %%
