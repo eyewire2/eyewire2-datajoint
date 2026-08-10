@@ -319,20 +319,6 @@ class MorphoPyStatXYZTemplate(dj.Computed):
             -> self.tab_skel_final
             post_has_axon : bool  # Has Axon?
             ---
-            branch_points : int32
-            width : float32
-            depth : float32
-            height : float32
-            stems : int32
-            tips : int32
-            total_length : float32
-            total_surface : float32
-            total_volume : float32
-            max_branch_order : int32
-            tree_asymmetry : float32
-            max_segment_path_length : float32
-            median_intermediate_segment_pl : float32
-            median_terminal_segment_pl : float32
             xy_path_angle_median : float32
             xy_path_angle_mean : float32
             xy_path_angle_std : float32
@@ -363,13 +349,6 @@ class MorphoPyStatXYZTemplate(dj.Computed):
             z_branch_angle_std : float32
             z_branch_angle_q5 : float32
             z_branch_angle_q95 : float32
-            radius_median : float32
-            radius_mean : float32
-            radius_std : float32
-            radius_q5 : float32
-            radius_q95 : float32
-            max_path_dist_to_soma = NULL : float32
-            mean_soma_exit_angle = NULL : float32
             """
         return definition
 
@@ -400,7 +379,7 @@ class MorphoPyStatXYZTemplate(dj.Computed):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
             morph_stats = dict(compute_morphometric_statistics(
-                neurontree=morph, incl_no_radii=True, incl_radii=True, split_xy_z=True).iloc[0])
+                neurontree=morph, incl_no_radii=True, incl_radii=False, split_xy_z=True, incl_extra=False).iloc[0])
 
         t2 = time.time()
 
@@ -621,7 +600,7 @@ class MorphoPyStatAxonTemplate(dj.Computed):
 
 
 def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_radii=True, format="wide", verbose=False,
-                                     split_xy_z=False):
+                                     split_xy_z=False, incl_extra=True):
     """
     Compute various morphometric statistics of a NeuronTree.
 
@@ -632,6 +611,11 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
         ``tortuosity`` as separate ``xy_`` (within the xy-plane) and ``z_``
         (change in elevation off the xy-plane, resp. vertical excursion) fields
         instead of one combined 3D field each.
+    :param incl_extra: if False, skip the extent/tips/stems/branch_points/
+        total_length/max_branch_order/segment-length/tree_asymmetry fields
+        (only meaningful together with ``incl_no_radii=True``) - useful when a
+        caller only wants the path_angle/tortuosity/branch_angle stats and would
+        otherwise discard these.
     """
     if neurontree is None:
         return None
@@ -690,8 +674,6 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
 
     if incl_no_radii:
         # --- gather raw quantities defensively -----------------------------------
-        tips = neurontree.get_tips()
-
         if split_xy_z:
             try:
                 xy_path_angles, z_path_angles = _path_angles_xy_z(neurontree)
@@ -715,14 +697,6 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
             R = None
 
         if R is not None:
-            try:
-                segment_length = R.get_segment_length()
-            except (ValueError, IndexError) as e:
-                print(f"[morphopy] segment_length failed: {e}")
-                segment_length = {}
-            terminal_segment_pl = [v for k, v in segment_length.items() if k[1] in tips]
-            intermediate_segment_pl = [v for k, v in segment_length.items() if k[1] not in tips]
-
             if split_xy_z:
                 try:
                     xy_tortuosity, z_tortuosity = _tortuosity_components_xy_z(neurontree)
@@ -754,9 +728,6 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
                     print(f"[morphopy] branch_angles failed: {e}")
                     branch_angles = []
         else:
-            segment_length = {}
-            terminal_segment_pl = []
-            intermediate_segment_pl = []
             if split_xy_z:
                 xy_tortuosity, z_tortuosity = [], []
                 xy_branch_angles, z_branch_angles = [], []
@@ -764,47 +735,63 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
                 tortuosity = []
                 branch_angles = []
 
-        extent = neurontree.get_extent()
-        z["width"] = extent[0]
-        z["depth"] = extent[1]
-        z["height"] = extent[2]
+        if incl_extra:
+            tips = neurontree.get_tips()
 
-        z["tips"] = int(tips.size) if hasattr(tips, "size") else len(tips)
-        z["stems"] = len(neurontree.edges(root))
+            if R is not None:
+                try:
+                    segment_length = R.get_segment_length()
+                except (ValueError, IndexError) as e:
+                    print(f"[morphopy] segment_length failed: {e}")
+                    segment_length = {}
+                terminal_segment_pl = [v for k, v in segment_length.items() if k[1] in tips]
+                intermediate_segment_pl = [v for k, v in segment_length.items() if k[1] not in tips]
+            else:
+                segment_length = {}
+                terminal_segment_pl = []
+                intermediate_segment_pl = []
 
-        try:
-            z["branch_points"] = int(neurontree.get_branchpoints().size)
-        except (ValueError, IndexError) as e:
-            print(f"[morphopy] branch_points failed: {e}")
-            z["branch_points"] = 0
-        try:
-            z["total_length"] = _safe_sum(neurontree.get_edge_attributes("path_length").values())
-        except (ValueError, IndexError) as e:
-            print(f"[morphopy] total_length failed: {e}")
-            z["total_length"] = 0.0
+            extent = neurontree.get_extent()
+            z["width"] = extent[0]
+            z["depth"] = extent[1]
+            z["height"] = extent[2]
 
-        # nullable in schema -> use None when unavailable
-        try:
-            z["max_path_dist_to_soma"] = _safe_mean_or_none([np.max(list(neurontree.get_path_length().values()))])
-        except (ValueError, IndexError) as e:
-            print(f"[morphopy] max_path_dist_to_soma failed: {e}")
-            z["max_path_dist_to_soma"] = None
-        try:
-            z["mean_soma_exit_angle"] = _safe_mean_or_none(neurontree.get_soma_angles())
-        except (ValueError, IndexError) as e:
-            print(f"[morphopy] mean_soma_exit_angle failed: {e}")
-            z["mean_soma_exit_angle"] = None
+            z["tips"] = int(tips.size) if hasattr(tips, "size") else len(tips)
+            z["stems"] = len(neurontree.edges(root))
 
-        try:
-            z["max_branch_order"] = int(_safe_max(_branch_order(neurontree).values(), default=0))
-        except (ValueError, IndexError) as e:
-            print(f"[morphopy] max_branch_order failed: {e}")
-            z["max_branch_order"] = 0
+            try:
+                z["branch_points"] = int(neurontree.get_branchpoints().size)
+            except (ValueError, IndexError) as e:
+                print(f"[morphopy] branch_points failed: {e}")
+                z["branch_points"] = 0
+            try:
+                z["total_length"] = _safe_sum(neurontree.get_edge_attributes("path_length").values())
+            except (ValueError, IndexError) as e:
+                print(f"[morphopy] total_length failed: {e}")
+                z["total_length"] = 0.0
 
-        z["max_segment_path_length"] = _safe_max(segment_length.values(), default=0.0)
-        # original used [0] + intermediate; keep that semantics, just safely
-        z["median_intermediate_segment_pl"] = _safe_median([0.0] + list(intermediate_segment_pl), default=0.0)
-        z["median_terminal_segment_pl"] = _safe_median(terminal_segment_pl, default=0.0)
+            # nullable in schema -> use None when unavailable
+            try:
+                z["max_path_dist_to_soma"] = _safe_mean_or_none([np.max(list(neurontree.get_path_length().values()))])
+            except (ValueError, IndexError) as e:
+                print(f"[morphopy] max_path_dist_to_soma failed: {e}")
+                z["max_path_dist_to_soma"] = None
+            try:
+                z["mean_soma_exit_angle"] = _safe_mean_or_none(neurontree.get_soma_angles())
+            except (ValueError, IndexError) as e:
+                print(f"[morphopy] mean_soma_exit_angle failed: {e}")
+                z["mean_soma_exit_angle"] = None
+
+            try:
+                z["max_branch_order"] = int(_safe_max(_branch_order(neurontree).values(), default=0))
+            except (ValueError, IndexError) as e:
+                print(f"[morphopy] max_branch_order failed: {e}")
+                z["max_branch_order"] = 0
+
+            z["max_segment_path_length"] = _safe_max(segment_length.values(), default=0.0)
+            # original used [0] + intermediate; keep that semantics, just safely
+            z["median_intermediate_segment_pl"] = _safe_median([0.0] + list(intermediate_segment_pl), default=0.0)
+            z["median_terminal_segment_pl"] = _safe_median(terminal_segment_pl, default=0.0)
 
         for stat in ["median", "mean", "std", "q5", "q95"]:
             if split_xy_z:
@@ -819,22 +806,23 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
                 z[f"tortuosity_{stat}"]   = _get_stats(tortuosity,    stat, dummy=EMPTY_DUMMY["tortuosity"])
                 z[f"branch_angle_{stat}"] = _get_stats(branch_angles, stat, dummy=EMPTY_DUMMY["branch_angle"])
 
-        # tree asymmetry
-        try:
-            if R is not None:
-                weights, psad = R.get_psad()
-                wsum = float(np.sum(list(weights.values()))) if len(weights) else 0.0
-                if wsum != 0:
-                    z["tree_asymmetry"] = float(
-                        np.sum([weights[k] * psad[k] for k in psad.keys()]) / wsum
-                    )
+        if incl_extra:
+            # tree asymmetry
+            try:
+                if R is not None:
+                    weights, psad = R.get_psad()
+                    wsum = float(np.sum(list(weights.values()))) if len(weights) else 0.0
+                    if wsum != 0:
+                        z["tree_asymmetry"] = float(
+                            np.sum([weights[k] * psad[k] for k in psad.keys()]) / wsum
+                        )
+                    else:
+                        z["tree_asymmetry"] = 0.0
                 else:
                     z["tree_asymmetry"] = 0.0
-            else:
+            except (ValueError, IndexError) as e:
+                print(f"[morphopy] tree_asymmetry failed: {e}")
                 z["tree_asymmetry"] = 0.0
-        except (ValueError, IndexError) as e:
-            print(f"[morphopy] tree_asymmetry failed: {e}")
-            z["tree_asymmetry"] = 0.0
 
     if incl_radii:
         # radii (excluding soma)
