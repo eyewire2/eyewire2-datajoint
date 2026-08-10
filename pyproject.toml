@@ -46,4 +46,7 @@ dev = [
 
 [tool.uv.sources]
 bulb-detection = { path = "../bulb-detection", editable = true }
-pywarper = { path = "../pywarper", editable = true }
+pywarper = [
+    { git = "https://github.com/berenslab/pywarper", branch = "windows-fix", marker = "sys_platform == 'win32'" },
+]
+
