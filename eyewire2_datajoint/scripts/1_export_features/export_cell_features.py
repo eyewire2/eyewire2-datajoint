@@ -10,6 +10,7 @@ for examples.
 Usage:
     uv run eyewire2_datajoint/scripts/1_export_features/export_cell_features.py --config eyewire2_datajoint/scripts/1_export_features/export_cell_features_morph.yaml
     uv run eyewire2_datajoint/scripts/1_export_features/export_cell_features.py --config eyewire2_datajoint/scripts/1_export_features/export_cell_features_bc.yaml
+    uv run eyewire2_datajoint/scripts/1_export_features/export_cell_features.py --config eyewire2_datajoint/scripts/1_export_features/export_cell_features_glia.yaml
 """
 
 import argparse
@@ -83,7 +84,7 @@ def _latest_classifier_id(classifier_table):
     """Return the highest classifier_id in *classifier_table* (the most recently
     registered classifier run, per get_or_create_classifier_id's id-assignment),
     or None if the table is empty."""
-    ids = classifier_table().fetch('classifier_id')
+    ids = classifier_table().to_arrays('classifier_id')
     return int(ids.max()) if len(ids) else None
 
 
@@ -114,6 +115,8 @@ def build_dataframe(tabs, cfg, verbose=True):
     vprint("SpreadsheetCell (restricted)", spreadsheet_cell)
 
     spsh_df = (spreadsheet_cell & 'cell IS NOT NULL').to_pandas()
+    if spsh_df.shape[0] == 0:
+        raise ValueError(f"{spsh_df=}")
     spsh_index_names = list(spsh_df.index.names)
     spsh_df = spsh_df.reset_index()
 
@@ -121,6 +124,7 @@ def build_dataframe(tabs, cfg, verbose=True):
     # truncating the 18-digit segment IDs (float64 cannot represent integers that
     # large exactly). Refetch it as raw Python objects and store it with pandas'
     # nullable Int64 dtype, which keeps full int64 precision alongside NA values.
+    print(f"{spsh_index_names=}")
     *key_arrays, nuc_array = (spreadsheet_cell & 'cell IS NOT NULL').to_arrays(*spsh_index_names, 'nuc')
     nuc_lookup = pd.DataFrame(dict(zip(spsh_index_names, key_arrays)))
     nuc_lookup['nuc'] = pd.array(nuc_array, dtype='Int64')
@@ -188,6 +192,11 @@ def build_dataframe(tabs, cfg, verbose=True):
         logger.debug("Left-joining MorphoPyStat")
         q = _get_table(tabs, 'morph_stats', 'MorphoPyStat') & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="MorphoPyStat")
+
+    if joins.get('morph_stats_xyz'):
+        logger.debug("Left-joining MorphoPyStatXYZ")
+        q = _get_table(tabs, 'morph_stats_xyz', 'MorphoPyStatXYZ') & f"ds={ds}"
+        df = left_join(df, q, index_names, base_cols, label="MorphoPyStatXYZ")
 
     if joins.get('axon_stats'):
         logger.debug("Left-joining MorphoPyStatAxon")

@@ -1,0 +1,26 @@
+# Update config for bc_schema (all bcs).
+# See update_spreadsheet.py for how each section is used.
+
+connection:
+  schema: bc
+  schema_name: ageuler_eyewire_ii_glia_v2
+
+dataset:
+  ds: 2
+  spsh_id: 3
+  expect_nuc: true
+
+spreadsheet:
+  # Subdirectory of morphologies-ew2/csv/, resolved against data.morphologies_root in
+  # config.yaml (optionally overridden by a workspace-level config.yaml -- see
+  # paths.py / spreadsheet.resolve_ew2_main_dir()). Set ew2_main_dir instead to
+  # override with an absolute path directly.
+  main_all_dir: main_all_glia
+  filename_prefix: "Eyewire II Proofread Cells Main List - All Glia"
+  row_col: "Index"
+
+update:
+  clear_missing_predictions: false
+  # Overwrite existing columns directly instead of creating separate "NEW ..."/"CHANGED
+  # ..." columns -- see --inplace in update_spreadsheet.py.
+  inplace: false

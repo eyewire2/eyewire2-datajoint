@@ -6,6 +6,7 @@ input:
   # `root` here to override it for this section.
   all_cells_dir: all_cells
   all_bcs_dir: all_bcs
+  all_glia_dir: all_glias
 
 # Cells that are obviously mislabeled in the spreadsheet — manual corrections.
 mislabel_overrides:

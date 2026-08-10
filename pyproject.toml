@@ -28,7 +28,7 @@ dependencies = [
     "matplotlib",
     "jupytext>=1.19.4",
     "findiff>=0.13.1",
-    "multimethod>=2.0.2",
+    "multimethod>=1.5, !=1.11, != 1.11.1, < 2.0",
 ]
 
 [build-system]

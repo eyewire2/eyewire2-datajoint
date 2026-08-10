@@ -242,12 +242,9 @@ def populate_convex_hull():
 
 
 def populate_morphopy_stats():
-    MorphoPyStat().populate(
-        processes=10, make_kwargs=dict(dry_run=False, timeit=False),
-        display_progress=True, suppress_errors=True)
-    MorphoPyStatAxon().populate(
-        processes=10, make_kwargs=dict(dry_run=False, timeit=False),
-        display_progress=True, suppress_errors=True)
+    MorphoPyStat().populate(processes=10, display_progress=True, suppress_errors=True)
+    MorphoPyStatXYZ().populate(processes=10, display_progress=True, suppress_errors=True)
+    MorphoPyStatAxon().populate(processes=10, display_progress=True, suppress_errors=True)
 
 
 def populate_polar_density():

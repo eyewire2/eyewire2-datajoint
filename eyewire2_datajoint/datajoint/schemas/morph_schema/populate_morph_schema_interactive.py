@@ -459,6 +459,18 @@ populate_morphopy_stats()
 # %%
 (MorphoPyStat() & "ds=3").plot1()
 
+# %%
+MorphoPyStatXYZ().populate("ds=2", max_calls=100, processes=20, display_progress=True)
+
+# %%
+MorphoPyStat().plot()
+
+# %%
+MorphoPyStatXYZ().plot()
+
+# %%
+(MorphoPyStatXYZ() & "ds=2").plot1()
+
 # %% [markdown]
 # ## Density
 
@@ -490,7 +502,7 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema imp
 populate_sholl()
 
 # %%
-MorphoPySholl()._radii
+(MorphoPySholl() & (SkelFinal & "post_has_axon=True").proj()).plot1()
 
 # %% [markdown]
 # # Hits edge

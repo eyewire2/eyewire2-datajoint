@@ -1,0 +1,342 @@
+"""
+Populate morph schema (DataJoint v2).
+
+Run as a script for a full pipeline run, or import and call individual
+functions as needed — each assumes its prerequisites are already populated.
+
+Pipeline steps run in order (see STEPS): dataset, spreadsheets, mesh,
+skel, cell_coords, sac_surface_warper,
+skel_final, convex_hull, morphopy_stats, polar_density,
+z_properties
+
+CLI usage — run only a subset of steps, or run everything except a subset:
+
+        
+    uv run populate_glia_schema.py --only mesh skel
+    uv run populate_glia_schema.py --skip morphopy_stats polar_density
+
+`--only` and `--skip` are mutually exclusive. With neither flag, all steps run.
+
+Interactive/script usage — call `main()` with the steps you want set to
+True and the rest to False (each defaults to True), or call the
+`populate_*` function for a single step directly. Either way you must call
+`setup()` first to load the DataJoint config and activate the schema:
+
+    from eyewire2_datajoint.datajoint.schemas.glia_schema.populate_glia_schema import (
+        setup, main, populate_mesh,
+    )
+
+    setup()  # required before any populate_* call — loads dj.config, activates schema
+    populate_mesh()  # populate only meshes
+
+Note `main()` also calls `setup()` internally, so don't call `setup()` again
+if you're going through `main()`.
+"""
+
+import getpass
+import os
+import time
+import warnings
+from pathlib import Path
+
+import datajoint as dj
+import numpy as np
+import pandas as pd
+import yaml
+
+from eyewire2_datajoint.datajoint.schemas.glia_schema.glia_schema import *
+
+# ============================================================
+# Config
+# ============================================================
+
+_CONFIG_FILE = Path(__file__).parent / "glia_schema_config.yaml"
+with open(_CONFIG_FILE) as _f:
+    CONFIG = yaml.safe_load(_f)
+
+
+def _parse_edge(spec):
+    if isinstance(spec, list):
+        return np.array(spec, dtype=float)
+    if 'arange' in spec:
+        return np.arange(*spec['arange'])
+    if 'linspace' in spec:
+        args = spec['linspace']
+        return np.linspace(args[0], args[1], int(args[2]))
+    if 'log_arange' in spec:
+        return np.append(0, 10 ** np.arange(*spec['log_arange']))
+    raise ValueError(f"Unknown edge specification: {spec}")
+
+
+EW2_MAIN_DIR = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/main_all_glia/"
+
+_COL_FILE = Path(__file__).parent / "main_all_glia_columns.yaml"
+with open(_COL_FILE) as _f:
+    MAIN_COL_DICT = yaml.safe_load(_f)
+
+
+# ============================================================
+# Helper functions
+# ============================================================
+
+def setup(schema_name = "ageuler_eyewire_ii_glia_v2", create_schema=True, create_tables=True):
+    username = getpass.getuser()
+    config_file = f'{os.path.expanduser("~")}/datajoint/dj2_{username}_conf.json'
+    assert os.path.isfile(config_file), f'Config file not found: {config_file}'
+    dj.config.load(config_file)
+    dj.config['stores'] = {
+        'data':  {'protocol': 'file', 'location': '/gpfs01/berens/data/data/Eyewire2/'},
+    }
+    print("a schema_name:", schema_name)
+    dj.conn()
+    glia_schema.activate(schema_name, create_schema=create_schema, create_tables=create_tables)
+    return glia_schema
+
+
+def populate_dataset():
+    for d in CONFIG['datasets']:
+        Dataset().add1(ds=d['ds'], ds_name=d['ds_name'], ds_description=d.get('ds_description', ''))
+
+
+def populate_spreadsheets():
+    pass
+    
+
+def populate_mesh():
+    # Compress existing meshes
+    Mesh().compress_existing(ds=1, verbose=True, n_workers=20)
+    Mesh().compress_existing(ds=2, verbose=True, n_workers=20)
+
+    # Add already downloaded meshes
+    Mesh().populate(make_kwargs=dict(verbose=False, download_missing=False), processes=30, display_progress=True)
+    
+    # Download missing meshes and populate
+    print(f'Downloading {len(Cell() - Mesh())} meshes and populating...')
+
+    Mesh().download_batches(verbose=True, batch_size=10)
+    Mesh().populate(dict(ds=2), make_kwargs=dict(verbose=False, download_missing=True),
+                    processes=1, display_progress=True, suppress_errors=True)
+
+
+def populate_skel_params():
+    for skel_params_i in CONFIG['skel_params']:
+        if len(SkelParams() & f"skel_kws_id={skel_params_i['skel_kws_id']}") == 0:
+            SkelParams().add1(skel_kws_id=skel_params_i['skel_kws_id'], skel_kws=skel_params_i['skel_kws'])
+
+
+def populate_skel(exists='accept'):
+    ds_list = Spreadsheet().fetch('ds')
+    for ds in ds_list:
+        print('#'*60, f'\nSkeletonize {ds=}', '\n' + '#'*60)
+        Skel().populate(
+            f"ds={ds}",
+            display_progress=True, suppress_errors=True,
+            make_kwargs=dict(exists=exists, verbose=False, expect_soma=False),
+            processes=3)
+
+
+def populate_sac_surface_warper():
+    for s in CONFIG['sac_surfaces']:
+        key = dict(surface_id=s['surface_id'], ds=s['ds'])
+        if len(SACSurface() & key) == 0:
+            SACSurface().add1(
+                **key,
+                surface_path=s['surface_path'],
+                global_map_path=s['global_map_path'],
+            )
+    for w in CONFIG['warpers']:
+        key = dict(surface_id=w['surface_id'], ds=w['ds'], warper_id=w['warper_id'])
+        if len(Warper() & key) == 0:
+            Warper().add1(**key, warper_kws=w['warper_kws'])
+
+
+def populate_skel_final(exists='accept', processes=8):
+    ds_list = Spreadsheet().fetch('ds')
+    for ds in ds_list:
+        print('#'*60, f'\n{ds=}', '\n' + '#'*60)
+        SkelFinal().populate(
+            f"ds={ds}",
+            display_progress=True, suppress_errors=True,
+            make_kwargs=dict(exists=exists, verbose=False),
+            processes=processes)
+
+
+def populate_convex_hull():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        ConvexHull().populate(processes=5, display_progress=True, suppress_errors=True)
+
+
+def populate_morphopy_stats():
+    MorphoPyStat().populate(
+        processes=5, make_kwargs=dict(dry_run=False, timeit=False),
+        display_progress=True, suppress_errors=True)
+    
+def populate_polar_density():
+    for cfg in CONFIG['density_polar_params']:
+        pid = cfg['polar_dens_id']
+        if len(DensityPolarParams() & dict(polar_dens_id=pid)) == 0:
+            polar_dens_kws = dict(cfg['polar_dens_kws'])
+            if 'ntypes' in polar_dens_kws:
+                polar_dens_kws['ntypes'] = tuple(polar_dens_kws['ntypes'])
+            DensityPolarParams().add1(
+                polar_dens_id=pid,
+                r_edges=_parse_edge(cfg['r_edges']),
+                t_edges=_parse_edge(cfg['t_edges']),
+                z_edges=_parse_edge(cfg['z_edges']),
+                polar_dens_kws=polar_dens_kws,
+            )
+        pop_cfg = cfg.get('populate', {})
+        populate_args = [pop_cfg.get('restriction', f'polar_dens_id={pid}')]
+        if 'extra_restriction' in pop_cfg:
+            er = pop_cfg['extra_restriction']
+            populate_args.append(globals()[er['table']] & er['condition'])
+        kws = dict(
+            display_progress=True,
+            processes=pop_cfg.get('processes', 5),
+            suppress_errors=True,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            DensityPolarMarginals().populate(*populate_args, **kws)
+
+
+def populate_z_properties(z_restriction = "polar_dens_id=1"):
+    PercentilesZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=True)
+    # LayerNameZmarg().populate(z_restriction, display_progress=True, processes=20, suppress_errors=True)
+
+# ============================================================
+# One-off maintenance helpers -- NOT part of the default pipeline (STEPS/main).
+# Call these by hand after setup().
+# ============================================================
+
+def reflatten_for_new_sac_surface(old_warper_key, new_warper_key, restriction=None,
+                                  processes=5, populate_downstream=True, verbose=True):
+    """Update SkelFinal (and everything below it) for a NEW SAC surface,
+    without rerunning soma/axon detection.
+
+    For when more SACs have been traced and a new surface/global map is
+    available -- reflattening is much cheaper than a full `populate_skel_final()`
+    rerun. Typical usage::
+
+        setup()
+        SACSurface().add1(surface_id=NEW_ID, ds=ds, surface_path=..., global_map_path=...)
+        Warper().add1(surface_id=NEW_ID, ds=ds, warper_id=WARPER_ID, warper_kws={...})
+        reflatten_for_new_sac_surface(
+            old_warper_key=dict(surface_id=OLD_ID, ds=ds, warper_id=WARPER_ID),
+            new_warper_key=dict(surface_id=NEW_ID, ds=ds, warper_id=WARPER_ID),
+        )
+
+    This calls `SkelFinal.reflatten()` -- which re-warps each cell's stored
+    raw (pre-warp) node positions and carries everything else (axon labels,
+    radii, soma shape, ...) over unchanged; see its docstring for exactly
+    what is/isn't recomputed and which cells it skips (they need a normal
+    `populate_skel_final()` pass instead). glia_schema has no SkelFinalCal /
+    HitsEdge / Sholl / bulb tables, so unlike the morph_schema equivalent
+    there is no calibration to carry forward. If `populate_downstream`, the
+    usual downstream feature-table populates run afterward -- cheap, since
+    they only compute the newly-inserted keys.
+    """
+    result = SkelFinal().reflatten(old_warper_key, new_warper_key, restriction=restriction,
+                                   processes=processes, verbose=verbose)
+    if verbose:
+        print(f"reflatten_for_new_sac_surface: {len(result['inserted'])} inserted, "
+              f"{len(result['skipped'])} skipped -- skipped cells need a normal "
+              f"populate_skel_final() pass for {new_warper_key}")
+
+    if populate_downstream:
+        populate_convex_hull()
+        populate_morphopy_stats()
+        populate_polar_density()
+        populate_z_properties()
+
+    return result
+
+
+# ============================================================
+# Main
+# ============================================================
+
+STEPS = [
+    'dataset',
+    'spreadsheets',
+    'mesh',
+    'skel',
+    'sac_surface_warper',
+    'skel_final',
+    'convex_hull',
+    'morphopy_stats',
+    'polar_density',
+    'z_properties',
+]
+
+_STEP_FN = {
+    'dataset':            populate_dataset,
+    'spreadsheets':       populate_spreadsheets,
+    'mesh':               populate_mesh,
+    'skel':               populate_skel,
+    'sac_surface_warper': populate_sac_surface_warper,
+    'skel_final':         populate_skel_final,
+    'convex_hull':        populate_convex_hull,
+    'morphopy_stats':     populate_morphopy_stats,
+    'polar_density':      populate_polar_density,
+    'z_properties':       populate_z_properties,
+}
+
+
+def main(
+    dataset=False,
+    spreadsheets=False,
+    mesh=True,
+    skel=True,
+    sac_surface_warper=True,
+    skel_final=True,
+    convex_hull=True,
+    morphopy_stats=True,
+    polar_density=True,
+    z_properties=True,
+    verbose=False,
+):
+    setup()
+    flags = dict(
+        dataset=dataset,
+        spreadsheets=spreadsheets,
+        mesh=mesh,
+        skel=skel,
+        sac_surface_warper=sac_surface_warper,
+        skel_final=skel_final,
+        convex_hull=convex_hull,
+        morphopy_stats=morphopy_stats,
+        polar_density=polar_density,
+        z_properties=z_properties,
+    )
+    steps_to_run = [s for s in STEPS if flags[s]]
+    if verbose:
+        print(f'Steps to run ({len(steps_to_run)}/{len(STEPS)}): {steps_to_run}')
+    for step in STEPS:
+        if flags[step]:
+            if verbose:
+                start = time.time()
+                print(f'--- Starting step: {step} ---')
+            _STEP_FN[step]()
+            if verbose:
+                print(f'--- Finished step: {step} ({time.time() - start:.1f}s) ---')
+    print('done')
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description='Populate morph schema.')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--skip', nargs='+', metavar='STEP', choices=STEPS, default=[],
+                       help='Steps to skip (space-separated).')
+    group.add_argument('--only', nargs='+', metavar='STEP', choices=STEPS,
+                       help='Only run these steps (space-separated).')
+    parser.add_argument('--verbose', action='store_true',
+                        help='Print basic progress info (steps to run, start/finish per step).')
+    args = parser.parse_args()
+    if args.only:
+        step_flags = {s: s in args.only for s in STEPS}
+    else:
+        step_flags = {s: s not in args.skip for s in STEPS}
+    main(verbose=args.verbose, **step_flags)
