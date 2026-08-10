@@ -37,12 +37,19 @@ def load_data(cfg):
     in_cfg = cfg['input']
     cells_path = latest_pickle(resolve_io_dir(in_cfg, 'all_cells_dir'))
     bcs_path = latest_pickle(resolve_io_dir(in_cfg, 'all_bcs_dir'))
+    glia_path = latest_pickle(resolve_io_dir(in_cfg, 'all_glia_dir'))
+    
     logger.info(f"Loading {cells_path}")
     df_cells = pd.read_pickle(cells_path)
     logger.debug(f"all_cells shape: {df_cells.shape}")
+    
     logger.info(f"Loading {bcs_path}")
     df_bcs = pd.read_pickle(bcs_path)
     logger.debug(f"all_bcs shape: {df_bcs.shape}")
+
+    logger.info(f"Loading {glia_path}")
+    df_glia = pd.read_pickle(glia_path)
+    logger.debug(f"all_glia shape: {df_glia.shape}")
 
     logger.debug(
         f"df_cells index dtype: {df_cells.index.dtype}, name: {df_cells.index.name}, "
@@ -52,8 +59,12 @@ def load_data(cfg):
         f"df_bcs index dtype: {df_bcs.index.dtype}, name: {df_bcs.index.name}, "
         f"sample: {df_bcs.index[:3].tolist()} ({[type(x).__name__ for x in df_bcs.index[:3]]})"
     )
+    logger.debug(
+        f"df_glia index dtype: {df_glia.index.dtype}, name: {df_glia.index.name}, "
+        f"sample: {df_glia.index[:3].tolist()} ({[type(x).__name__ for x in df_glia.index[:3]]})"
+    )
 
-    df = pd.concat([df_cells, df_bcs])
+    df = pd.concat([df_cells, df_bcs, df_glia])
     n_dupes = df.index.duplicated(keep='first').sum()
     df = df[~df.index.duplicated(keep='first')]
     logger.info(f"Merged dataframe shape: {df.shape} ({n_dupes} duplicate index entries dropped)")
@@ -99,6 +110,7 @@ def compute_validity_masks(df, cfg):
     df['valid_cellclass'] = (
         df['cellclass'].isin(filt['valid_classes'])
         & ~(df['celltype_conf'] == 'Low')
+        & ~df['cellclass'].str.startswith('(', na=False)
         & (df['valid_status'] | (df['status'] == 'Wrong Type'))
         & ~invalid_bcs
     )
@@ -109,6 +121,7 @@ def compute_validity_masks(df, cfg):
         & ~df['celltype'].astype(str).str.lower().isin(invalid_types)
         & ~(df['celltype_conf'] == 'Low')
         & ~df['celltype'].str.contains(' OR ', na=False)
+        & ~df['celltype'].str.startswith('(', na=False)
         & df['valid_status']
         & ~invalid_bcs
     )

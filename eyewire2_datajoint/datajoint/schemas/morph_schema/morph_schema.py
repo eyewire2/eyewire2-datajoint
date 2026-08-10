@@ -245,6 +245,14 @@ class MorphoPyStat(tables.MorphoPyStatTemplate):
 
 
 @morph_schema
+class MorphoPyStatXYZ(tables.MorphoPyStatXYZTemplate):
+    _zlim = CELL_ZLIM
+    _rlim = CELL_RLIM 
+    _r_center = 'soma'
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
 class MorphoPyStatAxon(tables.MorphoPyStatAxonTemplate):
     _zlim = CELL_ZLIM
     _rlim = CELL_RLIM 
@@ -324,7 +332,7 @@ class LayerNameZmarg(tables.LayerNameTemplate):
 @morph_schema
 class MorphoPySholl(tables.MorphoPyShollTemplate):
     _kind = 'dendrites'
-    _radii = np.arange(50, 250.1, 50)
+    _radii = np.arange(20, 260.1, 20)
     _zlim = CELL_ZLIM
     tab_skel_final = SkelFinal
 

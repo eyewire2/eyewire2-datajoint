@@ -12,6 +12,7 @@ dataset:
 joins:
   json_annots: true
   morph_stats: true
+  morph_stats_xyz: true
   axon_stats: true
   convex_hull: true
   convex_hull_ipl: true

@@ -8,6 +8,7 @@ import datajoint as dj
 import networkx as nx
 import numpy as np
 import pandas as pd
+import seaborn as sns
 from matplotlib import pyplot as plt
 from morphopy.neurontree.utils import angle_between
 
@@ -178,6 +179,19 @@ def _tortuosity_components_xy_z(neurontree):
     return xy_tortuosity, z_tortuosity
 
 
+def plot_df_hists(df, ncols: int = 5):
+    cols = df.columns
+    nrows = int(np.ceil(len(cols) / ncols))
+    
+    fig, axs = plt.subplots(nrows, ncols, figsize=(12, 2*nrows))
+    for i, col in enumerate(cols):
+        ax = axs.flat[i]
+        data = df.loc[df[col].notnull(), col]   
+        sns.histplot(data, ax=ax)
+        
+    plt.tight_layout()
+
+
 class MorphoPyStatTemplate(dj.Computed):
     database = ""
     _zlim = None
@@ -299,6 +313,12 @@ class MorphoPyStatTemplate(dj.Computed):
         ax.set(xlim=xlim, ylim=ylim)
         plt.show()
 
+    def plot(self, restriction=None, ncols=5):
+        if restriction is None:
+            restriction = dict()
+        plot_df_hists(df=(self & restriction).to_pandas(), ncols=ncols)
+        
+
 
 class MorphoPyStatXYZTemplate(dj.Computed):
     """Copy of ``MorphoPyStatTemplate`` with ``path_angle``, ``tortuosity`` and
@@ -311,7 +331,6 @@ class MorphoPyStatXYZTemplate(dj.Computed):
     _zlim = None
     _rlim = None
     _r_center = 'soma'
-    _radius_metric = 'calibrated'
 
     @property
     def definition(self):
@@ -373,7 +392,7 @@ class MorphoPyStatXYZTemplate(dj.Computed):
 
         skel = load_skel(swc_file, target_unit='um',
                          zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
-        morph = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
+        morph = skel_to_morphopy_tree(skel, center='soma', kind='all')
 
         t1 = time.time()
         with warnings.catch_warnings():
@@ -406,7 +425,7 @@ class MorphoPyStatXYZTemplate(dj.Computed):
 
         skel = load_skel(swc_file, target_unit='um',
                          zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
-        tree = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
+        tree = skel_to_morphopy_tree(skel, center='soma', kind='all')
 
         soma_xyz = skel.soma.center
         non_axon = skel.ntype != 2
@@ -420,6 +439,11 @@ class MorphoPyStatXYZTemplate(dj.Computed):
         ax.plot(0, 0, marker='o', color='red', markersize=8, label='soma')
         ax.set(xlim=xlim, ylim=ylim)
         plt.show()
+
+    def plot(self, restriction=None, ncols=5):
+        if restriction is None:
+            restriction = dict()
+        plot_df_hists(df=(self & restriction).to_pandas(), ncols=ncols)
 
 
 class MorphoPyStatRadiiTemplate(dj.Computed):
@@ -487,6 +511,12 @@ class MorphoPyStatRadiiTemplate(dj.Computed):
             print(f"[make] compute_morphometric_statistics took {t2 - t1:.2f} seconds")
             print(f"[make] insert1 took {t3 - t2:.2f} seconds")
             print(f"[make] Total time: {t3 - t0:.2f} seconds")
+
+    def plot(self, restriction=None, ncols=5):
+        if restriction is None:
+            restriction = dict()
+        plot_df_hists(df=(self & restriction).to_pandas(), ncols=ncols)
+
 
 
 class MorphoPyStatAxonTemplate(dj.Computed):
@@ -597,6 +627,11 @@ class MorphoPyStatAxonTemplate(dj.Computed):
             print(f"[make] compute axon stats took {t2 - t1:.2f} seconds")
             print(f"[make] insert1 took {t3 - t2:.2f} seconds")
             print(f"[make] Total time: {t3 - t0:.2f} seconds")
+
+    def plot(self, restriction=None, ncols=5):
+        if restriction is None:
+            restriction = dict()
+        plot_df_hists(df=(self & restriction).to_pandas(), ncols=ncols)
 
 
 def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_radii=True, format="wide", verbose=False,
