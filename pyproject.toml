@@ -20,7 +20,7 @@ dependencies = [
     "pandas",
     "plotly",
     "gspread>=6.0.0",
-    #"scikit-sparse",
+    "scikit-sparse; sys_platform != 'win32'",
     "scipy>=1.18.0",
     "scikit-learn>=1.9.0",
     #"scikit-fda",

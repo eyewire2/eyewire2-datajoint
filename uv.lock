@@ -1307,6 +1307,7 @@ dependencies = [
     { name = "pywarper", version = "0.2.6", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
     { name = "pywarper", version = "0.2.6", source = { git = "https://github.com/berenslab/pywarper?branch=windows-fix#51758768d4de0fc1a451f2848cc86c13301cb8c5" }, marker = "sys_platform == 'win32'" },
     { name = "scikit-learn" },
+    { name = "scikit-sparse", marker = "sys_platform != 'win32'" },
     { name = "scipy" },
     { name = "seaborn" },
     { name = "skeliner" },
@@ -1340,6 +1341,7 @@ requires-dist = [
     { name = "pywarper", marker = "sys_platform != 'win32'", specifier = ">=0.2.6" },
     { name = "pywarper", marker = "sys_platform == 'win32'", git = "https://github.com/berenslab/pywarper?branch=windows-fix" },
     { name = "scikit-learn", specifier = ">=1.9.0" },
+    { name = "scikit-sparse", marker = "sys_platform != 'win32'" },
     { name = "scipy", specifier = ">=1.18.0" },
     { name = "seaborn" },
     { name = "skeliner", specifier = ">=0.2.7" },
@@ -3611,7 +3613,7 @@ name = "pexpect"
 version = "4.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess" },
+    { name = "ptyprocess", marker = "sys_platform != 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/42/92/cc564bf6381ff43ce1f4d06852fc19a2f11d180f23dc32d9588bee2f149d/pexpect-4.9.0.tar.gz", hash = "sha256:ee7d41123f3c9911050ea2c2dac107568dc43b2d3b0c7557a33212c398ead30f", size = 166450, upload-time = "2023-11-25T09:07:26.339Z" }
 wheels = [
@@ -4297,12 +4299,12 @@ resolution-markers = [
     "python_full_version < '3.13' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "alphashape" },
-    { name = "numpy" },
-    { name = "pygridfit" },
-    { name = "scipy" },
-    { name = "skeliner" },
-    { name = "watermark" },
+    { name = "alphashape", marker = "sys_platform != 'win32'" },
+    { name = "numpy", marker = "sys_platform != 'win32'" },
+    { name = "pygridfit", marker = "sys_platform != 'win32'" },
+    { name = "scipy", marker = "sys_platform != 'win32'" },
+    { name = "skeliner", marker = "sys_platform != 'win32'" },
+    { name = "watermark", marker = "sys_platform != 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7c/b9/4066c4702380d3773fd6b444af6286eedce70e748cab49dcd3a74441d74a/pywarper-0.2.6.tar.gz", hash = "sha256:90136e2d5dfd8a8b9fb0c0dc34f9936318efb207e5e55af8a1c0e203c5d041e1", size = 1659577, upload-time = "2026-04-24T09:58:06.256Z" }
 wheels = [
@@ -4319,12 +4321,12 @@ resolution-markers = [
     "python_full_version < '3.13' and sys_platform == 'win32'",
 ]
 dependencies = [
-    { name = "alphashape" },
-    { name = "numpy" },
-    { name = "pygridfit" },
-    { name = "scipy" },
-    { name = "skeliner" },
-    { name = "watermark" },
+    { name = "alphashape", marker = "sys_platform == 'win32'" },
+    { name = "numpy", marker = "sys_platform == 'win32'" },
+    { name = "pygridfit", marker = "sys_platform == 'win32'" },
+    { name = "scipy", marker = "sys_platform == 'win32'" },
+    { name = "skeliner", marker = "sys_platform == 'win32'" },
+    { name = "watermark", marker = "sys_platform == 'win32'" },
 ]
 
 [[package]]
@@ -4754,6 +4756,17 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/fb/de/b650b4d69b84468cfa2e28a3ff7b8103743029e6446ce1a97fe060ef688c/scikit_learn-1.9.0-cp314-cp314t-win_amd64.whl", hash = "sha256:78fc56eafd4edb9575d2d8950d1dd152061abb573341a1cb7e099fc40f6c6666", size = 8963204, upload-time = "2026-06-02T11:54:27.428Z" },
     { url = "https://files.pythonhosted.org/packages/ee/f3/ff83d76d7418112e5a61326443cdda87be3545dd8d6599c95b2481a4419e/scikit_learn-1.9.0-cp314-cp314t-win_arm64.whl", hash = "sha256:051075bda8b7aab87b1906ab3d4740a1e1224a19d7b3781a576736edc94e76aa", size = 8222661, upload-time = "2026-06-02T11:54:30.192Z" },
 ]
+
+[[package]]
+name = "scikit-sparse"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", marker = "sys_platform != 'win32'" },
+    { name = "packaging", marker = "sys_platform != 'win32'" },
+    { name = "scipy", marker = "sys_platform != 'win32'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/4a/70/2351a8755de0b3d9821864299d6bba3feafb91e106b9b762a2675910392e/scikit_sparse-0.5.0.tar.gz", hash = "sha256:217579251b1d91dcfeab5a16d6408f462dc353939f9e5dfa65ec0b41f0b603dc", size = 106285, upload-time = "2026-03-03T19:18:41.586Z" }
 
 [[package]]
 name = "scipy"
