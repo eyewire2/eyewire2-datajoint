@@ -227,19 +227,40 @@ def _tiny_neurite_nodes(neurontree, max_len_um):
     return to_remove
 
 
-def _remove_tiny_neurites(neurontree, max_len_um):
+def _drop_nodes(neurontree, nodes):
+    """Return a copy of *neurontree* with *nodes* deleted."""
+    G = neurontree.get_graph()
+    keep_nodes = [n for n in G.nodes() if n not in nodes]
+    return NeuronTree(graph=nx.subgraph(G, keep_nodes))
+
+
+def _remove_tiny_neurites(neurontree, max_len_um, n_steps=5):
     """Return a copy of *neurontree* with short terminal branches trimmed.
 
-    See ``_tiny_neurite_nodes`` for what counts as a short terminal branch.
-    """
-    to_remove = _tiny_neurite_nodes(neurontree, max_len_um)
-    if not to_remove:
-        return neurontree
+    Removing a short branch can retroactively change a sibling branch off the
+    same branch point: once its sibling is gone, that branch point may no
+    longer branch at all, so what used to be "distance to the (now vanished)
+    branch point" becomes distance to whatever real branch point/root sits
+    further upstream - often well above ``max_len_um`` even though the
+    sibling looked short too. Judging every tip against ``max_len_um`` in one
+    pass (``_tiny_neurite_nodes`` on its own) misses this and can remove a
+    branch that should have survived.
 
-    G = neurontree.get_graph()
-    keep_nodes = [n for n in G.nodes() if n not in to_remove]
-    subgraph = nx.subgraph(G, keep_nodes)
-    return NeuronTree(graph=subgraph)
+    The exact fix - drop the single shortest candidate, recompute tips/branch
+    points, repeat - means rebuilding the tree (and its O(N^2) branch point
+    lookup, see ``NeuronTree.get_branchpoints``) once per removed node, which
+    is too slow for trees with many short tips. Instead we ramp the threshold
+    up over ``n_steps`` passes, recomputing tips/branch points from scratch
+    between each: branches dropped in an early, low-threshold pass expose the
+    true (merged) topology in time for later, higher-threshold passes to
+    judge their former siblings correctly.
+    """
+    tree = neurontree
+    for threshold in np.linspace(max_len_um / n_steps, max_len_um, n_steps):
+        to_remove = _tiny_neurite_nodes(tree, threshold)
+        if to_remove:
+            tree = _drop_nodes(tree, to_remove)
+    return tree
 
 
 class MorphoPyStatTemplate(dj.Computed):
@@ -250,6 +271,7 @@ class MorphoPyStatTemplate(dj.Computed):
     _radius_metric = 'calibrated'
     _remove_tiny_neurites: bool = False
     _tiny_neurite_max_len_um: float = 20
+    _tiny_neurite_prune_steps: int = 5
 
     @property
     def definition(self):
@@ -319,7 +341,7 @@ class MorphoPyStatTemplate(dj.Computed):
                          zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
         morph = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
         if self._remove_tiny_neurites:
-            morph = _remove_tiny_neurites(morph, self._tiny_neurite_max_len_um)
+            morph = _remove_tiny_neurites(morph, self._tiny_neurite_max_len_um, n_steps=self._tiny_neurite_prune_steps)
 
         t1 = time.time()
         with warnings.catch_warnings():
@@ -358,8 +380,10 @@ class MorphoPyStatTemplate(dj.Computed):
         if self._remove_tiny_neurites:
             # relabel would-be-pruned tips as type 4 (apical dendrite) so
             # draw_2D renders them in a distinct color; not a real type.
+            pruned = _remove_tiny_neurites(tree, self._tiny_neurite_max_len_um, n_steps=self._tiny_neurite_prune_steps)
+            removed_nodes = set(tree.get_graph().nodes()) - set(pruned.get_graph().nodes())
             G = tree.get_graph()
-            for node in _tiny_neurite_nodes(tree, self._tiny_neurite_max_len_um):
+            for node in removed_nodes:
                 G.nodes[node]["type"] = 4
             draw_kwargs["apical_dendrite_color"] = "orange"
 

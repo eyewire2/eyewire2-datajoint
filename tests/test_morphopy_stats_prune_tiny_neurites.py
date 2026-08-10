@@ -67,7 +67,7 @@ def test_short_tip_is_removed_long_tip_is_kept():
     assert 3 in pruned.get_graph().nodes()
 
 
-def test_multiple_short_tips_removed_in_one_pass():
+def test_short_tips_removal_cascades_to_the_exposed_stub():
     tree = multi_tip_tree()
     assert sorted(tree.get_tips().tolist()) == [3, 5, 6]
     assert 4 in tree.get_branchpoints().tolist()
@@ -75,11 +75,58 @@ def test_multiple_short_tips_removed_in_one_pass():
     pruned = _remove_tiny_neurites(tree, max_len_um=5)
 
     # both short tips off node 4 are gone; node 4 itself becomes a dead end
-    # (its two children were removed) and therefore turns into the new tip.
+    # (its two children were removed) - at 0.5um off node 2 it is itself a
+    # tiny neurite, so a later pass removes it too, leaving only node 3.
     tips = sorted(pruned.get_tips().tolist())
-    assert tips == [3, 4]
+    assert tips == [3]
+    assert 4 not in pruned.get_graph().nodes()
     assert 5 not in pruned.get_graph().nodes()
     assert 6 not in pruned.get_graph().nodes()
+
+
+# --------------------------------------------------------------------------- #
+#   1 (soma, 0,0,0)
+#   2 (0,0,1)                <- plain node, 1um from root
+#   3 (0,0,2) branch point   <- 1um from node 2
+#   4 (0.5,0,2) tip          <- 0.5um branch off node 3, short on its own
+#   5 (0,4,2) tip            <- 4um branch off node 3, short on its own too,
+#                                but once node 4 is gone node 3 stops being a
+#                                branch point, so node 5's real terminal
+#                                segment reaches back to the root: 1+1+4=6um,
+#                                above the 5um threshold -> must be kept.
+# --------------------------------------------------------------------------- #
+def sibling_interaction_tree():
+    return _tree([
+        (1, 1, 0, 0, 0, 5.0, -1),
+        (2, 3, 0, 0, 1, 1.0, 1),
+        (3, 3, 0, 0, 2, 1.0, 2),
+        (4, 3, 0.5, 0, 2, 1.0, 3),
+        (5, 3, 0, 4, 2, 1.0, 3),
+    ])
+
+
+def test_single_pass_wrongly_removes_a_sibling_that_should_survive():
+    """Regression guard for the bug the multi-step ramp fixes: evaluating
+    both short-looking branches off the same branch point in one shot removes
+    the sibling that would actually turn out to be long enough once the
+    other one is gone."""
+    tree = sibling_interaction_tree()
+
+    single_pass = _remove_tiny_neurites(tree, max_len_um=5, n_steps=1)
+    assert sorted(single_pass.get_tips().tolist()) == [3]
+    assert 5 not in single_pass.get_graph().nodes()  # incorrectly dropped
+
+
+def test_gradual_ramp_keeps_the_sibling_that_becomes_long_enough():
+    tree = sibling_interaction_tree()
+
+    pruned = _remove_tiny_neurites(tree, max_len_um=5, n_steps=5)
+
+    # node 4 (0.5um) is dropped; node 5 survives once its true 6um length
+    # (through nodes 1-2-3-5, now that node 3 no longer branches) is visible.
+    assert sorted(pruned.get_tips().tolist()) == [5]
+    assert 4 not in pruned.get_graph().nodes()
+    assert 5 in pruned.get_graph().nodes()
 
 
 def test_no_op_when_all_tips_are_long_enough():
@@ -100,16 +147,17 @@ def test_threshold_boundary_is_exclusive_of_removal():
     assert sorted(pruned.get_tips().tolist()) == [3, 4]
 
 
-def test_tiny_neurite_nodes_matches_what_gets_removed():
-    """``_tiny_neurite_nodes`` is also used by plot1 to highlight would-be-
-    pruned tips without actually pruning the tree; it must identify exactly
-    the nodes ``_remove_tiny_neurites`` drops."""
+def test_tiny_neurite_nodes_matches_a_single_pass_removal():
+    """``_tiny_neurite_nodes`` is one evaluation pass; a single-step
+    ``_remove_tiny_neurites`` call (n_steps=1) must drop exactly what it
+    flags. (With more steps, later passes can cascade further - see
+    test_short_tips_removal_cascades_to_the_exposed_stub.)"""
     tree = multi_tip_tree()
 
     flagged = _tiny_neurite_nodes(tree, max_len_um=5)
     assert flagged == {5, 6}
 
-    pruned = _remove_tiny_neurites(tree, max_len_um=5)
+    pruned = _remove_tiny_neurites(tree, max_len_um=5, n_steps=1)
     remaining = set(pruned.get_graph().nodes())
     assert flagged.isdisjoint(remaining)
     assert set(tree.get_graph().nodes()) - flagged == remaining
