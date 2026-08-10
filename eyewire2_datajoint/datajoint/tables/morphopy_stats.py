@@ -9,6 +9,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
+from morphopy.neurontree.NeuronTree import NeuronTree
 from morphopy.neurontree.utils import angle_between
 
 from eyewire2_datajoint.utils import load_skel, skel_to_morphopy_tree
@@ -178,12 +179,63 @@ def _tortuosity_components_xy_z(neurontree):
     return xy_tortuosity, z_tortuosity
 
 
+def _tiny_neurite_nodes(neurontree, max_len_um):
+    """Return the set of node ids making up short terminal branches.
+
+    A terminal branch is the run of nodes from a tip back to the nearest
+    branch point or root (same traversal as ``_tortuosity_components_xy_z``).
+    Every such branch whose summed ``path_length`` is below ``max_len_um`` is
+    included. This is a single pass: branch points exposed by trimming one
+    tip are not re-evaluated against the threshold within the same call.
+    """
+    root = neurontree.get_root()
+    other_points = set(np.unique(np.append(neurontree.get_branchpoints(), root)).tolist())
+    tips_raw = neurontree.get_tips()
+    tips = tips_raw.tolist() if hasattr(tips_raw, "tolist") else list(tips_raw)
+    G = neurontree.get_graph()
+
+    to_remove = set()
+    for tip in tips:
+        if tip == root or tip in other_points:
+            continue
+        segment = [tip]
+        node = tip
+        pred = next(iter(G.predecessors(node)))
+        length = G[pred][node]["path_length"]
+        while pred not in other_points:
+            segment.append(pred)
+            node = pred
+            pred = next(iter(G.predecessors(node)))
+            length += G[pred][node]["path_length"]
+        if length < max_len_um:
+            to_remove.update(segment)
+
+    return to_remove
+
+
+def _remove_tiny_neurites(neurontree, max_len_um):
+    """Return a copy of *neurontree* with short terminal branches trimmed.
+
+    See ``_tiny_neurite_nodes`` for what counts as a short terminal branch.
+    """
+    to_remove = _tiny_neurite_nodes(neurontree, max_len_um)
+    if not to_remove:
+        return neurontree
+
+    G = neurontree.get_graph()
+    keep_nodes = [n for n in G.nodes() if n not in to_remove]
+    subgraph = nx.subgraph(G, keep_nodes)
+    return NeuronTree(graph=subgraph)
+
+
 class MorphoPyStatTemplate(dj.Computed):
     database = ""
     _zlim = None
-    _rlim = None 
+    _rlim = None
     _r_center = 'soma'
     _radius_metric = 'calibrated'
+    _remove_tiny_neurites: bool = False
+    _tiny_neurite_max_len_um: float = 20
 
     @property
     def definition(self):
@@ -252,6 +304,8 @@ class MorphoPyStatTemplate(dj.Computed):
         skel = load_skel(swc_file, target_unit='um',
                          zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
         morph = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
+        if self._remove_tiny_neurites:
+            morph = _remove_tiny_neurites(morph, self._tiny_neurite_max_len_um)
 
         t1 = time.time()
         with warnings.catch_warnings():
@@ -286,6 +340,15 @@ class MorphoPyStatTemplate(dj.Computed):
                          zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
         tree = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
 
+        draw_kwargs = {}
+        if self._remove_tiny_neurites:
+            # relabel would-be-pruned tips as type 4 (apical dendrite) so
+            # draw_2D renders them in a distinct color; not a real type.
+            G = tree.get_graph()
+            for node in _tiny_neurite_nodes(tree, self._tiny_neurite_max_len_um):
+                G.nodes[node]["type"] = 4
+            draw_kwargs["apical_dendrite_color"] = "orange"
+
         soma_xyz = skel.soma.center
         non_axon = skel.ntype != 2
         xlim = (skel.nodes[non_axon, 0].min() - soma_xyz[0] - 10, skel.nodes[non_axon, 0].max() - soma_xyz[0] + 10)
@@ -293,7 +356,7 @@ class MorphoPyStatTemplate(dj.Computed):
 
         fig, ax = plt.subplots(1, 1, figsize=(6, 6))
         print(stats)
-        tree.draw_2D(fig, projection='xy')
+        tree.draw_2D(fig, projection='xy', **draw_kwargs)
         ax.set_aspect('equal', 'box')
         ax.plot(0, 0, marker='o', color='red', markersize=8, label='soma')
         ax.set(xlim=xlim, ylim=ylim)
