@@ -235,6 +235,27 @@ print(f"Added {len(allemb_norm)} normalized all-neurons feature columns")
 print(df.shape)
 
 # %% [markdown]
+# ## All-neurons tSNE
+#
+# Precomputed here (rather than in `plot_cellclass_embedding.ipynb`) so the figures
+# notebook can skip the multi-minute fit by default. Uses the same `fda_weight > 0 &
+# valid_cellclass_final` inclusion mask as the notebook.
+
+# %%
+from openTSNE import TSNE
+
+tsne_cfg = cfg['tsne']['all_neurons']
+include_in_embedding = (df['fda_weight'] > 0) & df['valid_cellclass_final']
+
+all_tsne = TSNE(perplexity=tsne_cfg['perplexity'], random_state=tsne_cfg['random_state'], n_jobs=-1).fit(
+    df.loc[include_in_embedding, allemb_norm].values)
+
+df['tsne_d0'] = np.nan
+df['tsne_d1'] = np.nan
+df.loc[include_in_embedding, 'tsne_d0'] = np.asarray(all_tsne)[:, 0]
+df.loc[include_in_embedding, 'tsne_d1'] = np.asarray(all_tsne)[:, 1]
+
+# %% [markdown]
 # # BC-only feature space
 #
 # Recomputed fresh on the final, post-exclusion BC set (rather than reusing
@@ -287,13 +308,30 @@ print(f"Added {len(bcemb_norm)} normalized BC-only feature columns")
 print(df_bc_only.shape)
 
 # %% [markdown]
+# ## BC-only tSNE
+#
+# Precomputed here (rather than in `plot_BCs.ipynb`) so the figures notebook can skip the
+# multi-minute fit by default. Every BC row gets a weight >= 1 from `compute_depth_weights`,
+# so (unlike the all-neurons embedding above) there's no inclusion mask -- every row
+# participates. Named `bc_tsne_d0`/`bc_tsne_d1` (rather than `tsne_d0`/`tsne_d1`) since this
+# df already carries the all-neurons tSNE under those names.
+
+# %%
+bc_tsne_cfg = cfg['tsne']['bcs_only']
+bc_tsne = TSNE(perplexity=bc_tsne_cfg['perplexity'], random_state=bc_tsne_cfg['random_state'], n_jobs=-1).fit(
+    df_bc_only[bcemb_norm].values)
+
+df_bc_only['bc_tsne_d0'] = np.asarray(bc_tsne)[:, 0]
+df_bc_only['bc_tsne_d1'] = np.asarray(bc_tsne)[:, 1]
+
+# %% [markdown]
 # ## Add BC-only features back to df
 #
 # `compute_combined_features` may drop a handful of rows (missing density arrays, residual
 # NaNs) -- those rows simply keep NaN in the new columns rather than blocking the merge.
 
 # %%
-new_cols = bcemb_raw + bcemb_norm
+new_cols = bcemb_raw + bcemb_norm + ['bc_tsne_d0', 'bc_tsne_d1']
 for col in new_cols:
     if col not in df.columns:
         df[col] = np.nan

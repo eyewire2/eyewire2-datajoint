@@ -29,6 +29,7 @@ dependencies = [
     "jupytext>=1.19.4",
     "findiff>=0.13.1",
     "multimethod>=1.5, !=1.11, != 1.11.1, < 2.0",
+    "opentsne>=1.0.4",
 ]
 
 [build-system]

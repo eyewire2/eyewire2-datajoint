@@ -162,6 +162,19 @@ features:
     clip_range_scalar: [-20, 20]
     prefix: "BCemb_"
 
+# tSNE of each feature space, precomputed here so the figures notebooks can skip
+# the multi-minute fit by default (see RECOMPUTE_TSNE in plot_cellclass_embedding.ipynb
+# and plot_BCs.ipynb). all_neurons is restricted to fda_weight > 0 & valid_cellclass_final,
+# matching plot_cellclass_embedding.ipynb; bcs_only covers every BC row since
+# fda_weight_bc is never 0.
+tsne:
+  all_neurons:
+    perplexity: 30
+    random_state: 0
+  bcs_only:
+    perplexity: 30
+    random_state: 0
+
 # Depth-stratified KDE weighting for the BC-only embedding's FDA fit (same scheme
 # as bc_classifier_config.yaml's `weights` section) -- corrects for uneven
 # sampling of BCs across IPL depth.
