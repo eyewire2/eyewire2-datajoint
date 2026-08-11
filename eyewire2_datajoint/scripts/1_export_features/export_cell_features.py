@@ -88,11 +88,13 @@ def _latest_classifier_id(classifier_table):
     return int(ids.max()) if len(ids) else None
 
 
-def left_join(df, query, index_names, base_cols, label=None, verbose: bool = True):
+def left_join(df, query, index_names, base_cols, label=None, col_prefix: str | None = None, verbose: bool = True):
     right = query.to_pandas().reset_index()
     if verbose:
         logger.info(f"  {label or 'left join'}: {len(right)} rows")
     keys = [c for c in right.columns if c in base_cols]
+    if col_prefix:
+        right.columns = [c if c in keys else f"{col_prefix}_{c}" for c in right.columns]
     return df.reset_index().merge(right, on=keys, how='left').set_index(index_names)
 
 
@@ -193,10 +195,20 @@ def build_dataframe(tabs, cfg, verbose=True):
         q = _get_table(tabs, 'morph_stats', 'MorphoPyStat') & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="MorphoPyStat")
 
+    if joins.get('morph_stats_pruned'):
+        logger.debug("Left-joining MorphoPyStatPruned")
+        q = _get_table(tabs, 'morph_stats_pruned', 'MorphoPyStatPruned') & f"ds={ds}"
+        df = left_join(df, q, index_names, base_cols, col_prefix='pruned', label="MorphoPyStatPruned")
+
     if joins.get('morph_stats_xyz'):
         logger.debug("Left-joining MorphoPyStatXYZ")
         q = _get_table(tabs, 'morph_stats_xyz', 'MorphoPyStatXYZ') & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="MorphoPyStatXYZ")
+
+    if joins.get('morph_stats_cal'):
+        logger.debug("Left-joining MorphoPyStatCalibratedRadii")
+        q = _get_table(tabs, 'morph_stats_cal', 'MorphoPyStatCalibratedRadii') & f"ds={ds}"
+        df = left_join(df, q, index_names, base_cols, label="MorphoPyStatCalibratedRadii")
 
     if joins.get('axon_stats'):
         logger.debug("Left-joining MorphoPyStatAxon")

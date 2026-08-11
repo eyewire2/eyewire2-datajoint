@@ -1,10 +1,11 @@
 """
 Update the main Eyewire II spreadsheet from the current DataJoint database state.
 
-Works against either morph_schema (all cells) or bc_schema (all bipolar cells) --
-see update_all_cells_morph.yaml / update_all_cells_bc.yaml for the config format.
+Works against morph_schema (all cells) or bc_schema (all bipolar cells / all glia) --
+see update_all_cells.yaml / update_all_bcs.yaml / update_all_glia.yaml for the config
+format.
 
-Pipeline:
+Pipeline (each numbered step can be skipped -- see "Skipping steps" below):
     1. Match each spreadsheet row to a database `cell` (via SpreadsheetCell), by seg ID,
        then nuc ID, then row index.
     2. Fill in missing Soma Coords from CellCoord candidate/lineage data. There is no
@@ -12,15 +13,23 @@ Pipeline:
     3. Fill in missing Nuc/Soma SupervoxID by looking up the current supervoxel at the
        recorded voxel coordinates. Existing values that disagree with the database are,
        by default, left untouched and reported in a warning, not overwritten (unless
-       --inplace, see below).
+       --inplace, see below). Reads Step 2's reformatted "NEW Nuc/Soma Coords" columns
+       when available, otherwise falls back to the raw Nuc/Soma Coords columns (e.g.
+       when Step 2 is skipped).
     4. Update "NEW Latest SegID"/"NEW Latest NucID" from the current lineage root
        (SupervoxelLineage.current_root) of the recorded Soma/Nuc supervoxel -- proofreading
        merges/splits keep changing which root id a supervoxel currently belongs to. Rows
-       without a resolved supervoxel keep their original Latest SegID/NucID value.
+       without a resolved supervoxel keep their original Latest SegID/NucID value. Reads
+       Step 3's "NEW Nuc/Soma SupervoxID" columns when available, otherwise falls back to
+       the raw Nuc/Soma SupervoxID columns (e.g. when Step 3 is skipped).
     5. Update the "NEW Cell Type/Class (machine)" classifier prediction columns from the
        latest CellType/CellClass classifier run. `clear_missing_predictions` controls
        what happens to cells with no current prediction: leave the existing value in
-       place (default) or blank it out.
+       place (default) or blank it out. The CellType and CellClass classifiers can each
+       be skipped independently of one another (and of the rest of Step 5) via
+       --skip-celltype-classifier/--skip-cellclass-classifier or the config's
+       update.skip_celltype_classifier/skip_cellclass_classifier -- e.g. glia have no
+       CellType classifier run.
     6. (morph_schema only, when the config has a `layer_name` section) Update the "NEW EW
        auto layer type"/"NEW LN weight" columns from LayerNameZmarg, for the configured
        polar_dens_id.
@@ -37,11 +46,23 @@ Writes a single output CSV with a "with_updates" suffix, plus a per-column repor
 (same name with a "report" suffix instead) recording how many entries were added
 (blank -> a value) vs. changed (a value -> a different value) for each updated column.
 
+Skipping steps:
+
+    --only/--skip select which of the 6 steps above run (mutually exclusive, space-
+    separated step numbers). With neither flag, the config file's `update.skip` list is
+    used (default: run everything). Skipping Step 1 leaves row<->cell matching empty, so
+    Steps 5/6 (which key off the matched cell) have nothing to look up and become no-ops.
+    update_all_glia.yaml defaults to skipping 2, 3, 4, 6; update_all_bcs.yaml defaults to
+    skipping 6; update_all_cells.yaml skips nothing by default.
+
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_glia.yaml --skip 2 3 4 6
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_bcs.yaml --only 1 2 3 4 5
+
 Run as a script:
 
-    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_cells_morph.yaml --verbose --inplace
-    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_cells_bc.yaml --verbose --inplace
-    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_cells_glia.yaml --verbose --inplace
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_cells.yaml --verbose --inplace
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_bcs.yaml --verbose --inplace
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_glia.yaml --verbose --inplace
 """
 
 import argparse
@@ -185,7 +206,9 @@ def fill_missing_coords(df_main, row_cell, CellCoord, overwrite_mismatches=False
 def fill_missing_supervoxels(df_main, SupervoxelFromCoord, overwrite_mismatches=False):
     """Step 3: fill missing Nuc/Soma SupervoxID from the current segmentation at the
     recorded voxel coordinates; warn on mismatches, or overwrite them if
-    `overwrite_mismatches` is set (--inplace)."""
+    `overwrite_mismatches` is set (--inplace). Reads Step 2's reformatted "NEW Nuc/Soma
+    Coords" columns when present, otherwise falls back to the raw Nuc/Soma Coords
+    columns (e.g. when Step 2 was skipped)."""
     logger.info("Step 3: filling missing supervoxel IDs")
 
     # super_vox_id is a nullable int64 (NULL when a lookup failed) -- restrict to
@@ -194,10 +217,11 @@ def fill_missing_supervoxels(df_main, SupervoxelFromCoord, overwrite_mismatches=
     df_coord2sv = (SupervoxelFromCoord() & 'super_vox_id IS NOT NULL').to_pandas()
     df_coord2sv['super_vox_id'] = df_coord2sv['super_vox_id'].astype('int64')
 
-    for coord_col, out_prefix, sv_col in [
-        ('NEW Nuc Coords', 'nuc_vox', 'Nuc SupervoxID'),
-        ('NEW Soma Coords', 'soma_vox', 'Soma SupervoxID'),
+    for base_coord_col, out_prefix, sv_col in [
+        ('Nuc Coords', 'nuc_vox', 'Nuc SupervoxID'),
+        ('Soma Coords', 'soma_vox', 'Soma SupervoxID'),
     ]:
+        coord_col = f'NEW {base_coord_col}' if f'NEW {base_coord_col}' in df_main.columns else base_coord_col
         utils.parse_coords(df_main, source_col=coord_col, out_prefix=out_prefix)
         x, y, z = f'{out_prefix}_x', f'{out_prefix}_y', f'{out_prefix}_z'
 
@@ -221,7 +245,9 @@ def fill_missing_supervoxels(df_main, SupervoxelFromCoord, overwrite_mismatches=
 def fill_update_latest_ids(df_main, SupervoxelLineage):
     """Step 4: update "NEW Latest SegID"/"NEW Latest NucID" from the current lineage
     root of the recorded Soma/Nuc supervoxel. Rows with no resolved supervoxel keep
-    their original Latest SegID/NucID value."""
+    their original Latest SegID/NucID value. Reads Step 3's "NEW Nuc/Soma SupervoxID"
+    columns when present, otherwise falls back to the raw Nuc/Soma SupervoxID columns
+    (e.g. when Step 3 was skipped)."""
     logger.info("Step 4: updating latest seg/nuc ids from supervoxel lineage")
 
     # super_vox_id is SupervoxelLineage's primary key and current_root is a required
@@ -231,17 +257,18 @@ def fill_update_latest_ids(df_main, SupervoxelLineage):
     df_lineage.index = df_lineage.index.astype(str)
     current_root = df_lineage['current_root'].astype(str)
 
-    for sv_col, latest_col in [
-        ('NEW Soma SupervoxID', 'Latest SegID'),
-        ('NEW Nuc SupervoxID', 'Latest NucID'),
+    for base_sv_col, latest_col in [
+        ('Soma SupervoxID', 'Latest SegID'),
+        ('Nuc SupervoxID', 'Latest NucID'),
     ]:
+        sv_col = f'NEW {base_sv_col}' if f'NEW {base_sv_col}' in df_main.columns else base_sv_col
         new_col = f'NEW {latest_col}'
         df_main[new_col] = df_main[latest_col].copy() if latest_col in df_main.columns else pd.NA
 
         row_to_sv = {
             i: str(v) for i, v in df_main[sv_col].items()
             if pd.notna(v) and str(v).strip() not in ('', 'nan', 'None')
-        }
+        } if sv_col in df_main.columns else {}
         n, _touched = spsh_utils.sync_column_from_lookup(df_main, row_to_sv, current_root, new_col, clear_missing=False)
         logger.info(f"{new_col}: wrote {n} rows")
 
@@ -292,12 +319,20 @@ def fill_layer_name_weights(df_main, row_cell, LayerNameZmarg, polar_dens_id, ds
     return df_main
 
 
-def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier):
-    type_ids, type_names = CellTypeClassifier().to_arrays('classifier_id', 'classifier_name')
-    type_classifier_id = int(type_ids[np.argsort(type_names)[-1]])
+def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier, use_celltype=True, use_cellclass=True):
+    """Look up the latest (alphabetically-last classifier_name) classifier_id for each
+    classifier table. `use_celltype`/`use_cellclass` (set False to skip a classifier
+    entirely, e.g. glia have no CellType classifier run) skip that table's lookup and
+    return None for its id instead -- see update_classifier_predictions."""
+    type_classifier_id = None
+    if use_celltype:
+        type_ids, type_names = CellTypeClassifier().to_arrays('classifier_id', 'classifier_name')
+        type_classifier_id = int(type_ids[np.argsort(type_names)[-1]])
 
-    class_ids, class_names = CellClassClassifier().to_arrays('classifier_id', 'classifier_name')
-    class_classifier_id = int(class_ids[np.argsort(class_names)[-1]])
+    class_classifier_id = None
+    if use_cellclass:
+        class_ids, class_names = CellClassClassifier().to_arrays('classifier_id', 'classifier_name')
+        class_classifier_id = int(class_ids[np.argsort(class_names)[-1]])
 
     logger.info(f"Using classifiers: type={type_classifier_id}, class={class_classifier_id}")
     return type_classifier_id, class_classifier_id
@@ -306,6 +341,9 @@ def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier):
 def update_classifier_predictions(df_main, row_cell, CellType, CellClass,
                                    type_classifier_id, class_classifier_id, clear_missing=False):
     """Step 5: update the machine-prediction columns from the latest classifier run.
+    Pass `type_classifier_id`/`class_classifier_id` as None (see get_latest_classifier_ids)
+    to skip that classifier entirely -- its "NEW ..." columns are then simply not created,
+    same as any other skipped update.
 
     Returns (df_main, touched) -- `touched` maps each prediction column's base name (e.g.
     "Cell Type (machine)") to the list of row labels actually written into its NEW column.
@@ -319,29 +357,35 @@ def update_classifier_predictions(df_main, row_cell, CellType, CellClass,
     row_to_cell_str = {i: str(c) for i, c in row_cell.items()}
     touched = {}
 
-    df_type = (CellType() & dict(classifier_id=type_classifier_id)).to_pandas().reset_index().set_index('cell')
-    df_type.index = df_type.index.astype(str)
-    df_type = df_type[~df_type.index.duplicated(keep='first')]
+    if type_classifier_id is not None:
+        df_type = (CellType() & dict(classifier_id=type_classifier_id)).to_pandas().reset_index().set_index('cell')
+        df_type.index = df_type.index.astype(str)
+        df_type = df_type[~df_type.index.duplicated(keep='first')]
 
-    n, touched['Cell Type (machine)'] = spsh_utils.sync_column_from_lookup(
-        df_main, row_to_cell_str, df_type['label1'], 'NEW Cell Type (machine)', clear_missing=clear_missing)
-    logger.info(f"Cell Type: wrote {n} rows")
-    n, touched['Confidence Cell Type (machine)'] = spsh_utils.sync_column_from_lookup(
-        df_main, row_to_cell_str, df_type['label1_prob'], 'NEW Confidence Cell Type (machine)',
-        formatter=lambda v: f"{v:.2f}", clear_missing=clear_missing)
-    logger.info(f"Cell Type confidence: wrote {n} rows")
+        n, touched['Cell Type (machine)'] = spsh_utils.sync_column_from_lookup(
+            df_main, row_to_cell_str, df_type['label1'], 'NEW Cell Type (machine)', clear_missing=clear_missing)
+        logger.info(f"Cell Type: wrote {n} rows")
+        n, touched['Confidence Cell Type (machine)'] = spsh_utils.sync_column_from_lookup(
+            df_main, row_to_cell_str, df_type['label1_prob'], 'NEW Confidence Cell Type (machine)',
+            formatter=lambda v: f"{v:.2f}", clear_missing=clear_missing)
+        logger.info(f"Cell Type confidence: wrote {n} rows")
+    else:
+        logger.info("Cell Type classifier skipped")
 
-    df_class = (CellClass() & dict(classifier_id=class_classifier_id)).to_pandas().reset_index().set_index('cell')
-    df_class.index = df_class.index.astype(str)
-    df_class = df_class[~df_class.index.duplicated(keep='first')]
+    if class_classifier_id is not None:
+        df_class = (CellClass() & dict(classifier_id=class_classifier_id)).to_pandas().reset_index().set_index('cell')
+        df_class.index = df_class.index.astype(str)
+        df_class = df_class[~df_class.index.duplicated(keep='first')]
 
-    n, touched['Cell Class (machine)'] = spsh_utils.sync_column_from_lookup(
-        df_main, row_to_cell_str, df_class['label1'], 'NEW Cell Class (machine)', clear_missing=clear_missing)
-    logger.info(f"Cell Class: wrote {n} rows")
-    n, touched['Confidence Cell Class (machine)'] = spsh_utils.sync_column_from_lookup(
-        df_main, row_to_cell_str, df_class['label1_prob'], 'NEW Confidence Cell Class (machine)',
-        formatter=lambda v: f"{v:.2f}", clear_missing=clear_missing)
-    logger.info(f"Cell Class confidence: wrote {n} rows")
+        n, touched['Cell Class (machine)'] = spsh_utils.sync_column_from_lookup(
+            df_main, row_to_cell_str, df_class['label1'], 'NEW Cell Class (machine)', clear_missing=clear_missing)
+        logger.info(f"Cell Class: wrote {n} rows")
+        n, touched['Confidence Cell Class (machine)'] = spsh_utils.sync_column_from_lookup(
+            df_main, row_to_cell_str, df_class['label1_prob'], 'NEW Confidence Cell Class (machine)',
+            formatter=lambda v: f"{v:.2f}", clear_missing=clear_missing)
+        logger.info(f"Cell Class confidence: wrote {n} rows")
+    else:
+        logger.info("Cell Class classifier skipped")
 
     return df_main, touched
 
@@ -413,6 +457,8 @@ def apply_inplace(df_main, classifier_touched):
         df_main = df_main.drop(columns=[new_col])
 
     for new_col, base_col in SPARSE_NEW_TO_BASE.items():
+        if new_col not in df_main.columns:
+            continue
         touched = classifier_touched.get(base_col, [])
         if touched:
             df_main.loc[touched, base_col] = df_main.loc[touched, new_col]
@@ -425,7 +471,14 @@ def apply_inplace(df_main, classifier_touched):
     return df_main
 
 
-def main(config_path, clear_missing_predictions=None, inplace=None, verbose=False, log_file=None):
+# The 6 numbered pipeline steps described in the module docstring -- selectable via
+# --only/--skip (or a config file's update.skip list).
+STEPS = (1, 2, 3, 4, 5, 6)
+
+
+def main(config_path, clear_missing_predictions=None, inplace=None, skip=None, only=None,
+         skip_celltype_classifier=None, skip_cellclass_classifier=None,
+         verbose=False, log_file=None):
     setup_logging(verbose=verbose, log_file=log_file)
     cfg = load_config(config_path)
     logger.debug(f"Config: {cfg}")
@@ -441,41 +494,66 @@ def main(config_path, clear_missing_predictions=None, inplace=None, verbose=Fals
     filename_prefix = spsh_cfg.get('filename_prefix', spsh_utils.MAIN_PREFIX)
     row_col = spsh_cfg.get('row_col', 'Index')
 
+    update_cfg = cfg.get('update', {})
     if clear_missing_predictions is None:
-        clear_missing_predictions = cfg.get('update', {}).get('clear_missing_predictions', False)
+        clear_missing_predictions = update_cfg.get('clear_missing_predictions', False)
     if inplace is None:
-        inplace = cfg.get('update', {}).get('inplace', False)
+        inplace = update_cfg.get('inplace', False)
+    if skip_celltype_classifier is None:
+        skip_celltype_classifier = update_cfg.get('skip_celltype_classifier', False)
+    if skip_cellclass_classifier is None:
+        skip_cellclass_classifier = update_cfg.get('skip_cellclass_classifier', False)
+
+    if only is not None:
+        steps_to_run = set(only)
+    elif skip is not None:
+        steps_to_run = set(STEPS) - set(skip)
+    else:
+        steps_to_run = set(STEPS) - set(update_cfg.get('skip', []))
+    logger.info(f"Steps to run: {sorted(steps_to_run)} (of {list(STEPS)})")
 
     file_path, df_main = spsh_utils.load_main(ew2_main_dir, prefix=filename_prefix)
 
     # Derive lineage-based Latest SegID/NucID from the raw coords, before any row<->cell
     # matching -- fill_missing_supervoxels/fill_update_latest_ids never use row_cell (they
     # only walk raw coords -> supervoxel -> lineage), so this doesn't need a match to run.
-    df_main = fill_missing_coords(df_main, row_cell={}, CellCoord=tabs.CellCoord, overwrite_mismatches=inplace)
-    df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord, overwrite_mismatches=inplace)
-    df_main = fill_update_latest_ids(df_main, tabs.SupervoxelLineage)
+    if 2 in steps_to_run:
+        df_main = fill_missing_coords(df_main, row_cell={}, CellCoord=tabs.CellCoord, overwrite_mismatches=inplace)
+    if 3 in steps_to_run:
+        df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord, overwrite_mismatches=inplace)
+    if 4 in steps_to_run:
+        df_main = fill_update_latest_ids(df_main, tabs.SupervoxelLineage)
 
     # Single matching pass: NEW Latest SegID/NucID are available as extra candidates
     # from the start, resolving rows whose original Latest SegID/NucID was blank or stale.
     # (Kept as "NEW" columns here regardless of --inplace -- the NEW/base collapse only
     # happens right before writing the CSV, once nothing else needs to read from them.)
-    row_cell = build_row_cell_mapping(
-        df_main, tabs.SpreadsheetCell, spsh_id=spsh_id, ds=ds, expect_nuc=expect_nuc, row_col=row_col,
-        extra_seg_cols=('NEW Latest SegID',), extra_nuc_cols=('NEW Latest NucID',))
+    row_cell = {}
+    if 1 in steps_to_run:
+        row_cell = build_row_cell_mapping(
+            df_main, tabs.SpreadsheetCell, spsh_id=spsh_id, ds=ds, expect_nuc=expect_nuc, row_col=row_col,
+            extra_seg_cols=('NEW Latest SegID',), extra_nuc_cols=('NEW Latest NucID',))
 
-    # Finalize: backfill any still-missing coords from CellCoord.Lineage now that cells
-    # are known, and re-derive supervoxel ids for the coords that were just backfilled.
-    df_main = fill_missing_coords(df_main, row_cell, tabs.CellCoord, overwrite_mismatches=inplace)
-    df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord, overwrite_mismatches=inplace)
+        # Finalize: backfill any still-missing coords from CellCoord.Lineage now that
+        # cells are known, and re-derive supervoxel ids for the coords just backfilled.
+        if 2 in steps_to_run:
+            df_main = fill_missing_coords(df_main, row_cell, tabs.CellCoord, overwrite_mismatches=inplace)
+        if 3 in steps_to_run:
+            df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord, overwrite_mismatches=inplace)
+    else:
+        logger.info("Step 1 skipped -- row<->cell matching is empty, so Steps 5/6 have nothing to look up")
 
-    type_classifier_id, class_classifier_id = get_latest_classifier_ids(
-        tabs.CellTypeClassifier, tabs.CellClassClassifier)
-    df_main, classifier_touched = update_classifier_predictions(
-        df_main, row_cell, tabs.CellType, tabs.CellClass, type_classifier_id, class_classifier_id,
-        clear_missing=clear_missing_predictions)
+    classifier_touched = {}
+    if 5 in steps_to_run:
+        type_classifier_id, class_classifier_id = get_latest_classifier_ids(
+            tabs.CellTypeClassifier, tabs.CellClassClassifier,
+            use_celltype=not skip_celltype_classifier, use_cellclass=not skip_cellclass_classifier)
+        df_main, classifier_touched = update_classifier_predictions(
+            df_main, row_cell, tabs.CellType, tabs.CellClass, type_classifier_id, class_classifier_id,
+            clear_missing=clear_missing_predictions)
 
     layer_name_cfg = cfg.get('layer_name')
-    if layer_name_cfg:
+    if 6 in steps_to_run and layer_name_cfg:
         df_main = fill_layer_name_weights(
             df_main, row_cell, tabs.LayerNameZmarg, layer_name_cfg['polar_dens_id'], ds)
 
@@ -483,6 +561,9 @@ def main(config_path, clear_missing_predictions=None, inplace=None, verbose=Fals
 
     if inplace:
         df_main = apply_inplace(df_main, classifier_touched)
+
+    drop_cols = ['nuc_vox_x', 'nuc_vox_y', 'nuc_vox_z', 'soma_vox_x', 'soma_vox_y', 'soma_vox_z']
+    df_main = df_main.drop(columns=drop_cols, errors='ignore')
 
     out_path = file_path.replace('.csv', ' with_updates.csv')
     df_main.to_csv(out_path, index=False)
@@ -499,13 +580,35 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Update the main spreadsheet from the current database state.')
     parser.add_argument(
         '--config',
-        default=str(Path(__file__).parent / 'update_all_cells_morph.yaml'),
+        default=str(Path(__file__).parent / 'update_all_cells.yaml'),
         help='Path to update config YAML file.',
+    )
+    step_group = parser.add_mutually_exclusive_group()
+    step_group.add_argument(
+        '--skip', nargs='+', type=int, metavar='STEP', choices=STEPS, default=None,
+        help='Steps to skip (space-separated numbers, see the module docstring for the numbered '
+             'pipeline). Overrides the config file\'s update.skip when passed.',
+    )
+    step_group.add_argument(
+        '--only', nargs='+', type=int, metavar='STEP', choices=STEPS, default=None,
+        help='Only run these steps (space-separated numbers). Overrides the config file\'s '
+             'update.skip when passed.',
     )
     parser.add_argument('--clear-missing-predictions', action='store_true', default=None,
                         help='Blank out NEW Cell Type/Class (machine) columns for cells with no current '
                              'prediction (default: leave existing values in place; overrides the config '
                              'file\'s update.clear_missing_predictions when passed).')
+    parser.add_argument(
+        '--skip-celltype-classifier', action='store_true', default=None,
+        help='Skip the CellType classifier within Step 5 (Cell Class predictions still run) -- e.g. '
+             'glia have no CellType classifier run. Overrides the config file\'s '
+             'update.skip_celltype_classifier when passed.',
+    )
+    parser.add_argument(
+        '--skip-cellclass-classifier', action='store_true', default=None,
+        help='Skip the CellClass classifier within Step 5 (Cell Type predictions still run). '
+             'Overrides the config file\'s update.skip_cellclass_classifier when passed.',
+    )
     parser.add_argument(
         '--inplace', action='store_true', default=None,
         help='Overwrite existing columns (e.g. "Latest SegID", "Soma Coords") directly instead of '
@@ -526,4 +629,7 @@ if __name__ == '__main__':
     )
     args = parser.parse_args()
     main(args.config, clear_missing_predictions=args.clear_missing_predictions, inplace=args.inplace,
+         skip=args.skip, only=args.only,
+         skip_celltype_classifier=args.skip_celltype_classifier,
+         skip_cellclass_classifier=args.skip_cellclass_classifier,
          verbose=args.verbose, log_file=args.log_file)

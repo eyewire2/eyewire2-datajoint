@@ -205,3 +205,11 @@ db_write:
     classifier_name_prefix: MP
     valid_cellclass: false
     ds: 2
+  - connection:
+      schema: glia
+      schema_name: ageuler_eyewire_ii_glia_v2
+    classifier_table: CellClassClassifier
+    label_table: CellClass
+    classifier_name_prefix: MP
+    valid_cellclass: false
+    ds: 2

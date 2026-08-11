@@ -71,8 +71,9 @@ STEPS = [
         'label': '4_update_spreadsheet',
         'script': SCRIPTS_DIR / '4_update_spreadsheet' / 'update_spreadsheet.py',
         'configs': [
-            SCRIPTS_DIR / '4_update_spreadsheet' / 'update_all_cells_morph.yaml',
-            SCRIPTS_DIR / '4_update_spreadsheet' / 'update_all_cells_bc.yaml',
+            SCRIPTS_DIR / '4_update_spreadsheet' / 'update_all_cells.yaml',
+            SCRIPTS_DIR / '4_update_spreadsheet' / 'update_all_bcs.yaml',
+            SCRIPTS_DIR / '4_update_spreadsheet' / 'update_all_glia.yaml',
         ],
         'supports_data_dir': False,
         'supports_no_db_write': False,

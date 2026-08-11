@@ -3,22 +3,20 @@
 
 connection:
   schema: bc
-  schema_name: ageuler_eyewire_ii_bc_v2
+  schema_name: ageuler_eyewire_ii_glia_v2
 
 dataset:
   ds: 2
-  spsh_id: 2
-  # BCs essentially never have a Nuc ID recorded (a handful of rare exceptions) --
-  # skip Step 1's nuc-based matching tier entirely.
-  expect_nuc: false
+  spsh_id: 3
+  expect_nuc: true
 
 spreadsheet:
   # Subdirectory of morphologies-ew2/csv/, resolved against data.morphologies_root in
   # config.yaml (optionally overridden by a workspace-level config.yaml -- see
   # paths.py / spreadsheet.resolve_ew2_main_dir()). Set ew2_main_dir instead to
   # override with an absolute path directly.
-  main_all_dir: main_all_bcs
-  filename_prefix: "Eyewire II Proofread Cells Main List - All BCs"
+  main_all_dir: main_all_glia
+  filename_prefix: "Eyewire II Proofread Cells Main List - All Glia"
   row_col: "Index"
 
 update:
@@ -26,3 +24,9 @@ update:
   # Overwrite existing columns directly instead of creating separate "NEW ..."/"CHANGED
   # ..." columns -- see --inplace in update_spreadsheet.py.
   inplace: false
+  # Steps to skip by default -- see the numbered pipeline in update_spreadsheet.py's
+  # module docstring (2: coords, 3: supervoxel IDs, 4: latest seg/nuc IDs, 6: layer-name
+  # weights). Override with --skip/--only on the command line.
+  skip: [2, 3, 4, 6]
+  # Within Step 5, glia have no CellType classifier run -- skip it, but keep CellClass.
+  skip_celltype_classifier: true

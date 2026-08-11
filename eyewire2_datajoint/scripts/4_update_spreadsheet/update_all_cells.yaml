@@ -26,6 +26,9 @@ update:
   # Overwrite existing columns directly instead of creating separate "NEW ..."/"CHANGED
   # ..." columns -- see --inplace in update_spreadsheet.py.
   inplace: false
+  # Steps to skip by default -- see the numbered pipeline in update_spreadsheet.py's
+  # module docstring. Nothing skipped by default here; override with --skip/--only.
+  skip: []
 
 # Writes LayerNameZmarg's layer_name/w_l* columns (for this polar_dens_id) into the
 # spreadsheet's "EW auto layer type"/"LN weight" columns. Only meaningful for morph_schema
