@@ -26,7 +26,11 @@ spreadsheet:
       - "Proofreader 1"
       - "Proofreader 2"
       - "Proofread Link"
+      - "Cell Class"
+      - "Cell Type"
       - "Cell Typer Name"
+      - "Index"
+      - "Status"
   bcs:
     main_dir: main_all_bcs
     filename_prefix: "Eyewire II Proofread Cells Main List - All BCs"
@@ -34,28 +38,18 @@ spreadsheet:
       - "Proofreader 1"
       - "Proofreader 2"
       - "Proofread Link"
-      - "Cell Typer Name (master)"
-      - "ribbon_latest_segid"
-      - "Index BC Sheet"
-      - "Index (master)"
+      - "Cell Class"
+      - "Cell Type"
+      - "Cell Typer Name"
+      - "Index"
       - "Status"
       - "ribbon_size"
+      - "ribbon_latest_segid"
     # Columns to force back to a numeric dtype after the CSV string-merge.
     numeric_cols:
       ribbon_size: float
       ribbon_count: int
       ribbon_ipl_count: int
-
-# One-off manual correction: A17 was proofread/typed as a single celltype but
-# actually splits into two morphologically distinct groups. Applied to the raw
-# `celltype` column, before consensus labels are computed.
-manual_overrides:
-  a17_split:
-    source_type: "A17"
-    small_type: "A17 small"
-    large_type: "A17 large"
-    threshold_col: log_hull_perimeter
-    threshold: 6.9
 
 # Four-way human-label/classifier consensus scheme (see utils/labeling.py) --
 # thresholds are baked into add_class_consensus_label/add_type_consensus_label
@@ -82,16 +76,16 @@ features:
   # Combined embedding over all kept AC/RGC/BC cells.
   all_neurons:
     polar_dens_id: 1
-    rad_basis: {type: bspline, n_basis: 10}
-    theta_basis: {type: fourier, n_basis: 6}
-    z_basis: {type: bspline, n_basis: 20}
-    z_2d_basis: {type: bspline, n_basis: 10}
+    rad_basis: {type: bspline, n_basis: 8}
+    theta_basis: {type: fourier, n_basis: 8}
+    z_basis: {type: bspline, n_basis: 40}
+    z_2d_basis: {type: bspline, n_basis: 15}
     n_r: 4
-    n_t: 2
-    n_z: 10
-    n_rt_res: 1
-    n_rz_res: 1
-    n_tz_res: 1
+    n_t: 4
+    n_z: 16
+    n_rt_res: 0
+    n_rz_res: 8
+    n_tz_res: 0
     weight_col: fda_weight
     log_scale_vars:
       - total_length_1
@@ -99,19 +93,16 @@ features:
       - branch_points
       - hull_diameter
       - hull_perimeter
-      - tortuosity_mean
+      - median_intermediate_segment_pl
+      - median_terminal_segment_pl
       - tortuosity_median
-      - tortuosity_std
       - radius_mean
       - radius_median
       - radius_std
       - radius_q5
       - radius_q95
-      - median_intermediate_segment_pl
-      - median_terminal_segment_pl
     add_features:
       - log_total_length_1
-      - soma_z_um
       - log_tips
       - log_branch_points
       - log_hull_diameter
@@ -119,6 +110,11 @@ features:
       - log_median_intermediate_segment_pl
       - log_median_terminal_segment_pl
       - log_tortuosity_median
+      - log_radius_mean
+      - log_radius_median
+      - log_radius_std
+      - log_radius_q5
+      - log_radius_q95
       - branch_angle_median
       - branch_angle_mean
       - branch_angle_std
@@ -129,11 +125,7 @@ features:
       - path_angle_std
       - path_angle_q5
       - path_angle_q95
-      - log_radius_mean
-      - log_radius_median
-      - log_radius_std
-      - log_radius_q5
-      - log_radius_q95
+      - soma_z_um
     clip_range_pc: [-20, 20]
     clip_range_scalar: [-20, 20]
     prefix: "ALLemb_"
@@ -149,30 +141,23 @@ features:
     weight_col: fda_weight_bc
     log_scale_vars:
       - total_length_1
+      - tips
       - hull_diameter
       - hull_perimeter
-      - tips
-      - branch_points
-      - tortuosity_mean
-      - tortuosity_median
-      - tortuosity_std
-      - radius_mean
       - radius_median
-      - radius_std
       - radius_q5
       - radius_q95
-      - median_intermediate_segment_pl
-      - median_terminal_segment_pl
     add_features:
       - log_total_length_1
+      - log_tips
       - log_hull_diameter
       - log_hull_perimeter
-      - path_angle_median
-      - path_angle_q5
-      - path_angle_q95
       - log_radius_median
       - log_radius_q5
       - log_radius_q95
+      - path_angle_median
+      - path_angle_q5
+      - path_angle_q95
     clip_range_pc: [-20, 20]
     clip_range_scalar: [-20, 20]
     prefix: "BCemb_"

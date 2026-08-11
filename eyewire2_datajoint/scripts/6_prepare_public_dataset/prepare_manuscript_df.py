@@ -5,7 +5,7 @@
 #       extension: .py
 #       format_name: percent
 #       format_version: '1.3'
-#       jupytext_version: 1.19.5
+#       jupytext_version: 1.19.4
 #   kernelspec:
 #     display_name: ew2dj2-morph
 #     language: python
@@ -49,7 +49,6 @@ np.random.seed(42)
 # %%
 CONFIG_PATH = Path("prepare_manuscript_df_config.yaml")
 cfg = load_config(CONFIG_PATH)
-cfg
 
 # %% [markdown]
 # # Load data
@@ -60,8 +59,8 @@ cfg
 # (`celltype_classifier.py`).
 
 # %%
-df_ga = pd.read_pickle(latest_pickle(resolve_io_dir(cfg['input'], 'rgcs_and_acs_dir')))
-df_bc = pd.read_pickle(latest_pickle(resolve_io_dir(cfg['input'], 'bcs_dir')))
+df_ga = pd.read_pickle(latest_pickle(resolve_io_dir(cfg['input'], 'rgcs_and_acs_dir'))).reset_index().set_index('cell')
+df_bc = pd.read_pickle(latest_pickle(resolve_io_dir(cfg['input'], 'bcs_dir'))).reset_index().set_index('cell')
 print(f"df_ga (ACs/RGCs): {df_ga.shape}")
 print(f"df_bc (BCs):      {df_bc.shape}")
 
@@ -75,21 +74,21 @@ print(f"df_bc (BCs):      {df_bc.shape}")
 
 # %%
 def merge_spreadsheet_metadata(df, spsh_cfg, id_col, sort_col):
-    """Merge `spsh_cfg['merge_cols']` from the latest master-spreadsheet CSV into `df`,
-    matched by `id_col` (e.g. "Latest SegID"). Casts the spreadsheet's id column to
-    `df.index`'s dtype before aligning, since the CSV is always read as strings."""
     main_dir = resolve_ew2_main_dir(spsh_cfg['main_dir'])
     _, df_spsh = load_main(main_dir, prefix=spsh_cfg['filename_prefix'])
 
+    ids_raw = df_spsh[id_col].str.strip()
+    is_valid_id = ids_raw.str.fullmatch(r'\d+')
+    df_spsh = df_spsh.copy()
+    df_spsh[id_col] = ids_raw.where(is_valid_id).astype('Int64')
+
     merge_cols = spsh_cfg['merge_cols']
     right = (
-        df_spsh
+        df_spsh[df_spsh[id_col].notna()]
         .sort_values(sort_col, na_position='last')
         .drop_duplicates(subset=id_col, keep='first')
         .set_index(id_col)[merge_cols]
     )
-    right.index = pd.to_numeric(right.index, errors='coerce')
-    right = right[right.index.notna()]
     right.index = right.index.astype(df.index.dtype)
 
     for col in merge_cols:
@@ -105,8 +104,19 @@ df_ga = merge_spreadsheet_metadata(df_ga, spsh_cfg['rgcs_and_acs'], spsh_cfg['id
 df_bc = merge_spreadsheet_metadata(df_bc, spsh_cfg['bcs'], spsh_cfg['id_col'], spsh_cfg['sort_col'])
 
 # %%
+spsh_cfg['bcs']
+
+# %%
+import numpy as np
+import pandas as pd
+
 for col, dtype in spsh_cfg['bcs'].get('numeric_cols', {}).items():
-    df_bc[col] = df_bc[col].astype(dtype)
+    df_bc[col] = (
+        pd.to_numeric(df_bc[col], errors='coerce')
+        .replace([np.inf, -np.inf], np.nan)
+        .fillna(-1)
+        .astype(dtype)
+    )
 
 # %% [markdown]
 # # Merge
@@ -121,21 +131,6 @@ print(df.shape)
 
 # %% [markdown]
 # # Labels
-
-# %% [markdown]
-# ## A17 split
-#
-# A17 was proofread/typed as a single celltype but actually splits into two morphologically
-# distinct groups -- resolved on the raw `celltype` column, before consensus labels.
-
-# %%
-a17_cfg = cfg['manual_overrides']['a17_split']
-is_a17 = df['celltype'] == a17_cfg['source_type']
-is_small = is_a17 & (df[a17_cfg['threshold_col']] < a17_cfg['threshold'])
-is_large = is_a17 & (df[a17_cfg['threshold_col']] >= a17_cfg['threshold'])
-df.loc[is_small, 'celltype'] = a17_cfg['small_type']
-df.loc[is_large, 'celltype'] = a17_cfg['large_type']
-print(f"A17 split: {int(is_small.sum())} small, {int(is_large.sum())} large")
 
 # %% [markdown]
 # ## Consensus labels: cellclass_final and celltype_final
@@ -353,3 +348,5 @@ print(f"{len(mismatched_cols)}/{len(df.columns)} columns mismatched after parque
 
 # %%
 print('done')
+
+# %%
