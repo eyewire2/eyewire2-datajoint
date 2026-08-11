@@ -28,7 +28,7 @@ def filter_valid_cells(df_labels, cell_table, ds):
 def write_predictions(classifier_table, label_table, classifier_name, valid_cellclass, df_labels):
     classifier_id = get_or_create_classifier_id(classifier_table, classifier_name)
     logger.info(f"Writing {len(df_labels)} predictions under classifier_id={classifier_id} ({classifier_name})")
-    (classifier_table() & {'classifier_id': classifier_id}).delete()
+    (classifier_table() & {'classifier_id': classifier_id}).delete(prompt=False)
     classifier_table().add1(
         classifier_name=classifier_name, classifier_id=classifier_id, valid_cellclass=valid_cellclass)
     df_labels = df_labels.assign(classifier_id=classifier_id)

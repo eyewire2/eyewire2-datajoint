@@ -245,6 +245,18 @@ class MorphoPyStat(tables.MorphoPyStatTemplate):
 
 
 @morph_schema
+class MorphoPyStatPruned(tables.MorphoPyStatTemplate):
+    _zlim = CELL_ZLIM
+    _rlim = CELL_RLIM 
+    _r_center = 'soma'
+    _radius_metric = 'trim'
+    _remove_tiny_neurites: bool = True
+    _tiny_neurite_max_len_um: float = 10
+    _tiny_neurite_prune_steps: int = 2
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
 class MorphoPyStatXYZ(tables.MorphoPyStatXYZTemplate):
     _zlim = CELL_ZLIM
     _rlim = CELL_RLIM 
@@ -266,16 +278,7 @@ class MorphoPyStatCalibratedRadii(tables.MorphoPyStatRadiiTemplate):
     _zlim = CELL_ZLIM
     _rlim = CELL_RLIM
     _r_center = 'soma'
-    _radius_metric = 'calibrated'
-    tab_skel_final = SkelFinal
     tab_skel_final_cal = SkelFinalCal
-
-    @property
-    def key_source(self):
-        try:
-            return (self.tab_skel_final & "skel_file IS NOT NULL").proj() & self.tab_skel_final_cal().proj()
-        except (AttributeError, TypeError):
-            pass
 
 
 @morph_schema

@@ -270,8 +270,8 @@ class MorphoPyStatTemplate(dj.Computed):
     _r_center = 'soma'
     _radius_metric = 'calibrated'
     _remove_tiny_neurites: bool = False
-    _tiny_neurite_max_len_um: float = 20
-    _tiny_neurite_prune_steps: int = 5
+    _tiny_neurite_max_len_um: float = 10
+    _tiny_neurite_prune_steps: int = 2
 
     @property
     def definition(self):
@@ -538,72 +538,56 @@ class MorphoPyStatRadiiTemplate(dj.Computed):
     _zlim = None
     _rlim = None
     _r_center = 'soma'
-    _radius_metric = 'calibrated'
 
     @property
     def definition(self):
         definition = f"""
-            -> self.tab_skel_final
-            post_has_axon : bool  # Has Axon? 1 = True, 0 = False
+            -> self.tab_skel_final_cal
             ---
-            total_surface : float32
-            total_volume : float32
-            radius_median : float32
-            radius_mean : float32
-            radius_std : float32
-            radius_q5 : float32
-            radius_q95 : float32
+            cal_radius_median : float32
+            cal_radius_mean : float32
+            cal_radius_std : float32
+            cal_radius_q5 : float32
+            cal_radius_q95 : float32
             """
         return definition
 
     @property
     @abstractmethod
-    def tab_skel_final(self):
+    def tab_skel_final_cal(self):
         pass
 
     @property
     def key_source(self):
         try:
-            return (self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>3").proj()
+            return (self.tab_skel_final_cal & "swc_cal_file IS NOT NULL").proj()
         except (AttributeError, TypeError):
             pass
 
-    def make(self, key, verbose=False, dry_run=False, timeit=False):
-        t0 = time.time()
-
-        swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
+    def make(self, key, verbose=False, dry_run=False):
+        swc_file = (self.tab_skel_final_cal & key).fetch1('swc_cal_file')
         swc_file = swc_file.full_path
-        post_has_axon = 0 if post_has_axon is None else post_has_axon
 
-        skel = load_skel(swc_file, target_unit='um',
-                         zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose)
-        morph = skel_to_morphopy_tree(skel, center='soma', radius_metric=self._radius_metric, kind='all')
+        skel = load_skel(swc_file, target_unit='um', zlim=self._zlim, rlim=self._rlim, r_center=self._r_center, verbose=verbose, drop_axon=True)
+        # SWC files just have a single radius metric, in this case it's calibrated
+        radii = skel.radii['median']
 
-        t1 = time.time()
+        data = {}
 
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=RuntimeWarning)
-            morph_stats = dict(compute_morphometric_statistics(
-                neurontree=morph, incl_no_radii=False, incl_radii=True).iloc[0])
+        data['cal_radius_median'] = np.median(radii)
+        data['cal_radius_mean'] = np.mean(radii)
+        data['cal_radius_std'] = np.std(radii)
+        data['cal_radius_q5'] = np.percentile(radii, 5)
+        data['cal_radius_q95'] = np.percentile(radii, 95)
 
-        t2 = time.time()
-
-        row = dict(**key, post_has_axon=post_has_axon, **morph_stats)
+        row = dict(**key, **data)
         if not dry_run:
             self.insert1(row)
-
-        t3 = time.time()
-        if timeit:
-            print(f"[make] load took {t1 - t0:.2f} seconds")
-            print(f"[make] compute_morphometric_statistics took {t2 - t1:.2f} seconds")
-            print(f"[make] insert1 took {t3 - t2:.2f} seconds")
-            print(f"[make] Total time: {t3 - t0:.2f} seconds")
 
     def plot(self, restriction=None, ncols=5):
         if restriction is None:
             restriction = dict()
         plot_df_hists(df=(self & restriction).to_pandas(), ncols=ncols)
-
 
 
 class MorphoPyStatAxonTemplate(dj.Computed):

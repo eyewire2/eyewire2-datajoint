@@ -40,6 +40,7 @@ ends up differing from the base "Cell Type" it was initialized from.
 Usage:
     uv run eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels.py --config eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels_config.yaml
     uv run eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels.py --config eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels_config.yaml --labels ../eyewire2-morphological-clustering/notebooks/manuscripts_other/new_human_labels/2026-07-29.yaml --verbose
+    uv run eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels.py --config eyewire2_datajoint/scripts/5_apply_human_labels/apply_human_labels_config_bc.yaml --labels eyewire2_datajoint/scripts/5_apply_human_labels/new_cell_class_labels.yaml --verbose
 
 """
 

@@ -12,7 +12,7 @@ dataset:
 joins:
   json_annots: true
   morph_stats: true
-  morph_stats_cal: true
+  morph_stats_cal: false
   morph_stats_pruned: true
   morph_stats_xyz: true
   axon_stats: true
@@ -22,8 +22,8 @@ joins:
   hits_edge: true
   layer_name : true
   ribbon_counts: false
-  bulb_stats: true
-  bulb_profile: true
+  bulb_stats: false
+  bulb_profile: false
   # Reference-classifier predictions (reference_classifier.py) -- only meaningful
   # for ds=2 (the only ds these classifiers write predictions for), so only
   # enabled here, not in the bc/ew1/e2006 export configs.

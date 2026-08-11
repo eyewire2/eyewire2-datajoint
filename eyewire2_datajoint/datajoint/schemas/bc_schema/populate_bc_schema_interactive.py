@@ -82,9 +82,6 @@ Spreadsheet().sync_csv(ds=2, spsh_id=2, csv_path=os.path.join(EW2_MAIN_DIR, late
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
 
 # %%
-SpreadsheetCell() & "ds=2"
-
-# %%
 fig, ax = plt.subplots(1, 1, figsize=(22, 3))
 sns.countplot(ax=ax, data=(SpreadsheetCell() & "ds=2").to_pandas(), x='celltype')
 ax.tick_params(axis='x', labelrotation=90, labelsize=8)
@@ -281,15 +278,6 @@ df_ribbons.head()
 
 # %%
 RibbonCounts().insert(df_ribbons, skip_duplicates=True)
-
-# %% [markdown]
-# # Cell Type
-
-# %%
-CellTypeClassifier()
-
-# %%
-np.unique((CellType() & "classifier_id=7").fetch('label1'))
 
 # %%
 

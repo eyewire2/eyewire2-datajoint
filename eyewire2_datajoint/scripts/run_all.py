@@ -17,7 +17,7 @@ order, and the run stops at the first failure since every step after 1 reads
 the previous step's output.
 
 Usage:
-    uv run eyewire2_datajoint/scripts/run_all.py
+    uv run eyewire2_datajoint/scripts/run_all.py --verbose
     uv run eyewire2_datajoint/scripts/run_all.py --dry-run --verbose
     uv run eyewire2_datajoint/scripts/run_all.py --data-dir /path/to/data --log-dir data/logs
 """

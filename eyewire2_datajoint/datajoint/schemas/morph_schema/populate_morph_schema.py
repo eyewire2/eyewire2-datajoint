@@ -11,11 +11,11 @@ z_properties, sholl.
 
 CLI usage — run only a subset of steps, or run everything except a subset:
 
-        
+    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip json_annotations supervoxel_lineages cell_coords     
+    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip morphopy_stats polar_density sholl
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only mesh json_annotations skel skel_final morphopy_stats polar_density sholl --verbose
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only skel_cal bulbs bulb_profiles --verbose
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only  hits_edge convex_hull morphopy_stats polar_density z_properties sholl skel_cal bulbs bulb_profiles
-    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip morphopy_stats polar_density sholl
 
 `--only` and `--skip` are mutually exclusive. With neither flag, all steps run.
 
@@ -169,6 +169,22 @@ def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None, max_age_days=None):
         cutoff=cutoff, verbose=1, display_progress=True)
 
 
+def populate_cell_coords():
+    CellCoord().populate(
+        (SpreadsheetCell() & "ds=2 and spsh_id=1 and (soma_annot_x_vox IS NULL) and (status_alt='Include' OR status_alt IS NULL)").proj(),
+        processes=1, make_kwargs=dict(verbose=False), display_progress=True, suppress_errors=True)
+    spsh_file = (Spreadsheet() & "ds=2 AND spsh_id=1").fetch1('spsh_file')
+    df_spreadsheet = pd.read_csv(spsh_file, dtype=str)
+    cells_wo_coord = df_spreadsheet[
+        df_spreadsheet['Soma Coords'].isnull()
+        & df_spreadsheet['Latest SegID'].isnull()
+        & df_spreadsheet['Proofread SegID'].notnull()
+    ]['Proofread SegID'].values
+    CellCoord().populate(
+        [f"cell={int(cell)}" for cell in cells_wo_coord],
+        processes=1, make_kwargs=dict(verbose=False), display_progress=True, suppress_errors=True)
+
+
 def populate_skel_params():
     for skel_params_i in CONFIG['skel_params']:
         if len(SkelParams() & f"skel_kws_id={skel_params_i['skel_kws_id']}") == 0:
@@ -201,7 +217,7 @@ def populate_sac_surface_warper():
             Warper().add1(**key, warper_kws=w['warper_kws'])
 
 
-def populate_skel_final(exists='overwrite'):
+def populate_skel_final(exists='accept'):
     ds_list = Spreadsheet().to_arrays('ds')
     for ds in ds_list:
         print('#'*60, f'\n{ds=}', '\n' + '#'*60)
@@ -210,22 +226,6 @@ def populate_skel_final(exists='overwrite'):
             display_progress=True, suppress_errors=True,
             make_kwargs=dict(exists=exists, verbose=False),
             processes=5)
-
-
-def populate_cell_coords():
-    CellCoord().populate(
-        (SpreadsheetCell() & "ds=2 and spsh_id=1 and (soma_annot_x_um IS NULL) and (status_alt='Include' OR status_alt IS NULL)").proj(),
-        processes=1, make_kwargs=dict(verbose=False), display_progress=True, suppress_errors=True)
-    spsh_file = (Spreadsheet() & "ds=2 AND spsh_id=1").fetch1('spsh_file')
-    df_spreadsheet = pd.read_csv(spsh_file, dtype=str)
-    cells_wo_coord = df_spreadsheet[
-        df_spreadsheet['Soma Coords'].isnull()
-        & df_spreadsheet['Latest SegID'].isnull()
-        & df_spreadsheet['Proofread SegID'].notnull()
-    ]['Proofread SegID'].values
-    CellCoord().populate(
-        [f"cell={int(cell)}" for cell in cells_wo_coord],
-        processes=1, make_kwargs=dict(verbose=False), display_progress=True, suppress_errors=True)
     
 
 def populate_hits_edge():
@@ -242,8 +242,15 @@ def populate_convex_hull():
 
 
 def populate_morphopy_stats():
+    print("Populating MorphoPyStat...")
     MorphoPyStat().populate(processes=10, display_progress=True, suppress_errors=True)
+    print("Populating MorphoPyStatCalibratedRadii...")
+    MorphoPyStatCalibratedRadii().populate(processes=10, display_progress=True)
+    print("Populating MorphoPyStatXYZ...")
     MorphoPyStatXYZ().populate(processes=10, display_progress=True, suppress_errors=True)
+    print("Populating MorphoPyStatPruned...")
+    MorphoPyStatPruned().populate(processes=10, display_progress=True, suppress_errors=True)
+    print("Populating MorphoPyStatAxon...")
     MorphoPyStatAxon().populate(processes=10, display_progress=True, suppress_errors=True)
 
 
@@ -288,6 +295,8 @@ def populate_sholl():
 def populate_skel_cal(exists='accept', ds_list=(2, )):
     for ds in ds_list:
         print('#'*60, f'\n{ds=}', '\n' + '#'*60)
+        if exists == 'accept':
+            SkelFinalCal().populate_cheap(f"ds={ds}", verbose=True, processes=20)
         SkelFinalCal().populate(
             f"ds={ds}",
             SkelFinal & "n_nodes > 10",

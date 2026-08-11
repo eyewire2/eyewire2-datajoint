@@ -19,7 +19,7 @@ filters:
   cellclasses: ["BC"]
   high_conf_thresh: 0.75
   not_strongly_against_thresh: 0.25
-  ribbon_ipl_count_min: 35
+#  ribbon_ipl_count_min: 35
 
 weights:
   bw_method: 0.1

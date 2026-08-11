@@ -91,7 +91,10 @@ Spreadsheet().sync_csv(ds=2, spsh_id=1, csv_path=os.path.join(EW2_MAIN_DIR, late
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
 
 # %%
-SpreadsheetCell() & "ds=2"
+cell_ids = set(Cell.to_arrays('cell')) 
+spsh_ids = set(SpreadsheetCell.to_arrays('cell'))
+print(f"{len(cell_ids)=} vs. {len(spsh_ids)=}")
+print(f"diff={cell_ids - spsh_ids}")
 
 # %%
 fig, ax = plt.subplots(1, 1, figsize=(22, 3))
@@ -379,6 +382,9 @@ np.sort(cells)[len(cells)//2]
 SkelFinal & "cell>720575940560946097"
 
 # %%
+SkelFinalCal().populate_cheap("ds=2", verbose=True, processes=20)
+
+# %%
 for ds in [2]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     SkelFinalCal().populate(
@@ -470,6 +476,27 @@ MorphoPyStatXYZ().plot()
 
 # %%
 (MorphoPyStatXYZ() & "ds=2").plot1()
+
+# %%
+MorphoPyStatCalibratedRadii().populate(processes=20, display_progress=True)
+
+# %%
+sns.scatterplot(data=(MorphoPyStatCalibratedRadii().proj('cal_radius_q5') * MorphoPyStat().proj('radius_q5')).to_pandas(), x='radius_q5', y='cal_radius_q5');
+
+# %%
+(MorphoPyStatXYZ() & "ds=2").plot1()
+
+# %%
+MorphoPyStatPruned().populate(processes=20, display_progress=True)
+
+# %%
+(MorphoPyStatPruned()).plot1()
+
+# %%
+(MorphoPyStatPruned() & "ds=2 AND cell=720575940537004211").plot1()
+
+# %%
+(MorphoPyStatPruned() & "ds=2 AND cell=720575940537162675").plot1()
 
 # %% [markdown]
 # ## Density

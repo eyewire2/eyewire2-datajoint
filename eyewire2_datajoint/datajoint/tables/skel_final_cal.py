@@ -1,4 +1,5 @@
 import copy
+import multiprocessing as mp
 import os
 import warnings
 from abc import abstractmethod
@@ -165,6 +166,21 @@ def _generate_calibrated_radius_ring_layer(
     }
 
 
+def _make_cheap_compute(args):
+    """Worker: build the calibrated SWC for one row whose stored skeleton
+    already carries 'calibrated' radii (no DB access). A skeleton without
+    'calibrated' radii is a normal, expected outcome -- returned via
+    ``needs_full`` rather than raised -- so only genuine errors (e.g. a
+    missing file) propagate out of the pool."""
+    key, skel_file = args
+    skel = load_skel(skel_file, target_unit='um')
+    if 'calibrated' not in skel.radii:
+        return dict(key=key, swc_cal_file=None, needs_full=True)
+    swc_cal_file = str(skel_file).replace('.npz', '_cal.swc')
+    skel.to_swc(swc_cal_file, radius_metric='calibrated')
+    return dict(key=key, swc_cal_file=swc_cal_file, needs_full=False)
+
+
 class SkelFinalCalTemplate(dj.Computed):
     """Calibrates skeleton radii against the mesh and writes a dedicated SWC.
 
@@ -269,28 +285,56 @@ class SkelFinalCalTemplate(dj.Computed):
         skel.to_swc(swc_cal_file, radius_metric='calibrated')
         if verbose:
             print(f"[make_cheap] wrote {swc_cal_file} from already-calibrated radii (no mesh access)")
-        self.insert1({**key, 'swc_cal_file': swc_cal_file})
+        self.insert1({**key, 'swc_cal_file': swc_cal_file}, allow_direct_insert=True)
 
-    def populate_cheap(self, restriction=None, verbose=True):
+    def populate_cheap(self, restriction=None, verbose=True, processes=1):
         """Bulk ``make_cheap()`` over ``key_source & restriction``, for after
         ``SkelFinal.reflatten()`` has produced new rows that already carry
         calibrated radii forward. Cells whose skeleton has no 'calibrated'
         radii are left alone and returned, for a normal ``populate()`` (full
         mesh calibration) to pick up instead.
 
-        Returns the list of keys that were NOT cheap-populatable.
+        Parameters
+        ----------
+        restriction
+            A DataJoint restriction selecting which rows to process (default: all).
+        verbose
+            Print a progress bar and a summary.
+        processes
+            Number of worker processes for the per-cell SWC read/write (default 1,
+            i.e. sequential). Only the file I/O is parallelised; DB inserts always
+            happen in the main process.
+
+        Returns
+        -------
+        list of dict
+            Keys that were NOT cheap-populatable (no calibrated radii stored).
         """
         if restriction is None:
             restriction = {}
-        keys = ((self.key_source & restriction) - self.proj()).fetch('KEY')
+        rel = (self.key_source & restriction) - self.proj()
+        keys, skel_files = (self.tab_skel_final & rel).fetch('KEY', 'skel_file')
+        tasks = [(key, sf.full_path) for key, sf in zip(keys, skel_files)]
+
         needs_full = []
-        for key in tqdm(keys, disable=not verbose, desc='populate_cheap'):
-            try:
-                self.make_cheap(key, verbose=False)
-            except ValueError:
-                needs_full.append(key)
+
+        def _handle(res):
+            if res['needs_full']:
+                needs_full.append(res['key'])
+            else:
+                self.insert1({**res['key'], 'swc_cal_file': res['swc_cal_file']}, allow_direct_insert=True)
+
+        if processes and processes > 1:
+            with mp.Pool(processes) as pool:
+                for res in tqdm(pool.imap_unordered(_make_cheap_compute, tasks),
+                                 total=len(tasks), disable=not verbose, desc='populate_cheap'):
+                    _handle(res)
+        else:
+            for task in tqdm(tasks, disable=not verbose, desc='populate_cheap'):
+                _handle(_make_cheap_compute(task))
+
         if verbose:
-            print(f"populate_cheap: {len(keys) - len(needs_full)} written cheaply, "
+            print(f"populate_cheap: {len(tasks) - len(needs_full)} written cheaply, "
                   f"{len(needs_full)} need a full make() (no calibrated radii stored)")
         return needs_full
 
