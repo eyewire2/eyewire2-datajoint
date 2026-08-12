@@ -18,7 +18,7 @@ notebook-only implementation) so this pipeline's scripts stay self-contained.
 import pandas as pd
 
 
-def add_class_consensus_label(df):
+def add_class_consensus_label(df, check_ribbons=True):
     """Add `cellclass_final`, `cellclass_final_decision`, `valid_cellclass_final` to
     `df` in place, from `cellclass_{AC,RGC,BC}_prob`, `cellclass`, `valid_status`,
     `valid_cellclass`, and (for the BC ribbon check) `ribbon_ipl_count`."""
@@ -65,12 +65,13 @@ def add_class_consensus_label(df):
         df.loc[conflict, 'cellclass_final_decision'] = 'conflict'
         # cellclass_final stays NA, valid stays False
 
-    # Post-hoc ribbon check: any cell whose consensus call ended up as BC must have
-    # ribbon_ipl_count > 35, otherwise invalidate the consensus.
-    bc_no_ribbons = (df['cellclass_final'] == 'BC') & ~(df['ribbon_ipl_count'] > 35)
-    df.loc[bc_no_ribbons, 'cellclass_final']          = pd.NA
-    df.loc[bc_no_ribbons, 'cellclass_final_decision'] = 'no_ribbons'
-    df.loc[bc_no_ribbons, 'valid_cellclass_final']    = False
+    if check_ribbons:
+        # Post-hoc ribbon check: any cell whose consensus call ended up as BC must have
+        # ribbon_ipl_count > 35, otherwise invalidate the consensus.
+        bc_no_ribbons = (df['cellclass_final'] == 'BC') & ~(df['ribbon_ipl_count'] > 35)
+        df.loc[bc_no_ribbons, 'cellclass_final']          = pd.NA
+        df.loc[bc_no_ribbons, 'cellclass_final_decision'] = 'no_ribbons'
+        df.loc[bc_no_ribbons, 'valid_cellclass_final']    = False
 
 
 def add_type_consensus_label(df):

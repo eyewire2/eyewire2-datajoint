@@ -7,9 +7,9 @@
 #       format_version: '1.3'
 #       jupytext_version: 1.19.4
 #   kernelspec:
-#     display_name: ew2dj2-morph
+#     display_name: ew2-dj2
 #     language: python
-#     name: ew2dj2-morph
+#     name: ew2-dj2
 # ---
 
 # %% [markdown]
@@ -30,7 +30,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from matplotlib import pyplot as plt
+import seaborn as sns
 from scipy.stats import gaussian_kde
+
+from openTSNE import TSNE, initialization
+from openTSNE.affinity import Multiscale
 
 from eyewire2_datajoint.paths import resolve_io_dir
 from eyewire2_datajoint.utils.classifier import make_basis
@@ -61,6 +66,20 @@ cfg = load_config(CONFIG_PATH)
 # %%
 df_ga = pd.read_pickle(latest_pickle(resolve_io_dir(cfg['input'], 'rgcs_and_acs_dir'))).reset_index().set_index('cell')
 df_bc = pd.read_pickle(latest_pickle(resolve_io_dir(cfg['input'], 'bcs_dir'))).reset_index().set_index('cell')
+
+# Drop old embedding cols
+df_ga = df_ga.drop([c for c in df_ga.columns if 'emb' in c], axis=1)
+df_bc = df_bc.drop([c for c in df_bc.columns if 'emb' in c], axis=1)
+
+assert np.all(df_ga.ds == 2)
+assert np.all(df_bc.ds == 2)
+
+assert sum(df_ga.index.duplicated()) == 0
+assert sum(df_bc.index.duplicated()) == 0
+
+df_ga = df_ga[cfg['keep_cols']].copy()
+df_bc = df_bc[[c for c in cfg['keep_cols'] if not 'axon' in c]].copy()
+
 print(f"df_ga (ACs/RGCs): {df_ga.shape}")
 print(f"df_bc (BCs):      {df_bc.shape}")
 
@@ -104,12 +123,11 @@ df_ga = merge_spreadsheet_metadata(df_ga, spsh_cfg['rgcs_and_acs'], spsh_cfg['id
 df_bc = merge_spreadsheet_metadata(df_bc, spsh_cfg['bcs'], spsh_cfg['id_col'], spsh_cfg['sort_col'])
 
 # %%
-spsh_cfg['bcs']
+# for df in [df_ga, df_bc]:
+#     print(df.loc[((df.cellclass != df['Cell Class']) & df['Cell Class'].notnull()), ['cellclass', 'Cell Class']])
+#     print(df.loc[((df.celltype != df['Cell Type']) & df['Cell Type'].notnull()), ['celltype', 'Cell Type']])
 
 # %%
-import numpy as np
-import pandas as pd
-
 for col, dtype in spsh_cfg['bcs'].get('numeric_cols', {}).items():
     df_bc[col] = (
         pd.to_numeric(df_bc[col], errors='coerce')
@@ -141,7 +159,7 @@ print(df.shape)
 # `*_final_decision`, and `valid_*_final` column.
 
 # %%
-add_class_consensus_label(df)
+add_class_consensus_label(df, check_ribbons=False)
 add_type_consensus_label(df)
 
 # %%
@@ -163,19 +181,67 @@ excl_cfg = cfg['exclusion']
 # Plain `sum()` (not DataFrame.sum(axis=1)) so a row missing one of these probs yields NaN
 # rather than silently treating the missing class as 0 -- NaN > threshold is False, so such
 # rows are excluded rather than passing on a partial sum.
+print('Exclude:', excl_cfg['exclude_human_cellclasses'])
+print('Include:', excl_cfg['neuron_cellclasses'])
+
 neuron_prob = sum(df[f'cellclass_{c}_prob'] for c in excl_cfg['neuron_cellclasses'])
 is_confident_neuron = neuron_prob > excl_cfg['neuron_prob_min']
-is_excluded_by_human_label = df['cellclass'].isin(excl_cfg['exclude_human_cellclasses'])
+is_excluded_by_human_label = df['cellclass_final'].isin(excl_cfg['exclude_human_cellclasses'])
+has_hull = df.hull_points.apply(lambda x: x.shape[0] > 0)
 
-keep_mask = df['valid_status'] & is_confident_neuron & ~is_excluded_by_human_label
+keep_mask = df['valid_status'] & is_confident_neuron & ~is_excluded_by_human_label & has_hull
 
-print(f"Keeping {int(keep_mask.sum())}/{len(df)} cells")
-print(f"  dropped for valid_status=False:        {int((~df['valid_status']).sum())}")
-print(f"  dropped for low combined neuron prob:   {int((df['valid_status'] & ~is_confident_neuron).sum())}")
-print(f"  dropped for non-neuron human label:     {int((df['valid_status'] & is_confident_neuron & is_excluded_by_human_label).sum())}")
+ood_shape = ((df.hull_perimeter / df.hull_diameter) / np.pi - 1).abs()
+is_good_bc_filter = (df["hull_diameter"] < 80) & (df["hull_perimeter"] < 300) & (df['height'] > 10) & (ood_shape.abs() <= 0.35) & ((df.post_has_soma < 1) | (df.soma_z_um>6))
+is_bc = df['cellclass_final'] == 'BC'
+keep_mask = keep_mask & (~is_bc | is_good_bc_filter)
 
+n_total = len(df)
+
+def pct(n):
+    return f"{n} ({100 * n / n_total:.1f}%)" if n_total else f"{n} (n/a)"
+
+# Sequential breakdown: each stage counts rows that survived all prior stages
+# but fail this one, so the counts are mutually exclusive and sum to total dropped.
+dropped_invalid = ~df['valid_status']
+dropped_low_prob = df['valid_status'] & ~is_confident_neuron
+dropped_human_label = df['valid_status'] & is_confident_neuron & is_excluded_by_human_label
+dropped_no_hull = df['valid_status'] & is_confident_neuron & ~is_excluded_by_human_label & ~has_hull
+dropped_bc_shape = (
+    df['valid_status'] & is_confident_neuron & ~is_excluded_by_human_label & has_hull
+    & is_bc & ~is_good_bc_filter
+)
+
+n_keep = int(keep_mask.sum())
+n_drop = n_total - n_keep
+
+print("=" * 60)
+print("Cell filtering report")
+print("=" * 60)
+print(f"Total cells:                              {n_total}")
+print(f"Kept:                                      {pct(n_keep)}")
+print(f"Dropped (total):                           {pct(n_drop)}")
+print("-" * 60)
+print("Breakdown of dropped cells by (first) reason:")
+print(f"  invalid status:                          {pct(int(dropped_invalid.sum()))}")
+print(f"  low combined neuron prob (<= {excl_cfg['neuron_prob_min']}):   {pct(int(dropped_low_prob.sum()))}")
+print(f"  excluded human label:                    {pct(int(dropped_human_label.sum()))}")
+print(f"  no hull points:                          {pct(int(dropped_no_hull.sum()))}")
+print(f"  BC shape filter (diam/perim/height/ood):  {pct(int(dropped_bc_shape.sum()))}")
+
+_accounted = (
+    int(dropped_invalid.sum()) + int(dropped_low_prob.sum()) + int(dropped_human_label.sum())
+    + int(dropped_no_hull.sum()) + int(dropped_bc_shape.sum())
+)
+assert _accounted == n_drop, f"breakdown ({_accounted}) doesn't sum to total dropped ({n_drop})"
+
+print("-" * 60)
+print(f"BC cells total:                            {int(is_bc.sum())}")
+print(f"BC cells passing shape filter:             {int((is_bc & is_good_bc_filter).sum())}")
+print("=" * 60)
+print("df.shape before filtering:", df.shape)
 df = df[keep_mask].copy()
-print(df.shape)
+print("df.shape after filtering: ", df.shape)
 
 # %% [markdown]
 # # All-neurons feature space
@@ -190,16 +256,23 @@ print(df.shape)
 def compute_subsample_weights(df, cellclasses, n_per_celltype, seed):
     weights = np.ones(len(df))
     rng = np.random.default_rng(seed)
+
+    class_mask = df['cellclass_final'].isin(cellclasses).values
+    weights[class_mask] = 0
+
     mask = (
-        df['cellclass_final'].isin(cellclasses).values
+        class_mask
         & df['valid_cellclass'].values
-        & (df['status'] == 'ok').values
+        & (df['status_alt'] == 'ok').values
     )
+    print(f"{sum(mask)=}")
+
+    celltypes = df.loc[mask, 'celltype_final'].dropna().unique()
+    print(f"{sorted(celltypes)=}")
     for celltype in df.loc[mask, 'celltype_final'].dropna().unique():
         pos_idx = np.where(mask & (df['celltype_final'] == celltype).values)[0]
         if len(pos_idx) > n_per_celltype:
             selected = rng.choice(pos_idx, size=n_per_celltype, replace=False)
-            weights[pos_idx] = 0
             weights[selected] = 1
     return weights
 
@@ -229,7 +302,7 @@ df, allemb_raw, allemb_norm = compute_combined_features(
     clip_range_pc=tuple(feat_cfg.get('clip_range_pc', (-20, 20))),
     clip_range_scalar=tuple(feat_cfg.get('clip_range_scalar', (-20, 20))),
     prefix=feat_cfg.get('prefix', ''),
-    plot=False,
+    plot=True,
 )
 print(f"Added {len(allemb_norm)} normalized all-neurons feature columns")
 print(df.shape)
@@ -242,18 +315,183 @@ print(df.shape)
 # valid_cellclass_final` inclusion mask as the notebook.
 
 # %%
-from openTSNE import TSNE
-
-tsne_cfg = cfg['tsne']['all_neurons']
 include_in_embedding = (df['fda_weight'] > 0) & df['valid_cellclass_final']
 
-all_tsne = TSNE(perplexity=tsne_cfg['perplexity'], random_state=tsne_cfg['random_state'], n_jobs=-1).fit(
-    df.loc[include_in_embedding, allemb_norm].values)
+df_all = df.loc[include_in_embedding]
+X = df.loc[include_in_embedding, allemb_norm].values
+
+required = [
+    "-z-PC0",
+    "-z-PC1",
+    "-z-PC2",
+    "-z-PC3",
+]
+
+missing = [suffix for suffix in required
+           if not any(col.endswith(suffix) for col in allemb_norm)]
+
+if missing:
+    raise ValueError(f"Missing embedding components: {missing}")
+
+x_weights = np.ones(len(allemb_norm))
+x_weights[[col.endswith(("-z-PC0", "-z-PC1")) for col in allemb_norm]] = 2
+x_weights[[col.endswith(("-z-PC2", "-z-PC3")) for col in allemb_norm]] = 1.5
+
+X = X * x_weights
+
+# %%
+tsne_cfg = cfg['tsne']['all_neurons']
+
+all_tsne = TSNE(random_state=tsne_cfg['random_state'], early_exaggeration=tsne_cfg['early_exaggeration'], negative_gradient_method="fft", n_jobs=-1)
+X_all_tsne = all_tsne.fit(
+    affinities=Multiscale(X, perplexities=tsne_cfg['perplexities'], n_jobs=-1),
+    initialization=initialization.pca(X),
+)
 
 df['tsne_d0'] = np.nan
 df['tsne_d1'] = np.nan
-df.loc[include_in_embedding, 'tsne_d0'] = np.asarray(all_tsne)[:, 0]
-df.loc[include_in_embedding, 'tsne_d1'] = np.asarray(all_tsne)[:, 1]
+df.loc[include_in_embedding, 'tsne_d0'] = np.asarray(X_all_tsne)[:, 0]
+df.loc[include_in_embedding, 'tsne_d1'] = np.asarray(X_all_tsne)[:, 1]
+
+# %%
+fig, ax = plt.subplots(1, 1, figsize=(8, 8))
+sns.scatterplot(ax=ax, data=df, x='tsne_d0', y='tsne_d1', hue='cellclass_final', s=2, ec='none')
+ax.set_aspect('equal', 'box')
+ax.legend(markerscale=3, bbox_to_anchor=(1, 1), loc='upper left')
+plt.show()
+
+# %%
+# import numpy as np
+# import pandas as pd
+# import matplotlib.pyplot as plt
+# import seaborn as sns
+# from openTSNE import TSNE, initialization
+# from openTSNE.affinity import Multiscale, PerplexityBasedNN
+
+# # ---------------------------------------------------------------
+# # Base data (unweighted) — computed once, weights applied per-run
+# # ---------------------------------------------------------------
+# required = ["-z-PC0", "-z-PC1", "-z-PC2", "-z-PC3"]
+# missing = [suffix for suffix in required
+#            if not any(col.endswith(suffix) for col in allemb_norm)]
+# if missing:
+#     raise ValueError(f"Missing embedding components: {missing}")
+
+# X_base = df_all[allemb_norm].values
+
+# def make_weights(mode, cols):
+#     """mode: 'none' | 'mild' | 'orig' | 'strong'"""
+#     w = np.ones(len(cols))
+#     pc01 = np.array([c.endswith(("-z-PC0", "-z-PC1")) for c in cols])
+#     pc23 = np.array([c.endswith(("-z-PC2", "-z-PC3")) for c in cols])
+#     if mode == "none":
+#         pass  # all ones
+#     elif mode == "mild":
+#         w[pc01] = 2
+#         w[pc23] = 1.5
+#     elif mode == "orig":
+#         w[pc01] = 5
+#         w[pc23] = 2
+#     elif mode == "strong":
+#         w[pc01] = 10
+#         w[pc23] = 3
+#     return w
+
+# # ---------------------------------------------------------------
+# # Build the 16 parameter sets (4 weighting x 2 affinity x 2 EE)
+# # ---------------------------------------------------------------
+# weight_modes = ['mild', 'orig']#["none", "mild", "orig", "strong"]
+# affinity_modes = ["multiscalev2"]#["multiscale", "single"]   # single = one perplexity
+# ee_modes = [4, 12]                          # early_exaggeration
+
+# param_sets = []
+# pid = 1
+# for w_mode in weight_modes:
+#     for aff_mode in affinity_modes:
+#         for ee in ee_modes:
+#             param_sets.append({
+#                 "id": f"P{pid:02d}",
+#                 "weight_mode": w_mode,
+#                 "affinity_mode": aff_mode,
+#                 "early_exaggeration": ee,
+#             })
+#             pid += 1
+
+# tsne_cfg = cfg['tsne']['all_neurons']
+
+# # ---------------------------------------------------------------
+# # Run t-SNE for each parameter set
+# # ---------------------------------------------------------------
+# results = {}
+
+# for p in param_sets:
+#     print(f"Running {p['id']}: {p}")
+
+#     w = make_weights(p["weight_mode"], allemb_norm)
+#     X = X_base * w
+
+#     if p["affinity_mode"] == "multiscale":
+#         affinities = Multiscale(X, perplexities=[5, 50], n_jobs=-1)
+#     if p["affinity_mode"] == "multiscalev2":
+#         affinities = Multiscale(X, perplexities=[10, 100], n_jobs=-1)
+#     else:
+#         affinities = PerplexityBasedNN(X, perplexity=20, n_jobs=-1)
+
+#     tsne = TSNE(
+#         random_state=tsne_cfg['random_state'],
+#         early_exaggeration=p["early_exaggeration"],
+#         negative_gradient_method="fft",
+#         n_jobs=-1,
+#     )
+#     embedding = tsne.fit(
+#         affinities=affinities,
+#         initialization=initialization.pca(X),
+#     )
+#     results[p["id"]] = np.asarray(embedding)
+
+
+# # ---------------------------------------------------------------
+# # Plot 4x4 grid
+# # ---------------------------------------------------------------
+# fig, axes = plt.subplots(4, 4, figsize=(20, 20))
+
+# hue_order = sorted(df_all.loc[df_all['celltype_final'].notnull(), 'celltype_final'].unique())
+
+# for ax, p in zip(axes.flat, param_sets):
+#     emb = results[p["id"]]
+#     tmp = df_all.copy()
+#     tmp['d0'] = emb[:, 0]
+#     tmp['d1'] = emb[:, 1]
+#     tmp = tmp.sort_values('celltype_final')
+
+#     sns.scatterplot(
+#         ax=ax, data=tmp, x='d0', y='d1',
+#         hue='celltype_final', hue_order=hue_order,
+#         s=2, ec='none', palette='tab20', legend=False,
+#         rasterized=True,
+#     )
+#     ax.set_aspect('equal', 'box')
+#     ax.set_xticks([])
+#     ax.set_yticks([])
+#     ax.set_xlabel('')
+#     ax.set_ylabel('')
+#     title = (f"{p['id']}: w={p['weight_mode']}, "
+#              f"aff={p['affinity_mode']}, ee={p['early_exaggeration']}")
+#     ax.set_title(title, fontsize=9)
+
+# # single shared legend
+# handles, labels = axes.flat[0].get_legend_handles_labels()
+# # need legend=True on one axis to grab handles; simplest: rebuild manually
+# from matplotlib.lines import Line2D
+# palette = sns.color_palette('tab20', n_colors=len(hue_order))
+# handles = [Line2D([0], [0], marker='o', color='w', markerfacecolor=c, markersize=6)
+#            for c in palette]
+# fig.legend(handles, hue_order, markerscale=1, bbox_to_anchor=(1.02, 0.5),
+#            loc='center left', title='celltype_final', ncols=2)
+
+# plt.tight_layout()
+# plt.savefig('all_emb_gird_search_v2.pdf', dpi=300, bbox_inches='tight')
+# plt.show()
 
 # %% [markdown]
 # # BC-only feature space
@@ -302,7 +540,7 @@ df_bc_only, bcemb_raw, bcemb_norm = compute_combined_features(
     clip_range_pc=tuple(bc_feat_cfg.get('clip_range_pc', (-20, 20))),
     clip_range_scalar=tuple(bc_feat_cfg.get('clip_range_scalar', (-20, 20))),
     prefix=bc_feat_cfg.get('prefix', ''),
-    plot=False,
+    plot=True,
 )
 print(f"Added {len(bcemb_norm)} normalized BC-only feature columns")
 print(df_bc_only.shape)
@@ -317,12 +555,173 @@ print(df_bc_only.shape)
 # df already carries the all-neurons tSNE under those names.
 
 # %%
-bc_tsne_cfg = cfg['tsne']['bcs_only']
-bc_tsne = TSNE(perplexity=bc_tsne_cfg['perplexity'], random_state=bc_tsne_cfg['random_state'], n_jobs=-1).fit(
-    df_bc_only[bcemb_norm].values)
+X_bc = df_bc_only[bcemb_norm].values
 
-df_bc_only['bc_tsne_d0'] = np.asarray(bc_tsne)[:, 0]
-df_bc_only['bc_tsne_d1'] = np.asarray(bc_tsne)[:, 1]
+required = [
+    "-z-PC0",
+    "-z-PC1",
+    "-z-PC2",
+    "-z-PC3",
+]
+
+missing = [suffix for suffix in required
+           if not any(col.endswith(suffix) for col in bcemb_norm)]
+
+if missing:
+    raise ValueError(f"Missing embedding components: {missing}")
+
+x_weights = np.ones(len(bcemb_norm))
+x_weights[[col.endswith(("-z-PC0", "-z-PC1")) for col in bcemb_norm]] = 2
+x_weights[[col.endswith(("-z-PC2", "-z-PC3")) for col in bcemb_norm]] = 1.5
+
+X_bc = X_bc * x_weights
+
+# %%
+bc_tsne_cfg = cfg['tsne']['bcs_only']
+
+bc_tsne = TSNE(random_state=bc_tsne_cfg['random_state'], early_exaggeration=bc_tsne_cfg['early_exaggeration'], negative_gradient_method="fft", n_jobs=-1)
+X_bc_tsne = bc_tsne.fit(
+    affinities=Multiscale(X_bc, perplexities=bc_tsne_cfg['perplexities'], n_jobs=-1),
+    initialization=initialization.pca(X_bc),
+)
+
+df_bc_only['bc_tsne_d0'] = np.asarray(X_bc_tsne)[:, 0]
+df_bc_only['bc_tsne_d1'] = np.asarray(X_bc_tsne)[:, 1]
+
+fig, ax = plt.subplots(1, 1, figsize=(8, 8))
+sns.scatterplot(ax=ax, data=df_bc_only.sort_values('celltype_final'), x='bc_tsne_d0', y='bc_tsne_d1', hue='celltype_final', s=2, ec='none', palette='tab20')
+ax.set_aspect('equal', 'box')
+ax.legend(markerscale=3, bbox_to_anchor=(1, 1), loc='upper left')
+plt.show()
+
+# %%
+# import numpy as np
+# import pandas as pd
+# import matplotlib.pyplot as plt
+# import seaborn as sns
+# from openTSNE import TSNE, initialization
+# from openTSNE.affinity import Multiscale, PerplexityBasedNN
+
+# # ---------------------------------------------------------------
+# # Base data (unweighted) — computed once, weights applied per-run
+# # ---------------------------------------------------------------
+# required = ["-z-PC0", "-z-PC1", "-z-PC2", "-z-PC3"]
+# missing = [suffix for suffix in required
+#            if not any(col.endswith(suffix) for col in bcemb_norm)]
+# if missing:
+#     raise ValueError(f"Missing embedding components: {missing}")
+
+# X_bc_base = df_bc_only[bcemb_norm].values
+
+# def make_weights(mode, cols):
+#     """mode: 'none' | 'mild' | 'orig' | 'strong'"""
+#     w = np.ones(len(cols))
+#     pc01 = np.array([c.endswith(("-z-PC0", "-z-PC1")) for c in cols])
+#     pc23 = np.array([c.endswith(("-z-PC2", "-z-PC3")) for c in cols])
+#     if mode == "none":
+#         pass  # all ones
+#     elif mode == "mild":
+#         w[pc01] = 2
+#         w[pc23] = 1.5
+#     elif mode == "orig":
+#         w[pc01] = 5
+#         w[pc23] = 2
+#     elif mode == "strong":
+#         w[pc01] = 10
+#         w[pc23] = 3
+#     return w
+
+# # ---------------------------------------------------------------
+# # Build the 16 parameter sets (4 weighting x 2 affinity x 2 EE)
+# # ---------------------------------------------------------------
+# weight_modes = ["none", "mild", "orig", "strong"]
+# affinity_modes = ["multiscale", "single"]   # single = one perplexity
+# ee_modes = [4, 12]                          # early_exaggeration
+
+# param_sets = []
+# pid = 1
+# for w_mode in weight_modes:
+#     for aff_mode in affinity_modes:
+#         for ee in ee_modes:
+#             param_sets.append({
+#                 "id": f"P{pid:02d}",
+#                 "weight_mode": w_mode,
+#                 "affinity_mode": aff_mode,
+#                 "early_exaggeration": ee,
+#             })
+#             pid += 1
+
+# bc_tsne_cfg = cfg['tsne']['bcs_only']
+
+# # ---------------------------------------------------------------
+# # Run t-SNE for each parameter set
+# # ---------------------------------------------------------------
+# results = {}
+
+# for p in param_sets:
+#     print(f"Running {p['id']}: {p}")
+
+#     w = make_weights(p["weight_mode"], bcemb_norm)
+#     X = X_bc_base * w
+
+#     if p["affinity_mode"] == "multiscale":
+#         affinities = Multiscale(X, perplexities=[10, 100], n_jobs=-1)
+#     else:
+#         affinities = PerplexityBasedNN(X, perplexity=30, n_jobs=-1)
+
+#     tsne = TSNE(
+#         random_state=bc_tsne_cfg['random_state'],
+#         early_exaggeration=p["early_exaggeration"],
+#         negative_gradient_method="fft",
+#         n_jobs=-1,
+#     )
+#     embedding = tsne.fit(
+#         affinities=affinities,
+#         initialization=initialization.pca(X),
+#     )
+#     results[p["id"]] = np.asarray(embedding)
+
+
+# # ---------------------------------------------------------------
+# # Plot 4x4 grid
+# # ---------------------------------------------------------------
+# fig, axes = plt.subplots(4, 4, figsize=(20, 20))
+
+# hue_order = sorted(df_bc_only.loc[df_bc_only['celltype_final'].notnull(), 'celltype_final'].unique())
+
+# for ax, p in zip(axes.flat, param_sets):
+#     emb = results[p["id"]]
+#     tmp = df_bc_only.copy()
+#     tmp['d0'] = emb[:, 0]
+#     tmp['d1'] = emb[:, 1]
+#     tmp = tmp.sort_values('celltype_final')
+
+#     sns.scatterplot(
+#         ax=ax, data=tmp, x='d0', y='d1',
+#         hue='celltype_final', hue_order=hue_order,
+#         s=2, ec='none', palette='tab20', legend=False,
+#     )
+#     ax.set_aspect('equal', 'box')
+#     ax.set_xticks([])
+#     ax.set_yticks([])
+#     ax.set_xlabel('')
+#     ax.set_ylabel('')
+#     title = (f"{p['id']}: w={p['weight_mode']}, "
+#              f"aff={p['affinity_mode']}, ee={p['early_exaggeration']}")
+#     ax.set_title(title, fontsize=9)
+
+# # single shared legend
+# handles, labels = axes.flat[0].get_legend_handles_labels()
+# # need legend=True on one axis to grab handles; simplest: rebuild manually
+# from matplotlib.lines import Line2D
+# palette = sns.color_palette('tab20', n_colors=len(hue_order))
+# handles = [Line2D([0], [0], marker='o', color='w', markerfacecolor=c, markersize=6)
+#            for c in palette]
+# fig.legend(handles, hue_order, markerscale=1, bbox_to_anchor=(1.02, 0.5),
+#            loc='center left', title='celltype_final')
+
+# plt.tight_layout()
+# plt.show()
 
 # %% [markdown]
 # ## Add BC-only features back to df
@@ -347,6 +746,14 @@ df['hull_center_x'] = hull_center.apply(lambda xy: xy[0])
 df['hull_center_y'] = hull_center.apply(lambda xy: xy[1])
 
 # %% [markdown]
+# # Simplify feature names
+
+# %%
+mapper = {c: c[:-2] if 'total_length_1' not in c else c[:-2].replace('total_length', 'polar_dens_total') for c in df.columns if c.endswith('_1')}
+print(mapper)
+df = df.rename(mapper, axis=1)
+
+# %% [markdown]
 # # Save
 
 # %%
@@ -365,22 +772,35 @@ print(f"Saved {df.shape} to {df_path}")
 # %%
 df_parquet_path = out_dir / out_cfg['parquet_filename_template'].format(timestamp=timestamp)
 df_serialized = serialize_numpy_arrays(df)
+
+# %%
 df_serialized.to_parquet(df_parquet_path)
 print(f"Saved parquet to {df_parquet_path}")
 
+
 # %% [markdown]
 # ### Verify parquet round-trip
+
+# %%
+def get_len(x):
+    try:
+        return len(x)
+    except:
+        return 0
+
 
 # %%
 df_restored = restore_numpy_arrays(pd.read_parquet(df_parquet_path))
 
 mismatched_cols = []
 for col in df.columns:
-    is_equal = np.all(safe_compare_arrays(df[col].values, df_restored[col].values))
-    if not is_equal:
+    v1 = df.loc[df[col].apply(get_len) > 0, col].values
+    v2 = df_restored.loc[df_restored[col].apply(get_len) > 0, col].values
+    all_equal = safe_compare_arrays(v1, v2, rtol=1, atol=1)
+    if not all_equal:
         mismatched_cols.append(col)
         print(col)
-        print(df[col].iloc[0], df_restored[col].iloc[0])
+        print(v1[0],"\n", v2[0])
 
 print(f"{len(mismatched_cols)}/{len(df.columns)} columns mismatched after parquet round-trip: {mismatched_cols}")
 

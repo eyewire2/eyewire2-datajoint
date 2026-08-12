@@ -12,6 +12,138 @@ input:
   rgcs_and_acs_dir: clf_rgcs_and_acs
   bcs_dir: clf_bcs
 
+keep_cols:
+  - 'nuc'
+  - 'rows'
+  - 'status'
+  - 'status_alt'
+  - 'valid_status'
+  - 'mesh_file'
+  - 'skel_file'
+  - 'n_nodes'
+  - 'n_edges'
+  - 'post_has_soma'
+  - 'post_has_axon'
+  - 'soma_x_um'
+  - 'soma_y_um'
+  - 'soma_z_um'
+  - 'soma_rad_um'
+  - 'ais'
+  - 'cellclass'
+  - 'valid_cellclass'
+  - 'celltype'
+  - 'valid_celltype'
+  - 'celltype_conf'
+  - 'soma_annot_x_vox'
+  - 'soma_annot_y_vox'
+  - 'soma_annot_z_vox'
+  - 'nuc_annot_x_vox'
+  - 'nuc_annot_y_vox'
+  - 'nuc_annot_z_vox'
+  - 'n_nucleus'
+  - 'n_soma'
+  - 'n_true_end'
+  - 'n_cant_fix'
+  - 'n_hits_edge'
+  - 'n_ais'
+  - 'ais_x_um'
+  - 'ais_y_um'
+  - 'ais_z_um'
+  - 'total_length_1'
+  - 'polar_dens_r_1'
+  - 'polar_dens_t_1'
+  - 'polar_dens_z_1'
+  - 'polar_dens_rt_res_1'
+  - 'polar_dens_rz_res_1'
+  - 'polar_dens_tz_res_1'
+  - 'var_expl_z1d_1'
+  - 'var_expl_1d_1'
+  - 'var_expl_2d_1'
+  - 'polar_center_x_um_1'
+  - 'polar_center_y_um_1'
+  - 'perc_z_002_1'
+  - 'perc_z_005_1'
+  - 'perc_z_025_1'
+  - 'perc_z_050_1'
+  - 'perc_z_075_1'
+  - 'perc_z_095_1'
+  - 'perc_z_098_1'
+  - 'w_l0_1'
+  - 'w_l1_1'
+  - 'w_l2_1'
+  - 'w_l3_1'
+  - 'w_l4_1'
+  - 'w_l5_1'
+  - 'w_l6_1'
+  - 'w_l7_1'
+  - 'w_l8_1'
+  - 'w_l9_1'
+  - 'w_lx_1'
+  - 'w_ly_1'
+  - 'w_lz_1'
+  - 'branch_points'
+  - 'width'
+  - 'depth'
+  - 'height'
+  - 'stems'
+  - 'tips'
+  - 'total_length'
+  - 'total_surface'
+  - 'total_volume'
+  - 'max_branch_order'
+  - 'tree_asymmetry'
+  - 'max_segment_path_length'
+  - 'median_intermediate_segment_pl'
+  - 'median_terminal_segment_pl'
+  - 'path_angle_median'
+  - 'path_angle_mean'
+  - 'path_angle_std'
+  - 'path_angle_q5'
+  - 'path_angle_q95'
+  - 'tortuosity_median'
+  - 'tortuosity_mean'
+  - 'tortuosity_std'
+  - 'tortuosity_q5'
+  - 'tortuosity_q95'
+  - 'branch_angle_median'
+  - 'branch_angle_mean'
+  - 'branch_angle_std'
+  - 'branch_angle_q5'
+  - 'branch_angle_q95'
+  - 'radius_median'
+  - 'radius_mean'
+  - 'radius_std'
+  - 'radius_q5'
+  - 'radius_q95'
+  - 'max_path_dist_to_soma'
+  - 'mean_soma_exit_angle'
+  - 'axon_branch_points'
+  - 'axon_total_length'
+  - 'ipl_hull_perimeter'
+  - 'ipl_hull_area'
+  - 'ipl_hull_diameter'
+  - 'ipl_hull_points'
+  - 'hull_perimeter'
+  - 'hull_area'
+  - 'hull_diameter'
+  - 'hull_points'
+  - 'sholl_profile_max'
+  - 'sholl_profile'
+  - 'cellclass_pred'
+  - 'cellclass_pred_prob'
+  - 'cellclass_AC_prob'
+  - 'cellclass_BC_prob'
+  - 'cellclass_Fragment_prob'
+  - 'cellclass_Glia_prob'
+  - 'cellclass_HC_prob'
+  - 'cellclass_RGC_prob'
+  - 'celltype_pred'
+  - 'celltype_pred_prob'
+  - 'celltype_pred2'
+  - 'celltype_pred2_prob'
+  - 'celltype_pred3'
+  - 'celltype_pred3_prob'
+
 # Merge master-spreadsheet metadata (not yet in the classifier pickles) into the
 # combined dataframe, keyed by "Latest SegID". Mirrors the per-dataset column
 # lists the old notebook hand-merged; each is looked up as the latest CSV
@@ -26,11 +158,12 @@ spreadsheet:
       - "Proofreader 1"
       - "Proofreader 2"
       - "Proofread Link"
-      - "Cell Class"
-      - "Cell Type"
+      - "Updater"
       - "Cell Typer Name"
       - "Index"
-      - "Status"
+      #- "Cell Class"
+      #- "Cell Type"
+      
   bcs:
     main_dir: main_all_bcs
     filename_prefix: "Eyewire II Proofread Cells Main List - All BCs"
@@ -38,18 +171,10 @@ spreadsheet:
       - "Proofreader 1"
       - "Proofreader 2"
       - "Proofread Link"
-      - "Cell Class"
-      - "Cell Type"
       - "Cell Typer Name"
       - "Index"
-      - "Status"
-      - "ribbon_size"
-      - "ribbon_latest_segid"
-    # Columns to force back to a numeric dtype after the CSV string-merge.
-    numeric_cols:
-      ribbon_size: float
-      ribbon_count: int
-      ribbon_ipl_count: int
+      #- "Cell Class"
+      #- "Cell Type"
 
 # Four-way human-label/classifier consensus scheme (see utils/labeling.py) --
 # thresholds are baked into add_class_consensus_label/add_type_consensus_label
@@ -169,11 +294,13 @@ features:
 # fda_weight_bc is never 0.
 tsne:
   all_neurons:
-    perplexity: 30
+    perplexities: [10, 100]
     random_state: 0
+    early_exaggeration: 12
   bcs_only:
-    perplexity: 30
+    perplexities: [10, 100]
     random_state: 0
+    early_exaggeration: 4
 
 # Depth-stratified KDE weighting for the BC-only embedding's FDA fit (same scheme
 # as bc_classifier_config.yaml's `weights` section) -- corrects for uneven

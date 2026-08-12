@@ -42,6 +42,9 @@ from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema imp
 morph_schema = setup(create_tables=True)
 
 # %%
+(SkelFinal() & "ds=2").to_arrays('skel_file')[0].full_path
+
+# %%
 diagram = dj.Diagram(morph_schema)
 diagram
 
@@ -466,7 +469,13 @@ populate_morphopy_stats()
 (MorphoPyStat() & "ds=3").plot1()
 
 # %%
-MorphoPyStatXYZ().populate("ds=2", max_calls=100, processes=20, display_progress=True)
+MorphoPyStatXYZ().populate("ds=2", processes=20, display_progress=True)
+
+# %%
+((SkelFinal & "n_nodes>1000").proj('skel_file') & (MorphoPyStatXYZ() & "z_tortuosity_median>1").proj()).plot1()
+
+# %%
+MorphoPyStatXYZ().plot()
 
 # %%
 MorphoPyStat().plot()
