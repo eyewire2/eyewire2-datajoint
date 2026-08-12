@@ -137,7 +137,12 @@ def _tortuosity_components_xy_z(neurontree):
 
     Mirrors ``NeuronTree.get_topological_minor()``'s walk from each tip back to
     the nearest branch point/root, but accumulates the xy and z contributions to
-    path_length and euclidean_dist separately instead of the full 3D versions.
+    path_length separately, and normalizes both by the xy (in-plane) euclidean
+    distance rather than each by its own axis: ``xy_tortuosity`` is in-plane path
+    length per unit of in-plane displacement, and ``z_tortuosity`` is out-of-plane
+    (vertical) path length per unit of that same in-plane displacement - i.e. how
+    much a branch curves within the plane vs. orthogonal to it, for a given amount
+    of lateral travel.
     """
     root = neurontree.get_root()
     other_points = set(np.unique(np.append(neurontree.get_branchpoints(), root)).tolist())
@@ -170,11 +175,9 @@ def _tortuosity_components_xy_z(neurontree):
             z_path_len += _z_len(cn, pred)
 
         xy_dist = _xy_len(current_node, pred)
-        z_dist = _z_len(current_node, pred)
         if xy_dist > 0:
             xy_tortuosity.append(xy_path_len / xy_dist)
-        if z_dist > 0:
-            z_tortuosity.append(z_path_len / z_dist)
+            z_tortuosity.append(z_path_len / xy_dist)
 
         nodes.add(pred)
     return xy_tortuosity, z_tortuosity

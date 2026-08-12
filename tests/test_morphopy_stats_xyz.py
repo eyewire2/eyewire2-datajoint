@@ -87,17 +87,21 @@ def test_tortuosity_components_xy_z_matches_hand_computed_values():
     tree = branching_tree()
     xy_tort, z_tort = _tortuosity_components_xy_z(tree)
 
+    # Both xy_tortuosity and z_tortuosity are normalized by the same in-plane
+    # (xy) euclidean distance, so a segment only contributes when it has some
+    # lateral displacement.
+    #
     # Merged edge 1->4 (via 2,3): xy straight-line distance between node 1 and 4
-    # is 0 (both sit on the z-axis) even though the path wiggles in xy, so its
-    # xy_tortuosity is undefined and excluded (mirrors the plain tortuosity's
-    # euclidean_dist > 0 guard). Its z distance is 10, path length 5+3+2=10 -> 1.0.
+    # is 0 (both sit on the z-axis) even though the path wiggles in xy, so this
+    # segment is undefined/excluded for both components.
     #
-    # Edge 4->5: straight single hop, xy_tortuosity 1.0; z distance is 0 (both at
-    # z=10) so its z_tortuosity is excluded.
+    # Edge 4->5: straight single hop, xy_dist = sqrt(50). xy_tortuosity = 1.0.
+    # z displacement is 0 (both at z=10) -> z_tortuosity = 0 / sqrt(50) = 0.0.
     #
-    # Edge 4->6: straight single hop in both xy and z -> tortuosity 1.0 for both.
+    # Edge 4->6: straight single hop, xy_dist = sqrt(50). xy_tortuosity = 1.0.
+    # z path length is 10 -> z_tortuosity = 10 / sqrt(50) = sqrt(2).
     assert sorted(xy_tort) == pytest.approx(sorted([1.0, 1.0]))
-    assert sorted(z_tort) == pytest.approx(sorted([1.0, 1.0]))
+    assert sorted(z_tort) == pytest.approx(sorted([0.0, np.sqrt(2)]))
 
 
 def test_compute_morphometric_statistics_plain_unaffected_by_split_flag():
