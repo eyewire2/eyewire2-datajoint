@@ -30,6 +30,7 @@ dependencies = [
     "findiff>=0.13.1",
     "multimethod>=1.5, !=1.11, != 1.11.1, < 2.0",
     "opentsne>=1.0.4",
+    "polars>=1.41.2",
 ]
 
 [build-system]
