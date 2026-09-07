@@ -1,12 +1,11 @@
 [project]
 name = "eyewire2-datajoint"
-version = "1.1.0"
+version = "1.2.0"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "bulb-detection",
     "skeliner>=0.2.7",
-    "pywarper>=0.2.6",
+    "pywarper>=0.2.8",
     "morphopy>=0.7.3",
     "astropy",
     "caveclient",
@@ -20,10 +19,8 @@ dependencies = [
     "pandas",
     "plotly",
     "gspread>=6.0.0",
-    "scikit-sparse; sys_platform != 'win32'",
     "scipy>=1.18.0",
     "scikit-learn>=1.9.0",
-    #"scikit-fda",
     "seaborn",
     "matplotlib",
     "jupytext>=1.19.4",
@@ -31,7 +28,17 @@ dependencies = [
     "multimethod>=1.5, !=1.11, != 1.11.1, < 2.0",
     "opentsne>=1.0.4",
     "polars>=1.41.2",
+    "scikit-fda",
 ]
+
+[project.optional-dependencies]
+# Private package for bulb detection. Not on PyPI, so we can't use a version specifier here.
+# Not needed for most users, so it's optional.
+bulb-detection = ["bulb-detection"]
+# Speeds up pywarper's sparse solver (CHOLMOD); pywarper falls back to a
+# slower solver when it's absent. No Windows wheels (sdist only, needs
+# SuiteSparse), so it's excluded there rather than failing to build.
+scikit-sparse = ["scikit-sparse; sys_platform != 'win32'"]
 
 [build-system]
 requires = ["setuptools>=61.0"]
@@ -41,14 +48,10 @@ build-backend = "setuptools.build_meta"
 where = ["."]
 include = ["eyewire2_datajoint*"]
 
+[tool.uv.sources]
+bulb-detection = { path = "../bulb-detection", editable = true }
+
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
 ]
-
-[tool.uv.sources]
-bulb-detection = { path = "../bulb-detection", editable = true }
-pywarper = [
-    { git = "https://github.com/berenslab/pywarper", branch = "windows-fix", marker = "sys_platform == 'win32'" },
-]
-

@@ -6,21 +6,26 @@ Use `uv` to sync the enviroment and install dependencies:
 uv sync
 ```
 
-# Trouble shooting
+## bulb-detection
 
-## scikit-fda
-
-`scikit-fda` is used by a few feature-extraction utilities (`utils/fda.py`,
-`utils/classifier.py`, `utils/combine_features.py`, `datajoint/tables/spline_z.py`) but is
-commented out of `pyproject.toml`'s `dependencies` -- its declared dependency pins conflict
-with other packages this project needs. The parts actually used here don't need those
-extra dependencies, so install it manually, without pulling in its dependency tree:
+`bulb-detection` is a private package (not on PyPI) developed in the sibling
+`eyewire2-bulb-detection` repo, so it's an optional extra rather than a plain dependency --
+most users don't need it, and `pyproject.toml` can't pin a version for it since it isn't
+published. It's resolved via `[tool.uv.sources]` as an editable path to `../bulb-detection`,
+so that repo must be checked out as a sibling of this one. Install it with:
 
 ```bash
-uv pip install scikit-fda --no-deps
+uv sync --extra bulb-detection
 ```
 
-Because it's intentionally absent from `pyproject.toml`, always run `uv sync --inexact`
-(not plain `uv sync`) -- plain `uv sync` removes any installed package that isn't declared
-as a project dependency, which would uninstall `scikit-fda` again.
+## scikit-sparse
+
+`scikit-sparse` speeds up `pywarper`'s sparse solver (CHOLMOD); without it, `pywarper` falls
+back to a slower solver. It's an optional extra because it has no Windows wheels (sdist
+only, and building it needs SuiteSparse), so it's excluded on Windows rather than failing
+to build. On macOS/Linux, install it with:
+
+```bash
+uv sync --extra scikit-sparse
+```
 

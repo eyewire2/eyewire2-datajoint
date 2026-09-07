@@ -4,7 +4,10 @@ import os
 import warnings
 from abc import abstractmethod
 
-import bulb_detection as bd
+try:
+    import bulb_detection as bd
+except ImportError:
+    bd = None
 import datajoint as dj
 import numpy as np
 import pandas as pd
@@ -164,6 +167,15 @@ def _generate_calibrated_radius_ring_layer(
         'annotations': annotations,
         'name': f'calibrated radius rings (every {step_um:g} μm)',
     }
+
+
+def _require_bulb_detection():
+    if bd is None:
+        raise ImportError(
+            "bulb_detection is required for this operation but is not installed. "
+            "It is a private package; install it via `pip install eyewire2-datajoint[bulb-detection]` "
+            "if you have access, or ask for access."
+        )
 
 
 def _make_cheap_compute(args):
@@ -394,6 +406,8 @@ class SkelFinalCalTemplate(dj.Computed):
         str
             Neuroglancer link URL.
         """
+        _require_bulb_detection()
+
         if self._client is None:
             raise RuntimeError(
                 f"{type(self).__name__}._client is not set. "
@@ -509,6 +523,8 @@ class BulbDetectionTemplate(dj.Computed):
             pass
 
     def make(self, key, verbose=False):
+        _require_bulb_detection()
+
         cell, ds, skel_file = (self.tab_skel_final_cal & key).fetch1('cell', 'ds', 'swc_cal_file')
         skel_file = skel_file.full_path
 
@@ -572,6 +588,8 @@ class BulbDetectionTemplate(dj.Computed):
         self.insert1(row)
 
     def plot1(self, key=None, zoom_window_um: float = 5.0, save=False):
+        _require_bulb_detection()
+
         if key is None:
             key = np.random.choice(self.fetch('KEY'))
         key = self.key_source & key
@@ -637,6 +655,8 @@ class BulbDetectionTemplate(dj.Computed):
         str
             Neuroglancer link URL.
         """
+        _require_bulb_detection()
+
         if self._client is None:
             raise RuntimeError(
                 f"{type(self).__name__}._client is not set. "
