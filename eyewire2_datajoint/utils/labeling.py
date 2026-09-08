@@ -18,7 +18,7 @@ notebook-only implementation) so this pipeline's scripts stay self-contained.
 import pandas as pd
 
 
-def add_class_consensus_label(df, check_ribbons=True):
+def add_class_consensus_label(df, check_ribbons=True, ribbon_IPL_count_min=35):
     """Add `cellclass_final`, `cellclass_final_decision`, `valid_cellclass_final` to
     `df` in place, from `cellclass_{AC,RGC,BC}_prob`, `cellclass`, `valid_status`,
     `valid_cellclass`, and (for the BC ribbon check) `ribbon_ipl_count`."""
@@ -67,8 +67,8 @@ def add_class_consensus_label(df, check_ribbons=True):
 
     if check_ribbons:
         # Post-hoc ribbon check: any cell whose consensus call ended up as BC must have
-        # ribbon_ipl_count > 35, otherwise invalidate the consensus.
-        bc_no_ribbons = (df['cellclass_final'] == 'BC') & ~(df['ribbon_ipl_count'] > 35)
+        # ribbon_IPL_count > ribbon_IPL_count_min, otherwise invalidate the consensus.
+        bc_no_ribbons = (df['cellclass_final'] == 'BC') & ~(df['ribbon_IPL_count'] > ribbon_IPL_count_min)
         df.loc[bc_no_ribbons, 'cellclass_final']          = pd.NA
         df.loc[bc_no_ribbons, 'cellclass_final_decision'] = 'no_ribbons'
         df.loc[bc_no_ribbons, 'valid_cellclass_final']    = False
