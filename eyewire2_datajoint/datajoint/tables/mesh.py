@@ -1,6 +1,5 @@
 import gzip
 import os
-import shutil
 from abc import abstractmethod
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from tqdm import tqdm
@@ -9,8 +8,9 @@ import datajoint as dj
 import trimesh
 
 from eyewire2_datajoint.paths import get_data_dir
-from eyewire2_datajoint.utils import load_skel
+from eyewire2_datajoint.utils import load_mesh, load_skel
 from eyewire2_datajoint.utils.e2006 import resolve_swc_path
+from eyewire2_datajoint.utils.mesh_io import is_valid_mesh_npz, save_mesh_npz
 
 
 class MeshTemplate(dj.Computed):
@@ -43,42 +43,45 @@ class MeshTemplate(dj.Computed):
         return get_data_dir(ds=ds, kind='mesh')
 
     @staticmethod
-    def _save_mesh(mesh_obj, mesh_file):
-        """Save mesh bytes to disk, compressed as .obj.gz."""
-        mesh_file_gz = mesh_file + '.gz'
-        _atomic_gzip_write(mesh_obj, mesh_file_gz)
-        return mesh_file_gz
+    def _mesh_path(data_dir, cell):
+        """Canonical mesh path for `cell` (NPZ; see eyewire2_datajoint.utils.mesh_io)."""
+        return os.path.join(data_dir, f"{cell}.npz")
 
     @staticmethod
-    def _compress_existing(mesh_file):
-        """Compress an existing .obj file to .obj.gz and remove the original."""
-        mesh_file_gz = mesh_file + '.gz'
-        _atomic_gzip_copy(mesh_file, mesh_file_gz)
-        os.remove(mesh_file)
-        return mesh_file_gz
+    def _save_mesh(mesh, mesh_file, faces=None):
+        """Save a mesh to disk as .npz. Returns the path written."""
+        return save_mesh_npz(mesh, mesh_file, faces=faces)
+
+    @staticmethod
+    def _legacy_paths(mesh_file):
+        """Pre-NPZ paths for the same cell, newest format first."""
+        stem = os.path.splitext(mesh_file)[0]
+        return [stem + '.obj.gz', stem + '.obj']
 
     @staticmethod
     def _resolve_existing(mesh_file):
         """
         Check whether a mesh file already exists on disk.
 
-        Returns the .gz path if found. If only the uncompressed .obj exists,
-        compresses it in place and returns the .gz path. Returns None if neither exists.
+        Returns the .npz path if present, else a legacy .obj.gz/.obj path if one exists
+        (those are still readable via utils.load_mesh, so there is no need to convert or
+        re-download on sight -- use `convert_existing` for a deliberate backfill).
+        Returns None if nothing exists.
         """
-        mesh_file_gz = mesh_file + '.gz'
-        if os.path.exists(mesh_file_gz):
-            return mesh_file_gz
         if os.path.exists(mesh_file):
-            return MeshTemplate._compress_existing(mesh_file)
+            return mesh_file
+        for legacy in MeshTemplate._legacy_paths(mesh_file):
+            if os.path.exists(legacy):
+                return legacy
         return None
 
     def _save_fetched_cells(self, mesh, cells, data_dir, verbose=False):
         """Save already-fetched CloudVolume meshes for `cells`. Returns {cell: saved_path}."""
         results = {}
         for cell in cells:
-            mesh_obj = mesh[int(cell)].to_obj()
-            mesh_file = os.path.join(data_dir, f"{cell}.obj")
-            saved_path = self._save_mesh(mesh_obj, mesh_file)
+            cv_mesh = mesh[int(cell)]
+            mesh_file = self._mesh_path(data_dir, cell)
+            saved_path = self._save_mesh(cv_mesh.vertices, mesh_file, faces=cv_mesh.faces)
             if verbose > 1:
                 print(f"Saved {saved_path}")
             results[cell] = saved_path
@@ -91,7 +94,7 @@ class MeshTemplate(dj.Computed):
             print(f"Processing cell {cell} with key {key}")
 
         data_dir = self._get_data_dir(ds)
-        mesh_file = os.path.join(data_dir, f"{cell}.obj")
+        mesh_file = self._mesh_path(data_dir, cell)
 
         if verbose:
             print(f"Checking for existing mesh file: {mesh_file}")
@@ -115,12 +118,12 @@ class MeshTemplate(dj.Computed):
                 if verbose:
                     print(f"Creating stub mesh from SWC: {swc_path}")
 
-                mesh_obj = _stub_mesh_obj_from_swc(swc_path)
-                if mesh_obj is None:
+                stub_mesh = _stub_mesh_from_swc(swc_path)
+                if stub_mesh is None:
                     if verbose:
                         print(f"Cannot create stub mesh for cell {cell} (ds={ds}); not enough nodes.")
                     return
-                mesh_file = self._save_mesh(mesh_obj, mesh_file)
+                mesh_file = self._save_mesh(stub_mesh, mesh_file)
         else:
             existing = self._resolve_existing(mesh_file)
             if existing is not None:
@@ -211,7 +214,7 @@ class MeshTemplate(dj.Computed):
 
                     for key in batch_keys:
                         cell = (self.tab_cell & key).fetch1('cell')
-                        mesh_file = os.path.join(data_dir, f"{cell}.obj")
+                        mesh_file = self._mesh_path(data_dir, cell)
                         key_map[cell] = key
 
                         existing = self._resolve_existing(mesh_file)
@@ -234,9 +237,11 @@ class MeshTemplate(dj.Computed):
 
                         if mesh is not None:
                             for cell in cells_to_download:
-                                mesh_obj = mesh[int(cell)].to_obj()
-                                mesh_file = os.path.join(data_dir, f"{cell}.obj")
-                                fut = executor.submit(_write_mesh_bytes, mesh_obj, mesh_file)
+                                cv_mesh = mesh[int(cell)]
+                                mesh_file = self._mesh_path(data_dir, cell)
+                                fut = executor.submit(
+                                    _write_mesh_arrays,
+                                    cv_mesh.vertices, cv_mesh.faces, mesh_file)
                                 pending.append((fut, key_map[cell]))
 
                     if batch_inserts:
@@ -250,79 +255,85 @@ class MeshTemplate(dj.Computed):
                 executor.shutdown(wait=False, cancel_futures=True)
                 raise
 
-    def compress_existing(self, ds=2, n_workers=4, verbose=False):
+    def convert_existing(self, ds=2, n_workers=4, delete_source=False, verbose=False):
         """
-        Compress all previously downloaded uncompressed .obj mesh files to .obj.gz,
-        and keep the table's mesh_file paths in sync.
+        Convert legacy .obj/.obj.gz mesh files to .npz and keep mesh_file paths in sync.
 
         Runs in two phases:
 
-        1. Compress phase: scan the mesh directory for `.obj` files and compress
-           them to `.obj.gz` in parallel. If both `<cell>.obj` and `<cell>.obj.gz`
-           already exist, the stray `.obj` is removed.
+        1. Convert phase: scan the mesh directory for `.obj`/`.obj.gz` files and convert
+           them to `<cell>.npz` in parallel, skipping any cell whose `.npz` already
+           exists. The source file is left in place unless `delete_source` is set, so an
+           interrupted run is always safe to repeat.
 
-        2. Heal phase: find table rows for this `ds` whose mesh_file points to a
-           `.obj` and update them to the `.gz` path whenever the `.gz` exists on
-           disk. This covers both freshly compressed files and orphaned rows from
+        2. Heal phase: find table rows for this `ds` whose mesh_file still points at an
+           `.obj`/`.obj.gz` and update them to the `.npz` path whenever that exists on
+           disk. This covers both freshly converted files and orphaned rows from
            previously interrupted runs.
+
+        Conversion preserves vertex and face order exactly, so the per-face masks stored
+        in MeshPreproc.components_file stay valid.
 
         Parameters
         ----------
         ds : int, default=2
             Which dataset to operate on.
         n_workers : int, default=4
-            Number of worker processes for parallel compression.
+            Number of worker processes for parallel conversion.
+        delete_source : bool, default=False
+            Remove the legacy .obj/.obj.gz file after a successful conversion. Leave
+            False for a first pass; re-run with True once the new files are trusted.
         verbose : bool, default=False
             Print progress information.
 
         Returns
         -------
         dict
-            {'compressed': int, 'reconciled': int, 'rows_updated': int,
+            {'converted': int, 'skipped': int, 'rows_updated': int,
              'errors': [(path, exception), ...]}
         """
-        data_root = dj.config.get_store_spec('data')['location']
-        data_dir = os.path.join(data_root, f'morphologies-ew{ds}', 'mesh')
+        data_dir = self._get_data_dir(ds)
 
         if not os.path.isdir(data_dir):
             raise FileNotFoundError(f"Data path {data_dir} does not exist.")
 
         errors = []
-        compressed_count = 0
-        reconciled_count = 0
+        converted_count = 0
+        skipped_count = 0
         rows_updated = 0
 
-        # ---------- Phase 1: compress .obj files in parallel ----------
-        obj_files = [
+        # ---------- Phase 1: convert legacy files in parallel ----------
+        legacy_files = [
             os.path.join(data_dir, fname)
             for fname in os.listdir(data_dir)
-            if fname.endswith('.obj')
+            if fname.endswith('.obj') or fname.endswith('.obj.gz')
         ]
 
         if verbose:
-            print(f"Found {len(obj_files)} uncompressed .obj files in {data_dir}")
+            print(f"Found {len(legacy_files)} legacy .obj/.obj.gz files in {data_dir}")
 
-        if obj_files:
+        if legacy_files:
             with ProcessPoolExecutor(max_workers=n_workers) as executor:
                 futures = {
-                    executor.submit(_compress_or_reconcile_one, f): f
-                    for f in obj_files
+                    executor.submit(_convert_one_to_npz, f, delete_source): f
+                    for f in legacy_files
                 }
                 try:
-                    for fut in as_completed(futures):
-                        obj_file, status, payload = fut.result()
-                        if status == 'compressed':
-                            compressed_count += 1
-                            if verbose:
-                                print(f"Compressed: {obj_file} -> {payload}")
-                        elif status == 'reconciled':
-                            reconciled_count += 1
-                            if verbose:
-                                print(f"Reconciled (removed stray .obj): {obj_file}")
+                    for fut in tqdm(as_completed(futures), total=len(futures),
+                                    desc="Converting meshes", disable=not verbose):
+                        src_file, status, payload = fut.result()
+                        if status == 'converted':
+                            converted_count += 1
+                            if verbose > 1:
+                                print(f"Converted: {src_file} -> {payload}")
+                        elif status == 'skipped':
+                            skipped_count += 1
+                            if verbose > 1:
+                                print(f"Skipped (npz exists): {src_file}")
                         else:  # 'error'
-                            errors.append((obj_file, payload))
+                            errors.append((src_file, payload))
                             if verbose:
-                                print(f"Error compressing {obj_file}: {payload}")
+                                print(f"Error converting {src_file}: {payload}")
                 except KeyboardInterrupt:
                     for fut in futures:
                         fut.cancel()
@@ -330,24 +341,24 @@ class MeshTemplate(dj.Computed):
                     raise
 
         # ---------- Phase 2: heal all table rows in one pass ----------
-        # Any row for this ew whose mesh_file ends in .obj and whose .gz sibling
-        # now exists on disk should be updated. This catches both freshly
-        # compressed files and orphans from prior interrupted runs.
-        obj_rows = (self & f"ds={ds}" & "mesh_file LIKE '%.obj'").fetch(as_dict=True)
+        # Any row for this ds whose mesh_file still points at a legacy path and whose
+        # .npz sibling now exists on disk should be updated. This catches both freshly
+        # converted files and orphans from prior interrupted runs.
+        legacy_rows = (self & f"ds={ds}" & "mesh_file LIKE '%.obj%'").fetch(as_dict=True)
 
         if verbose:
-            print(f"Heal phase: checking {len(obj_rows)} rows with .obj paths")
+            print(f"Heal phase: checking {len(legacy_rows)} rows with legacy paths")
 
-        for row in obj_rows:
-            old_path = row['mesh_file']
-            gz_path = str(old_path) + '.gz'
-            if os.path.exists(gz_path):
+        for row in legacy_rows:
+            old_path = str(row['mesh_file'])
+            npz_path = _npz_path_for(old_path)
+            if os.path.exists(npz_path):
                 key = {k: v for k, v in row.items() if k != 'mesh_file'}
                 try:
-                    self.update1({**key, 'mesh_file': gz_path})
+                    self.update1({**key, 'mesh_file': npz_path})
                     rows_updated += 1
-                    if verbose:
-                        print(f"Updated row: {old_path} -> {gz_path}")
+                    if verbose > 1:
+                        print(f"Updated row: {old_path} -> {npz_path}")
                 except KeyboardInterrupt:
                     raise
                 except Exception as e:
@@ -357,16 +368,16 @@ class MeshTemplate(dj.Computed):
 
         # ---------- Summary ----------
         summary = {
-            'compressed': compressed_count,
-            'reconciled': reconciled_count,
+            'converted': converted_count,
+            'skipped': skipped_count,
             'rows_updated': rows_updated,
             'errors': errors,
         }
 
         if verbose or errors:
             print(
-                f"\nSummary: compressed={compressed_count}, "
-                f"reconciled={reconciled_count}, rows_updated={rows_updated}, "
+                f"\nSummary: converted={converted_count}, "
+                f"skipped={skipped_count}, rows_updated={rows_updated}, "
                 f"errors={len(errors)}"
             )
             if errors:
@@ -378,10 +389,10 @@ class MeshTemplate(dj.Computed):
 
     def remove_corrupted_meshes(self, ds=2, restriction="", verbose=False):
         """
-        Find mesh files for this ds that fail a full gzip decompression pass
-        (e.g. left truncated by an interrupted write) and remove them: deletes
-        the DB row (cascading to downstream tables) and the bad file from
-        disk, so a later populate()/download_batches() call re-downloads them.
+        Find mesh files for this ds that fail a full read (e.g. left truncated by an
+        interrupted write) and remove them: deletes the DB row (cascading to downstream
+        tables) and the bad file from disk, so a later populate()/download_batches()
+        call re-downloads them.
 
         Parameters
         ----------
@@ -395,17 +406,13 @@ class MeshTemplate(dj.Computed):
         list of dict
             {'key':..., 'mesh_file':..., 'error':...} for each removed entry.
         """
-        from tqdm import tqdm
-
         keys, mesh_files = (self & f"ds={ds}" & restriction).fetch('KEY', 'mesh_file')
 
         removed = []
         for key, mesh_file in tqdm(zip(keys, mesh_files), total=len(keys), desc="Checking mesh files"):
             mesh_file = mesh_file.full_path
             try:
-                with gzip.open(mesh_file, 'rb') as f:
-                    while f.read(1 << 20):
-                        pass
+                _verify_mesh_file(mesh_file)
             except Exception as e:
                 if verbose:
                     print(f"Corrupt: {mesh_file} ({e})")
@@ -420,7 +427,37 @@ class MeshTemplate(dj.Computed):
         return removed
 
 
-def _stub_mesh_obj_from_swc(swc_path):
+def _npz_path_for(mesh_file):
+    """The .npz path corresponding to a legacy .obj/.obj.gz mesh path."""
+    stem = str(mesh_file)
+    for suffix in ('.obj.gz', '.obj'):
+        if stem.endswith(suffix):
+            return stem[: -len(suffix)] + '.npz'
+    return os.path.splitext(stem)[0] + '.npz'
+
+
+def _verify_mesh_file(mesh_file):
+    """Read `mesh_file` end to end, raising if it is unreadable or truncated.
+
+    Format-aware: .npz needs both geometry arrays present and readable, .gz needs its
+    stream to decompress cleanly, and an uncompressed legacy .obj just needs to be
+    readable. Probing a plain .obj as gzip would report every healthy file as corrupt,
+    and the caller deletes what this rejects.
+    """
+    mesh_file = str(mesh_file)
+
+    if mesh_file.endswith('.npz'):
+        if not is_valid_mesh_npz(mesh_file):
+            raise ValueError("unreadable or incomplete mesh npz")
+        return
+
+    opener = gzip.open if mesh_file.endswith('.gz') else open
+    with opener(mesh_file, 'rb') as f:
+        while f.read(1 << 20):
+            pass
+
+
+def _stub_mesh_from_swc(swc_path):
     """Build a placeholder mesh (convex hull of the skeleton's own nodes) for a
     dataset that has no real mesh data.
 
@@ -432,59 +469,37 @@ def _stub_mesh_obj_from_swc(swc_path):
     skel = load_skel(swc_path, target_unit='nm')
     if skel.nodes.shape[0] < 4:
         return None  # convex hull requires at least 4 non-coplanar points
-    hull = trimesh.convex.convex_hull(skel.nodes)
-    return hull.export(file_type='obj').encode('utf-8')
+    return trimesh.convex.convex_hull(skel.nodes)
 
 
-def _atomic_gzip_write(data, dest_path):
-    """Gzip-write `data` to `dest_path` atomically (temp file + rename)."""
-    tmp_path = f"{dest_path}.tmp{os.getpid()}"
-    try:
-        with gzip.open(tmp_path, 'wb') as f:
-            f.write(data)
-        os.replace(tmp_path, dest_path)
-    except BaseException:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-        raise
+def _write_mesh_arrays(vertices, faces, mesh_file):
+    """Worker for parallel mesh writing. Writes `vertices`/`faces` to `mesh_file`."""
+    return save_mesh_npz(vertices, mesh_file, faces=faces)
 
 
-def _atomic_gzip_copy(src_path, dest_path):
-    """Gzip-compress `src_path` into `dest_path` atomically (temp file + rename)."""
-    tmp_path = f"{dest_path}.tmp{os.getpid()}"
-    try:
-        with open(src_path, 'rb') as f_in, gzip.open(tmp_path, 'wb') as f_out:
-            shutil.copyfileobj(f_in, f_out)
-        os.replace(tmp_path, dest_path)
-    except BaseException:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-        raise
-
-
-def _write_mesh_bytes(mesh_bytes, mesh_file):
-    """Worker for parallel mesh writing. Gzip-compresses `mesh_bytes` to `mesh_file`.gz."""
-    mesh_file_gz = mesh_file + '.gz'
-    _atomic_gzip_write(mesh_bytes, mesh_file_gz)
-    return mesh_file_gz
-
-
-def _compress_or_reconcile_one(obj_file):
+def _convert_one_to_npz(src_file, delete_source=False):
     """
-    Worker for parallel compression. Runs in a separate process.
+    Worker for parallel legacy-to-npz conversion. Runs in a separate process.
 
-    Returns a tuple (obj_file, status, new_path_or_error) where status is one of:
-      - 'compressed': file was compressed; new_path_or_error is the .gz path
-      - 'reconciled': .gz already existed; stray .obj was removed; new_path_or_error is the .gz path
+    Returns a tuple (src_file, status, new_path_or_error) where status is one of:
+      - 'converted': file was converted; new_path_or_error is the .npz path
+      - 'skipped':   the .npz already existed; new_path_or_error is the .npz path
       - 'error':     an exception occurred; new_path_or_error is the exception
     """
-    gz_file = obj_file + '.gz'
+    npz_file = _npz_path_for(src_file)
     try:
-        if os.path.exists(gz_file):
-            os.remove(obj_file)
-            return (obj_file, 'reconciled', gz_file)
-        _atomic_gzip_copy(obj_file, gz_file)
-        os.remove(obj_file)
-        return (obj_file, 'compressed', gz_file)
+        if os.path.exists(npz_file):
+            if delete_source and os.path.exists(src_file):
+                os.remove(src_file)
+            return (src_file, 'skipped', npz_file)
+
+        # load_mesh reads via trimesh with process=False, so vertex and face order
+        # carry over untouched -- required by MeshPreproc's per-face component masks.
+        mesh = load_mesh(src_file)
+        save_mesh_npz(mesh, npz_file, meta={'converted_from': os.path.basename(src_file)})
+
+        if delete_source:
+            os.remove(src_file)
+        return (src_file, 'converted', npz_file)
     except Exception as e:
-        return (obj_file, 'error', e)
+        return (src_file, 'error', e)

@@ -14,6 +14,7 @@ from trimesh import Trimesh
 import skeliner as sk
 from skeliner.post import _refresh_igraph, _rebuild_keep_subset
 
+from eyewire2_datajoint.utils.mesh_io import load_mesh_npz
 from eyewire2_datajoint.utils.skel import get_skel_center
 from morphopy.neurontree.NeuronTree import NeuronTree
 
@@ -310,57 +311,39 @@ def skel_to_morphopy_tree(
 
 
 def load_mesh(mesh_file: str | os.PathLike) -> Trimesh:
-    """
-    Load mesh from .obj or .obj.gz file, handling decompression if necessary.
+    """Load a mesh, dispatching on file extension.
+
+    ``.npz`` is the current storage format (see ``utils.mesh_io``). Gzipped and plain
+    Wavefront ``.obj`` are still read so that meshes downloaded before the format switch
+    keep working without a re-download; anything else is handed to trimesh via skeliner,
+    which covers ``.ply``, ``.stl`` and friends.
     """
     mesh_file = str(mesh_file)
 
+    if mesh_file.endswith('.npz'):
+        if not os.path.isfile(mesh_file):
+            raise FileNotFoundError(f"Mesh file {mesh_file} does not exist.")
+        return load_mesh_npz(mesh_file)
+
+    # --- legacy gzipped/plain OBJ ---------------------------------------------
+    # A legacy row may hold either the '.obj' or the '.obj.gz' path, so accept a '.obj'
+    # path whose file is actually compressed too.
     if mesh_file.endswith('.obj') and os.path.isfile(mesh_file):
-        # Uncompressed file exists, load directly
-        pass
-    elif mesh_file.endswith('.obj') and os.path.isfile(mesh_file + '.gz'):
-        # Database has .obj path but file is compressed
-        # Decompress to temporary file
-        temp_fd, temp_path = tempfile.mkstemp(suffix='.obj')
-        fd_owned = False
-        try:
-            with gzip.open(mesh_file + '.gz', 'rb') as f_in:
-                with os.fdopen(temp_fd, 'wb') as f_out:
-                    fd_owned = True
-                    shutil.copyfileobj(f_in, f_out)
-            mesh_file = temp_path
-        except:
-            if not fd_owned:
-                os.close(temp_fd)
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
-            raise
+        return sk.io.load_mesh(mesh_file)
+
+    if mesh_file.endswith('.obj') and os.path.isfile(mesh_file + '.gz'):
+        gz_path = mesh_file + '.gz'
     elif mesh_file.endswith('.gz') and os.path.isfile(mesh_file):
-        # Database has .gz path, decompress to temporary file
-        temp_fd, temp_path = tempfile.mkstemp(suffix='.obj')
-        fd_owned = False
-        try:
-            with gzip.open(mesh_file, 'rb') as f_in:
-                with os.fdopen(temp_fd, 'wb') as f_out:
-                    fd_owned = True
-                    shutil.copyfileobj(f_in, f_out)
-            mesh_file = temp_path
-        except:
-            if not fd_owned:
-                os.close(temp_fd)
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
-            raise
+        gz_path = mesh_file
+    elif os.path.isfile(mesh_file):
+        return sk.io.load_mesh(mesh_file)
     else:
         raise FileNotFoundError(f"Mesh file {mesh_file} does not exist.")
 
-    mesh = sk.io.load_mesh(mesh_file)
-
-    # Clean up temporary file if created
-    if mesh_file.endswith('.obj') and mesh_file.startswith(tempfile.gettempdir()):
-        try:
-            os.remove(mesh_file)
-        except FileNotFoundError:
-            pass
-
-    return mesh
+    # trimesh picks its parser from the extension, so decompress to a temp '.obj'.
+    # A TemporaryDirectory guarantees cleanup regardless of the loader's outcome.
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_path = os.path.join(temp_dir, 'mesh.obj')
+        with gzip.open(gz_path, 'rb') as f_in, open(temp_path, 'wb') as f_out:
+            shutil.copyfileobj(f_in, f_out)
+        return sk.io.load_mesh(temp_path)

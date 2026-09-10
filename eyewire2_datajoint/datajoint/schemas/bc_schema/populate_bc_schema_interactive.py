@@ -108,7 +108,7 @@ populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-08-07")
 # # Mesh download
 
 # %%
-Mesh().compress_existing(ds=2, verbose=True, n_workers=20)
+Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
 
 # %%
 check_corrupted = True

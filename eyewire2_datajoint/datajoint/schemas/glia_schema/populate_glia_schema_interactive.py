@@ -95,7 +95,7 @@ plt.show()
 # # Mesh download
 
 # %%
-Mesh().compress_existing(ds=2, verbose=True, n_workers=20)
+Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
 
 # %%
 # Add already downloaded meshes

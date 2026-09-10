@@ -13,8 +13,9 @@ from matplotlib import pyplot as plt
 
 from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils.io import load_mesh
+from eyewire2_datajoint.utils.mesh_io import save_mesh_npz
 
-from .mesh import _atomic_gzip_write
+from .mesh import MeshTemplate
 
 
 class MeshPreprocParamsTemplate(dj.Lookup):
@@ -90,11 +91,12 @@ class MeshPreprocTemplate(dj.Computed):
 
     @staticmethod
     def _save_mesh(mesh, mesh_file):
-        """Save a preprocessed trimesh.Trimesh to disk, compressed as .obj.gz."""
-        mesh_obj = mesh.export(file_type='obj').encode('utf-8')
-        mesh_file_gz = mesh_file + '.gz'
-        _atomic_gzip_write(mesh_obj, mesh_file_gz)
-        return mesh_file_gz
+        """Save a preprocessed trimesh.Trimesh to disk as .npz.
+
+        Vertex and face order are preserved exactly, which the sibling components_file
+        depends on -- its Organelles masks are per-face arrays indexing this mesh.
+        """
+        return save_mesh_npz(mesh, mesh_file)
 
     def make(self, key, exists: str = 'skip', verbose: bool = False):
         if exists not in {'accept', 'error', 'skip', 'overwrite'}:
@@ -110,17 +112,22 @@ class MeshPreprocTemplate(dj.Computed):
 
         preproc_dir = os.path.join(self._get_data_dir(ds), mesh_preproc_hash)
         os.makedirs(preproc_dir, exist_ok=True)
-        out_mesh_file = os.path.join(preproc_dir, f"{cell}.obj")
-        out_mesh_file_gz = out_mesh_file + '.gz'
+        out_mesh_file = os.path.join(preproc_dir, f"{cell}.npz")
         out_components_file = os.path.join(preproc_dir, f"{cell}_components.npz")
 
-        if os.path.exists(out_mesh_file_gz) and os.path.exists(out_components_file) and exists != 'overwrite':
+        # A mesh preprocessed before the switch to npz still counts as already computed,
+        # so changing the storage format does not silently invalidate every existing
+        # mesh_preproc_hash directory and trigger a full recompute.
+        existing_mesh_file = MeshTemplate._resolve_existing(out_mesh_file)
+
+        if existing_mesh_file is not None and os.path.exists(out_components_file) and exists != 'overwrite':
             if exists == 'error':
-                raise FileExistsError(f"Preprocessed mesh {out_mesh_file_gz} already exists.")
+                raise FileExistsError(f"Preprocessed mesh {existing_mesh_file} already exists.")
             elif exists == 'skip':
                 print(f"Skipping creation of preprocessed mesh for {key} as it already exists.")
                 return
             elif exists == 'accept':
+                out_mesh_file = existing_mesh_file
                 components = MeshComponents.from_npz(out_components_file)
         else:
             mesh = load_mesh(mesh_file)
@@ -133,11 +140,10 @@ class MeshPreprocTemplate(dj.Computed):
 
             mesh_proc, components = sk.preprocess(mesh, verbose=verbose, **mesh_preproc_kws)
 
-            if os.path.exists(out_mesh_file_gz):
-                os.remove(out_mesh_file_gz)
             if verbose:
-                print(f"Saving preprocessed mesh to {out_mesh_file_gz}")
-            self._save_mesh(mesh_proc, out_mesh_file)
+                print(f"Saving preprocessed mesh to {out_mesh_file}")
+            # _save_mesh writes atomically, so it overwrites any stale file in place.
+            out_mesh_file = self._save_mesh(mesh_proc, out_mesh_file)
             components.to_npz(out_components_file)
 
         row = {
@@ -146,7 +152,7 @@ class MeshPreprocTemplate(dj.Computed):
             'n_organelle_faces': int(components.organelles.mask.sum()),
             'n_discarded': len(components.discarded),
             'has_soma': components.soma is not None,
-            'mesh_file': out_mesh_file_gz,
+            'mesh_file': out_mesh_file,
             'components_file': out_components_file,
         }
 
