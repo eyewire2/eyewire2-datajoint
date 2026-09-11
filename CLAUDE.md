@@ -90,8 +90,10 @@ via `utils/mesh_io.py`. This replaced gzipped Wavefront OBJ, which was ~26% larg
 - **Vertex and face order must be preserved exactly.** `MeshPreproc.components_file`
   holds per-face masks (`Organelles.pocket` etc.) that index into the stored mesh, so a
   topology-compressing codec such as Draco would silently invalidate them.
-- `utils.load_mesh` still reads legacy `.obj`/`.obj.gz`, so pre-migration files keep
-  working. `Mesh().convert_existing(ds=...)` converts them and heals the table's paths.
+- `utils.load_mesh` still reads legacy `.obj`/`.obj.gz`, so meshes downloaded before the
+  switch keep working. `Mesh().convert_existing(ds=...)` converts them and heals the
+  table's `mesh_file` paths. This applies to `Mesh` only — `MeshPreproc` was introduced
+  after the switch, so it has no legacy files.
 
 ## Running Population Scripts
 

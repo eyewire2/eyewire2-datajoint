@@ -15,8 +15,6 @@ from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils.io import load_mesh
 from eyewire2_datajoint.utils.mesh_io import save_mesh_npz
 
-from .mesh import MeshTemplate
-
 
 class MeshPreprocParamsTemplate(dj.Lookup):
     database = ""
@@ -115,19 +113,13 @@ class MeshPreprocTemplate(dj.Computed):
         out_mesh_file = os.path.join(preproc_dir, f"{cell}.npz")
         out_components_file = os.path.join(preproc_dir, f"{cell}_components.npz")
 
-        # A mesh preprocessed before the switch to npz still counts as already computed,
-        # so changing the storage format does not silently invalidate every existing
-        # mesh_preproc_hash directory and trigger a full recompute.
-        existing_mesh_file = MeshTemplate._resolve_existing(out_mesh_file)
-
-        if existing_mesh_file is not None and os.path.exists(out_components_file) and exists != 'overwrite':
+        if os.path.exists(out_mesh_file) and os.path.exists(out_components_file) and exists != 'overwrite':
             if exists == 'error':
-                raise FileExistsError(f"Preprocessed mesh {existing_mesh_file} already exists.")
+                raise FileExistsError(f"Preprocessed mesh {out_mesh_file} already exists.")
             elif exists == 'skip':
                 print(f"Skipping creation of preprocessed mesh for {key} as it already exists.")
                 return
             elif exists == 'accept':
-                out_mesh_file = existing_mesh_file
                 components = MeshComponents.from_npz(out_components_file)
         else:
             mesh = load_mesh(mesh_file)
