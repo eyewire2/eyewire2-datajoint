@@ -97,7 +97,7 @@ class SkelPreprocTemplate(dj.Computed):
 
             # `components` selects skeletonize()'s preprocessing track: soma
             # detection, gap bridging and neurite pruning are skipped, since
-            # they were already done upstream in MeshPreprocTemplate.make().
+            # they were already done upstream in MeshPreprocTemplate.make_compute().
             skel = sk.skeletonize(
                 mesh,
                 components=components,

@@ -95,7 +95,22 @@ class MeshPreprocTemplate(dj.Computed):
         """
         return save_mesh_npz(mesh, mesh_file, components=components)
 
-    def make(self, key, exists: str = 'skip', verbose: bool = False):
+    # `make` is split into DataJoint's tripartite fetch/compute/insert form so that
+    # sk.preprocess -- minutes to hours on a large cell -- runs *outside* the database
+    # transaction. A plain `make` runs entirely inside one: the server drops the idle
+    # connection (wait_timeout) while skeliner works, and DataJoint refuses to
+    # reconnect mid-transaction, so the populate dies with "Lost connection to MySQL
+    # server during query". Split this way only the cheap fetches and the insert touch
+    # the database, and a connection lost during the computation is transparently
+    # re-established (dj.config['database.reconnect'], on by default).
+    def make_fetch(self, key, exists: str = 'skip', verbose: bool = False):
+        """Read the (small) inputs of one job.
+
+        DataJoint calls this twice -- once before the computation and once inside the
+        final transaction -- and compares the two results to detect upstream changes,
+        so it must stay cheap and deterministic. Anything `make_compute` needs has to
+        travel in the returned tuple: populate's `make_kwargs` reach this method only.
+        """
         if exists not in {'accept', 'error', 'skip', 'overwrite'}:
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'accept', 'error', 'skip', or 'overwrite'.")
 
@@ -104,6 +119,11 @@ class MeshPreprocTemplate(dj.Computed):
         mesh_preproc_kws, skeliner_version, mesh_preproc_hash = (
             self.tab_mesh_preproc_params & key).fetch1('mesh_preproc_kws', 'skeliner_version', 'mesh_preproc_hash')
 
+        return cell, ds, str(mesh_file), mesh_preproc_kws, skeliner_version, mesh_preproc_hash, exists, verbose
+
+    def make_compute(self, key, cell, ds, mesh_file, mesh_preproc_kws, skeliner_version,
+                     mesh_preproc_hash, exists, verbose):
+        """Preprocess the mesh and write it to the store. No database access here."""
         if skeliner_version != sk.__version__ and verbose:
             warnings.warn(f"Skeliner version mismatch: expected {sk.__version__}, got {skeliner_version}.")
 
@@ -116,7 +136,7 @@ class MeshPreprocTemplate(dj.Computed):
                 raise FileExistsError(f"Preprocessed mesh {out_mesh_file} already exists.")
             elif exists == 'skip':
                 print(f"Skipping creation of preprocessed mesh for {key} as it already exists.")
-                return
+                return None, verbose
             elif exists == 'accept':
                 # The components are members of the mesh archive; skeliner's reader
                 # ignores the geometry members, so there is no need to load the mesh.
@@ -145,6 +165,14 @@ class MeshPreprocTemplate(dj.Computed):
             'has_soma': components.soma is not None,
             'mesh_file': out_mesh_file,
         }
+
+        return row, verbose
+
+    def make_insert(self, key, row, verbose):
+        if row is None:
+            # exists='skip' and the preprocessed mesh was already there: leave the key
+            # unpopulated, exactly as the single-step make used to.
+            return
 
         if verbose:
             print(f"Inserting preprocessed mesh for {row} into the database ...")
