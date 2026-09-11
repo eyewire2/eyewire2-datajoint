@@ -5,14 +5,13 @@ from abc import abstractmethod
 import datajoint as dj
 import numpy as np
 import skeliner as sk
-from skeliner.dataclass import MeshComponents
 from matplotlib import pyplot as plt
 from tqdm import tqdm
 
 from eyewire2_datajoint.paths import get_data_dir
 
 from eyewire2_datajoint.utils import load_skel, plot_skel
-from eyewire2_datajoint.utils.io import load_mesh
+from eyewire2_datajoint.utils.mesh_io import load_mesh_components_npz
 
 
 class SkelPreprocTemplate(dj.Computed):
@@ -68,8 +67,7 @@ class SkelPreprocTemplate(dj.Computed):
         if exists not in {'accept', 'error', 'skip', 'overwrite'}:
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'accept', 'error', or 'skip'.")
 
-        cell, ds, mesh_file, components_file = (self.tab_mesh_preproc & key).fetch1(
-            'cell', 'ds', 'mesh_file', 'components_file')
+        cell, ds, mesh_file = (self.tab_mesh_preproc & key).fetch1('cell', 'ds', 'mesh_file')
         mesh_file = mesh_file.full_path
         skel_kws, skeliner_version = (self.tab_skel_params & key).fetch1('skel_kws', 'skeliner_version')
         mesh_preproc_hash = (self.tab_mesh_preproc.tab_mesh_preproc_params & key).fetch1('mesh_preproc_hash')
@@ -91,8 +89,8 @@ class SkelPreprocTemplate(dj.Computed):
             if skeliner_version != sk.__version__ and verbose:
                 warnings.warn(f"Skeliner version mismatch: expected {sk.__version__}, got {skeliner_version}.")
 
-            mesh = load_mesh(mesh_file)
-            components = MeshComponents.from_npz(components_file)
+            # One archive holds both; the component masks index this exact mesh.
+            mesh, components = load_mesh_components_npz(mesh_file)
 
             if verbose:
                 print(f"Skeletonizing {cell} (ds{ds}) from preprocessed mesh components with parameters: {skel_kws}")

@@ -85,10 +85,19 @@ literal subdirectory name (`mesh`, `mesh_preproc`, `skel`, `skel_final`, `json`,
 
 Meshes are stored as one `.npz` per cell — `vertices` (float32) and `faces` (uint32) —
 via `utils/mesh_io.py`. This replaced gzipped Wavefront OBJ, which was ~26% larger and
-~40-80x slower to read. Two constraints on any future change:
+~40-80x slower to read.
 
-- **Vertex and face order must be preserved exactly.** `MeshPreproc.components_file`
-  holds per-face masks (`Organelles.pocket` etc.) that index into the stored mesh, so a
+`MeshPreproc.mesh_file` uses the same codec but packs skeliner's `MeshComponents` into
+the *same* archive (`save_mesh_npz(..., components=...)`, read back with
+`load_mesh_components_npz`). Member names are disjoint — the mesh owns
+`vertices`/`faces`/`meta`, skeliner owns `soma_*`/`organelles_*`/`neurite_*`/
+`discarded_*` — so `load_mesh` and `skeliner.io.load_components_npz` each read the
+combined file directly, ignoring the other's members.
+
+Two constraints on any future change:
+
+- **Vertex and face order must be preserved exactly.** The components hold per-face
+  masks (`Organelles.pocket` etc.) that index into the mesh stored beside them, so a
   topology-compressing codec such as Draco would silently invalidate them.
 - `utils.load_mesh` still reads legacy `.obj`/`.obj.gz`, so meshes downloaded before the
   switch keep working. `Mesh().convert_existing(ds=...)` converts them and heals the

@@ -271,8 +271,8 @@ class MeshTemplate(dj.Computed):
            disk. This covers both freshly converted files and orphaned rows from
            previously interrupted runs.
 
-        Conversion preserves vertex and face order exactly, so the per-face masks stored
-        in MeshPreproc.components_file stay valid.
+        Conversion preserves vertex and face order exactly, so the per-face masks that
+        MeshPreproc stores alongside its meshes stay valid.
 
         Parameters
         ----------

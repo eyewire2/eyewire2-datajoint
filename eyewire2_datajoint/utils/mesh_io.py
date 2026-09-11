@@ -5,12 +5,15 @@ both larger and far slower to read than a plain NumPy archive: on a 357k-vertex 
 713k-face mesh, `.obj.gz` is 6.27 MB and takes ~8.9 s to read (gunzip to a temp file
 plus ASCII parsing), while the `.npz` written here is 4.98 MB and reads in 0.11 s.
 
-The archive stores geometry only -- `vertices` as float32 and `faces` as uint32 -- plus
-a small JSON `meta` blob. Vertex and face order are preserved exactly, which matters
-because `MeshPreproc.components_file` holds per-face masks (``Organelles.pocket`` etc.)
-that index into the stored mesh. For the same reason we deliberately do *not* use a
-topology-compressing codec such as Draco: it re-emits a different vertex/face count and
-would silently invalidate every ``components_file`` on disk.
+The archive stores `vertices` as float32 and `faces` as uint32 plus a small JSON `meta`
+blob, and optionally a skeliner `MeshComponents` next to them, so that a preprocessed
+mesh and the components describing it are a single file (see `save_mesh_npz`).
+
+Vertex and face order are preserved exactly, which matters because those components
+hold per-face masks (``Organelles.pocket`` etc.) that index into the stored mesh. For
+the same reason we deliberately do *not* use a topology-compressing codec such as
+Draco: it re-emits a different vertex/face count and would silently invalidate the
+masks sitting beside it.
 
 float32 (rather than int32) is used for vertices because, while the ds=2 CloudVolume
 coordinates happen to be exact integer nanometres, the ds=3 stub convex hulls and the
@@ -20,12 +23,18 @@ integers below 2**24 exactly, so it is lossless for the CloudVolume case anyway.
 
 import json
 import os
+import tempfile
 from pathlib import Path
 
 import numpy as np
+from skeliner.dataclass import MeshComponents
 from trimesh import Trimesh
 
-__all__ = ['save_mesh_npz', 'load_mesh_npz', 'is_valid_mesh_npz', 'atomic_write']
+__all__ = ['save_mesh_npz', 'load_mesh_npz', 'load_mesh_components_npz',
+           'is_valid_mesh_npz', 'atomic_write']
+
+# Members owned by the mesh itself; everything else in the archive belongs to skeliner.
+MESH_KEYS = ('vertices', 'faces', 'meta')
 
 MESH_NPZ_SUFFIX = '.npz'
 
@@ -78,7 +87,7 @@ def _as_vertices_faces(mesh, faces=None):
     return vertices, faces
 
 
-def save_mesh_npz(mesh, path, faces=None, *, meta=None, compress=True) -> str:
+def save_mesh_npz(mesh, path, faces=None, *, meta=None, components=None, compress=True) -> str:
     """Write a mesh to a compressed ``.npz`` archive. Returns the path written.
 
     Parameters
@@ -91,6 +100,10 @@ def save_mesh_npz(mesh, path, faces=None, *, meta=None, compress=True) -> str:
         Faces, when ``mesh`` is a bare vertex array.
     meta : dict, optional
         Extra metadata merged into the stored JSON blob.
+    components : skeliner.dataclass.MeshComponents, optional
+        Components to pack into the same archive, under skeliner's own member names.
+        The result stays readable by both :func:`load_mesh_npz` and
+        ``skeliner.io.load_components_npz``, each ignoring the other's members.
     compress : bool
         Use ``np.savez_compressed`` (deflate) rather than ``np.savez``.
     """
@@ -105,6 +118,9 @@ def save_mesh_npz(mesh, path, faces=None, *, meta=None, compress=True) -> str:
         'faces': faces,
         'meta': _json_encode_meta({'unit': 'nm', **(meta or {})}),
     }
+
+    if components is not None:
+        payload.update(_components_payload(components))
 
     save_fn = np.savez_compressed if compress else np.savez
 
@@ -125,6 +141,37 @@ def load_mesh_npz(path) -> Trimesh:
         vertices = z['vertices'].astype(np.float64)
         faces = z['faces']
         return Trimesh(vertices=vertices, faces=faces, process=False)
+
+
+def load_mesh_components_npz(path):
+    """Load the mesh *and* the ``MeshComponents`` from a combined archive.
+
+    Returns ``(trimesh.Trimesh, MeshComponents)``. The components' per-face masks are
+    index-aligned to the returned mesh, which is exactly why the two are stored together.
+    """
+    return load_mesh_npz(path), MeshComponents.from_npz(path)
+
+
+def _components_payload(components) -> dict:
+    """Skeliner's on-disk representation of a ``MeshComponents``, as a payload dict.
+
+    Round-tripping through skeliner's own writer instead of re-implementing its member
+    layout here is what keeps the combined archive readable by
+    ``skeliner.io.load_components_npz``, which is what reads it back.
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = os.path.join(tmp_dir, 'components.npz')
+        components.to_npz(tmp_path)
+        with np.load(tmp_path, allow_pickle=False) as z:
+            payload = {name: z[name] for name in z.files}
+
+    clash = sorted(set(payload) & set(MESH_KEYS))
+    if clash:
+        raise ValueError(
+            f"skeliner component members {clash} collide with the mesh members; "
+            "the combined mesh_preproc archive format needs renaming")
+
+    return payload
 
 
 def is_valid_mesh_npz(path) -> bool:

@@ -13,7 +13,7 @@ from matplotlib import pyplot as plt
 
 from eyewire2_datajoint.paths import get_data_dir
 from eyewire2_datajoint.utils.io import load_mesh
-from eyewire2_datajoint.utils.mesh_io import save_mesh_npz
+from eyewire2_datajoint.utils.mesh_io import load_mesh_components_npz, save_mesh_npz
 
 
 class MeshPreprocParamsTemplate(dj.Lookup):
@@ -61,8 +61,7 @@ class MeshPreprocTemplate(dj.Computed):
         n_organelle_faces : int  # number of faces classified as organelle (pocket | isolated | expanded | manual)
         n_discarded : int  # number of small leftover fragments not claimed by soma/organelles/neurites
         has_soma : bool  # whether a soma was detected
-        mesh_file : <filepath@data>  # cleaned/preprocessed mesh (gaps stitched, fusions removed)
-        components_file : <filepath@data>  # MeshComponents (soma, organelles, neurites, discarded)
+        mesh_file : <filepath@data>  # preprocessed mesh (gaps stitched, fusions removed) + MeshComponents (soma, organelles, neurites, discarded) in one npz
         """
         return definition
 
@@ -88,13 +87,13 @@ class MeshPreprocTemplate(dj.Computed):
         return get_data_dir(ds=ds, kind='mesh_preproc')
 
     @staticmethod
-    def _save_mesh(mesh, mesh_file):
-        """Save a preprocessed trimesh.Trimesh to disk as .npz.
+    def _save_mesh(mesh, components, mesh_file):
+        """Save a preprocessed trimesh.Trimesh and its MeshComponents as one .npz.
 
-        Vertex and face order are preserved exactly, which the sibling components_file
-        depends on -- its Organelles masks are per-face arrays indexing this mesh.
+        They share a file because they are only meaningful together: the Organelles
+        masks are per-face arrays indexing exactly this mesh, in exactly this order.
         """
-        return save_mesh_npz(mesh, mesh_file)
+        return save_mesh_npz(mesh, mesh_file, components=components)
 
     def make(self, key, exists: str = 'skip', verbose: bool = False):
         if exists not in {'accept', 'error', 'skip', 'overwrite'}:
@@ -111,16 +110,17 @@ class MeshPreprocTemplate(dj.Computed):
         preproc_dir = os.path.join(self._get_data_dir(ds), mesh_preproc_hash)
         os.makedirs(preproc_dir, exist_ok=True)
         out_mesh_file = os.path.join(preproc_dir, f"{cell}.npz")
-        out_components_file = os.path.join(preproc_dir, f"{cell}_components.npz")
 
-        if os.path.exists(out_mesh_file) and os.path.exists(out_components_file) and exists != 'overwrite':
+        if os.path.exists(out_mesh_file) and exists != 'overwrite':
             if exists == 'error':
                 raise FileExistsError(f"Preprocessed mesh {out_mesh_file} already exists.")
             elif exists == 'skip':
                 print(f"Skipping creation of preprocessed mesh for {key} as it already exists.")
                 return
             elif exists == 'accept':
-                components = MeshComponents.from_npz(out_components_file)
+                # The components are members of the mesh archive; skeliner's reader
+                # ignores the geometry members, so there is no need to load the mesh.
+                components = MeshComponents.from_npz(out_mesh_file)
         else:
             mesh = load_mesh(mesh_file)
 
@@ -135,8 +135,7 @@ class MeshPreprocTemplate(dj.Computed):
             if verbose:
                 print(f"Saving preprocessed mesh to {out_mesh_file}")
             # _save_mesh writes atomically, so it overwrites any stale file in place.
-            out_mesh_file = self._save_mesh(mesh_proc, out_mesh_file)
-            components.to_npz(out_components_file)
+            out_mesh_file = self._save_mesh(mesh_proc, components, out_mesh_file)
 
         row = {
             **key,
@@ -145,7 +144,6 @@ class MeshPreprocTemplate(dj.Computed):
             'n_discarded': len(components.discarded),
             'has_soma': components.soma is not None,
             'mesh_file': out_mesh_file,
-            'components_file': out_components_file,
         }
 
         if verbose:
@@ -158,19 +156,18 @@ class MeshPreprocTemplate(dj.Computed):
             key = np.random.choice(self.fetch('KEY'))
 
         key = self.key_source & key
-        cell, mesh_file, components_file = (self & key).fetch1('cell', 'mesh_file', 'components_file')
+        cell, mesh_file = (self & key).fetch1('cell', 'mesh_file')
         mesh_file = mesh_file.full_path
         if not os.path.exists(mesh_file):
             raise FileNotFoundError(f"Preprocessed mesh file {mesh_file} does not exist.")
 
-        mesh = load_mesh(mesh_file)
-        components = MeshComponents.from_npz(components_file)
+        mesh, components = load_mesh_components_npz(mesh_file)
 
         fig, axs = diagnose_components(mesh=mesh, components=components, figsize=(8, 8))
         fig.suptitle(str(cell))
 
         if save:
-            png_file = str(components_file).replace('.npz', '.png')
+            png_file = mesh_file.replace('.npz', '.png')
             os.makedirs(os.path.dirname(png_file), exist_ok=True)
             fig.savefig(png_file)
 
@@ -181,7 +178,7 @@ class MeshPreprocTemplate(dj.Computed):
             raise ValueError(f"Invalid value for exists: {exists}. Must be one of 'error', 'skip', or 'overwrite'.")
         from tqdm import tqdm
         for key in tqdm(self.fetch('KEY')):
-            png_file = str((self & key).fetch1('components_file')).replace('.npz', '.png')
+            png_file = (self & key).fetch1('mesh_file').full_path.replace('.npz', '.png')
             if os.path.isfile(png_file):
                 if exists == 'skip':
                     continue
