@@ -31,13 +31,14 @@ class TightHullTemplate(dj.Computed):
     _dz_per_hdr : float | None = 3  # Buffer around High-Density-Regions (HDRs) in um to include in the tight hull computation
 
     # neuron_hulls.skeleton_coverage parameters -- see its docstring for details
-    _reach: float = 0.0  # extra buffer beyond each neurite's own radius, in um
+    _reach: float = 5.0  # extra buffer beyond each neurite's own radius, in um
     _radius_scale: float = 1.0  # multiplier on node radii before `_reach` is added
-    _fill_holes: bool = True  # remove enclosed holes so the hull is a single outline
-    _max_hole_area: float | None = None  # if `_fill_holes` is False, only remove holes below this area (um^2)
-    _hull_method: str = "auto"  # "auto", "exact", or "raster"
+    _fill_holes: bool = False  # remove enclosed holes so the hull is a single outline
+    _max_hole_area: float | None = 50  # if `_fill_holes` is False, only remove holes below this area (um^2)
+    _hull_method: str = "raster"  # "auto", "exact", or "raster"
     _simplify: float | None = None  # Douglas-Peucker tolerance (um) applied to the hull outline
-    _max_vertices: int | None = 300  # downsample the hull outline to at most this many points
+    _max_vertices: int | None = 8  # downsample the hull outline to at most this many points
+    _max_area_error : float | None = 0.02 # Max error when downsampling
 
     @property
     def definition(self):
@@ -71,7 +72,7 @@ class TightHullTemplate(dj.Computed):
     @property
     def key_source(self):
         try:
-            return ((self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>0") & self.tab_z_marginal).proj()
+            return (self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>0").proj() * self.tab_z_marginal.proj()
         except (AttributeError, TypeError):
             pass
 
@@ -128,6 +129,7 @@ class TightHullTemplate(dj.Computed):
             method=self._hull_method,
             simplify=self._simplify,
             max_vertices=self._max_vertices,
+            max_area_error=self._max_area_error, 
         )
         row = dict(
             **key,
@@ -151,12 +153,12 @@ class TightHullTemplate(dj.Computed):
         skel = load_skel(swc_file or skel_file)
 
         fig, ax = plt.subplots(1, 1, figsize=(6, 6))
-        projection(ax=ax, skel=skel, plane='xy', draw_edges=True)
         ax.plot(np.append(hull_points[:, 0], hull_points[0, 0]),
                 np.append(hull_points[:, 1], hull_points[0, 1]),
-                color='darkblue', marker='o', ls='-', lw=2, alpha=0.9, zorder=2, clip_on=False)
+                color='darkblue', marker='o', ls='-', lw=2, alpha=0.8, zorder=-1, clip_on=False)
+        projection(ax=ax, skel=skel, plane='xy', draw_edges=True)
         ax.set_xlim(hull_points[:, 0].min() - 30, hull_points[:, 0].max() + 30)
         ax.set_ylim(hull_points[:, 1].min() - 30, hull_points[:, 1].max() + 30)
-        ax.set_title(f'TIght Hull\nKey: {key}')
+        ax.set_title(f'Tight Hull\nKey: {key}')
         ax.set_aspect('equal', 'box')
         plt.show()

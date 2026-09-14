@@ -250,14 +250,6 @@ class ConvexHullIPL(tables.ConvexHullTemplate):
 
 
 @morph_schema
-class TightHullIPL(tables.TightHullTemplate):
-    _zlim = CELL_ZLIM
-    _z_marginal_col: str = "polar_dens_z"
-    tab_z_marginal = DensityPolarMarginals
-    tab_skel_final = SkelFinal
-
-
-@morph_schema
 class HitsEdge(tables.HitsEdgeTemplate):
     _min_distance = 10
     _min_distance_z = 4
@@ -367,6 +359,15 @@ class MorphoPySholl(tables.MorphoPyShollTemplate):
     _kind = 'dendrites'
     _radii = np.arange(20, 260.1, 20)
     _zlim = CELL_ZLIM
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
+class TightHull(tables.TightHullTemplate):
+    _zlim = CELL_ZLIM
+    _z_marginal_col: str = "polar_dens_z"
+    tab_z_marginal = DensityPolarMarginals
+    tab_z_marginal_params  = DensityPolarParams
     tab_skel_final = SkelFinal
 
 
