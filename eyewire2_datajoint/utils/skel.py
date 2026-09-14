@@ -1,4 +1,5 @@
 import numpy as np
+from neuron_hulls import skeleton_coverage
 from pywarper.warpers import segment_lengths
 from scipy.spatial import ConvexHull
 from skeliner import Skeleton
@@ -28,6 +29,56 @@ def compute_convex_hull_features(points):
         'hull_area': area,
         'hull_perimeter': perimeter,
         'hull_diameter': np.sqrt(4 * area / np.pi) if area > 1e-20 else 0.0,
+    }
+
+
+def compute_tight_hull_features(nodes, edges, radii, mask, **coverage_kwargs):
+    """
+    Compute a "tight" hull for a subset of skeleton nodes: the area the
+    thickened skeleton itself covers (via `neuron_hulls.skeleton_coverage`),
+    rather than the convex hull of its points.
+
+    Parameters:
+        nodes (np.ndarray): (N, 2) node xy positions for the whole skeleton
+        edges (np.ndarray): (E, 2) int, global node-index pairs (as in
+            `skeliner.Skeleton.edges`)
+        radii (np.ndarray): (N,) per-node radius for the whole skeleton
+        mask (np.ndarray): (N,) bool, which nodes to include in the hull
+        **coverage_kwargs: forwarded to `neuron_hulls.skeleton_coverage`
+            (e.g. reach, radius_scale, fill_holes, max_hole_area, method,
+            simplify, max_vertices)
+
+    Returns:
+        dict: hull_points, hull_area, hull_perimeter, hull_diameter -- same
+        shape as `compute_convex_hull_features`.
+    """
+    new_index = np.full(len(mask), -1, dtype=np.int64)
+    new_index[mask] = np.arange(int(mask.sum()))
+    edge_mask = mask[edges[:, 0]] & mask[edges[:, 1]]
+    sub_edges = new_index[edges[edge_mask]]
+
+    coverage = skeleton_coverage(nodes[mask], sub_edges, radii[mask], **coverage_kwargs)
+
+    polygon = coverage.polygon
+    if polygon is None or polygon.is_empty:
+        return {
+            'hull_points': nodes[mask],
+            'hull_area': 0.0,
+            'hull_perimeter': 0.0,
+            'hull_diameter': 0.0,
+        }
+
+    # A tight hull can come back as several disconnected parts (e.g. once the
+    # HDR z-window splits the arbor); area/perimeter still cover all of them,
+    # but only the largest part's ring is kept as `hull_points`, since the
+    # schema stores a single outline (see e.g. `TightHullTemplate.plot1`).
+    largest = max(polygon.geoms, key=lambda part: part.area) if hasattr(polygon, "geoms") else polygon
+
+    return {
+        'hull_points': np.asarray(largest.exterior.coords[:-1]),
+        'hull_area': coverage.area,
+        'hull_perimeter': polygon.length,
+        'hull_diameter': np.sqrt(4 * coverage.area / np.pi) if coverage.area > 1e-20 else 0.0,
     }
 
 

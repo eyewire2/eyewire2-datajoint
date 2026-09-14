@@ -39,7 +39,7 @@ class ConvexHullTemplate(dj.Computed):
         except (AttributeError, TypeError):
             pass
 
-    def make(self, key, exists: str = 'error', verbose: bool = False):
+    def make(self, key):
         swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
         swc_file = swc_file.full_path
         post_has_axon = 0 if post_has_axon is None else post_has_axon

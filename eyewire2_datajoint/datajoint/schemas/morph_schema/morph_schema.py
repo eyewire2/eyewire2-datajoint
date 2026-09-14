@@ -228,6 +228,14 @@ class ConvexHullIPL(tables.ConvexHullTemplate):
 
 
 @morph_schema
+class TightHullIPL(tables.TightHullTemplate):
+    _zlim = CELL_ZLIM
+    _z_marginal_col: str = "polar_dens_z"
+    tab_z_marginal = DensityPolarMarginals
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
 class HitsEdge(tables.HitsEdgeTemplate):
     _min_distance = 10
     _min_distance_z = 4

@@ -1,0 +1,147 @@
+from abc import abstractmethod
+
+import datajoint as dj
+import numpy as np
+from matplotlib import pyplot as plt
+from skeliner.plot import projection
+
+from eyewire2_datajoint.utils import load_skel
+from eyewire2_datajoint.utils.skel import compute_tight_hull_features
+from pywarper.warpers import hdr
+
+
+class TightHullTemplate(dj.Computed):
+    database = ""
+    _kind: str = 'dendrites'  # 'dendrites' or 'axon'
+    _zlim: tuple[float, float] | None = None
+    _z_marginal_col: str = "polar_dens_z"
+    _dz_per_hdr : float | None = 3  # Buffer around High-Density-Regions (HDRs) in um to include in the tight hull computation
+
+    # neuron_hulls.skeleton_coverage parameters -- see its docstring for details
+    _reach: float = 0.0  # extra buffer beyond each neurite's own radius, in um
+    _radius_scale: float = 1.0  # multiplier on node radii before `_reach` is added
+    _fill_holes: bool = True  # remove enclosed holes so the hull is a single outline
+    _max_hole_area: float | None = None  # if `_fill_holes` is False, only remove holes below this area (um^2)
+    _hull_method: str = "auto"  # "auto", "exact", or "raster"
+    _simplify: float | None = None  # Douglas-Peucker tolerance (um) applied to the hull outline
+    _max_vertices: int | None = 300  # downsample the hull outline to at most this many points
+
+    @property
+    def definition(self):
+        definition = f"""
+        -> self.tab_skel_final
+        -> self.tab_z_marginal
+        post_has_axon : bool  # Has Axon? 1 = True, 0 = False
+        ---
+        hull_perimeter : float32  # perimeter of the convex hull in um
+        hull_area : float32  # area of the convex hull in um^2
+        hull_diameter : float32  # diameter of a circle with the same area
+        hull_points : <blob>  # vertices of the convex hull
+        """
+        return definition
+
+    @property
+    @abstractmethod
+    def tab_skel_final(self):
+        pass
+
+    @property
+    @abstractmethod
+    def tab_z_marginal(self):
+            pass
+
+    @property
+    @abstractmethod
+    def tab_z_marginal_params(self):
+            pass
+
+    @property
+    def key_source(self):
+        try:
+            return ((self.tab_skel_final & "swc_file IS NOT NULL AND n_nodes>0") & self.tab_z_marginal).proj()
+        except (AttributeError, TypeError):
+            pass
+
+    def make(self, key):
+        z_edges = (self.tab_z_marginal_params & key).fetch1("z_edges")
+        z_marginal = (self.tab_z_marginal & key).fetch1(self._z_marginal_col)
+        swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
+        swc_file = swc_file.full_path
+        post_has_axon = 0 if post_has_axon is None else post_has_axon
+
+        skel = load_skel(swc_file, zlim=self._zlim)
+
+        if self._kind == 'dendrites':
+            mask = (skel.ntype == 3) | (skel.ntype == 4)
+        else:
+            mask = skel.ntype == 2
+
+        if self._dz_per_hdr is not None:
+            # Compute high-density regions (HDRs) based on the z-marginal density and include a buffer around them
+            z_centers = 0.5 * (z_edges[:-1] + z_edges[1:])
+            intervals = hdr(z_centers, z_marginal, mass=0.95)
+            # add buffer around the HDRs, fuse regions that are close together, and clip to the z-limits
+            intervals = sorted((lo - self._dz_per_hdr, hi + self._dz_per_hdr) for lo, hi in intervals)
+
+            fused = []
+            for lo, hi in intervals:
+                if fused and lo <= fused[-1][1]:
+                    fused[-1] = (fused[-1][0], max(fused[-1][1], hi))
+                else:
+                    fused.append((lo, hi))
+
+            if self._zlim is not None:
+                zmin, zmax = self._zlim
+                fused = [
+                    (max(lo, zmin), min(hi, zmax))
+                    for lo, hi in fused
+                    if hi >= zmin and lo <= zmax
+                ]
+
+            node_z = skel.nodes[:, 2]
+            in_hdr = np.zeros(node_z.shape[0], dtype=bool)
+            for lo, hi in fused:
+                in_hdr |= (node_z >= lo) & (node_z <= hi)
+            mask &= in_hdr
+
+        hull_dict = compute_tight_hull_features(
+            skel.nodes[:, :2], skel.edges, skel.r, mask,
+            reach=self._reach,
+            radius_scale=self._radius_scale,
+            fill_holes=self._fill_holes,
+            max_hole_area=self._max_hole_area,
+            method=self._hull_method,
+            simplify=self._simplify,
+            max_vertices=self._max_vertices,
+        )
+        row = dict(
+            **key,
+            post_has_axon=post_has_axon,
+            hull_perimeter=hull_dict['hull_perimeter'],
+            hull_area=hull_dict['hull_area'],
+            hull_diameter=hull_dict['hull_diameter'],
+            hull_points=hull_dict['hull_points'].astype(np.float32),
+        )
+        
+        self.insert1(row)
+
+    def plot1(self, key=None):
+        if key is None:
+            key = np.random.choice(self.fetch('KEY'))
+
+        skel_file, swc_file = (self.tab_skel_final & key).fetch1('skel_file', 'swc_file')
+        skel_file = skel_file.full_path if skel_file is not None else None
+        swc_file = swc_file.full_path if swc_file is not None else None
+        hull_points = (self & key).fetch1('hull_points')
+        skel = load_skel(swc_file or skel_file)
+
+        fig, ax = plt.subplots(1, 1, figsize=(6, 6))
+        projection(ax=ax, skel=skel, plane='xy', draw_edges=True)
+        ax.plot(np.append(hull_points[:, 0], hull_points[0, 0]),
+                np.append(hull_points[:, 1], hull_points[0, 1]),
+                color='darkblue', marker='o', ls='-', lw=2, alpha=0.9, zorder=2, clip_on=False)
+        ax.set_xlim(hull_points[:, 0].min() - 30, hull_points[:, 0].max() + 30)
+        ax.set_ylim(hull_points[:, 1].min() - 30, hull_points[:, 1].max() + 30)
+        ax.set_title(f'TIght Hull\nKey: {key}')
+        ax.set_aspect('equal', 'box')
+        plt.show()

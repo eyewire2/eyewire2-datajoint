@@ -4,6 +4,7 @@ from .augmentation import AugmentParamsTemplate, AugmentSeedTemplate, AugmentSke
 from .cell import CellTemplate
 from .classifier import ClassifierTemplate, LabelsTemplate
 from .convex_hull import ConvexHullTemplate
+from .tight_hull import TightHullTemplate
 from .density_polar import DensityPolarParamsTemplate, DensityPolarTemplate, DensityPolarMarginalsTemplate
 from .density_xy import DensityXYParamsTemplate, DensityXYTemplate
 from .density_xyz import DensityXYZParamsTemplate, DensityXYZTemplate
