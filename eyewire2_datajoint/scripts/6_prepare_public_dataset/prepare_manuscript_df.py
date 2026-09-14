@@ -159,7 +159,7 @@ print(df.shape)
 # `*_final_decision`, and `valid_*_final` column.
 
 # %%
-add_class_consensus_label(df, check_ribbons=False)
+add_class_consensus_label(df, check_ribbons=True, ribbon_IPL_count_min=35)
 add_type_consensus_label(df)
 
 # %%
@@ -191,7 +191,10 @@ has_hull = df.hull_points.apply(lambda x: x.shape[0] > 0)
 
 keep_mask = df['valid_status'] & is_confident_neuron & ~is_excluded_by_human_label & has_hull
 
-ood_shape = ((df.hull_perimeter / df.hull_diameter) / np.pi - 1).abs()
+min_hull_diameter = 15
+ood_shape_raw = (df.hull_perimeter / (np.pi * df.hull_diameter) - 1).abs()
+ood_shape = ood_shape_raw * df.hull_diameter / (df.hull_diameter + min_hull_diameter)
+
 is_good_bc_filter = (df["hull_diameter"] < 80) & (df["hull_perimeter"] < 300) & (df['height'] > 10) & (ood_shape.abs() <= 0.35) & ((df.post_has_soma < 1) | (df.soma_z_um>6))
 is_bc = df['cellclass_final'] == 'BC'
 keep_mask = keep_mask & (~is_bc | is_good_bc_filter)
@@ -218,7 +221,7 @@ n_drop = n_total - n_keep
 print("=" * 60)
 print("Cell filtering report")
 print("=" * 60)
-print(f"Total cells:                              {n_total}")
+print(f"Total cells:                               {n_total}")
 print(f"Kept:                                      {pct(n_keep)}")
 print(f"Dropped (total):                           {pct(n_drop)}")
 print("-" * 60)

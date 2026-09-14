@@ -173,8 +173,16 @@ spreadsheet:
       - "Proofread Link"
       - "Cell Typer Name"
       - "Index"
+      - "ribbon_count"
+      - "ribbon_IPL_count"
+      - "ribbon_mean_size"
+      - "ribbon_status"
       #- "Cell Class"
       #- "Cell Type"
+    numeric_cols:
+      ribbon_count: "int"
+      ribbon_IPL_count: "int"
+      ribbon_mean_size: "float"
 
 # Four-way human-label/classifier consensus scheme (see utils/labeling.py) --
 # thresholds are baked into add_class_consensus_label/add_type_consensus_label
