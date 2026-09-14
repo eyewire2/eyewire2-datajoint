@@ -5,6 +5,7 @@ from .ew2 import *
 from .gauss import *
 from .io import *
 from .load_cell_ids import *
+from .mesh_io import *
 from .morphopy import project_to_2d
 from .params import *
 from eyewire2_datajoint.paths import *
