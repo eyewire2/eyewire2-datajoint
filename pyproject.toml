@@ -29,7 +29,6 @@ dependencies = [
     "opentsne>=1.0.4",
     "polars>=1.41.2",
     "scikit-fda",
-    "neuron-hulls>=0.1.0",
 ]
 
 [project.optional-dependencies]
@@ -40,6 +39,7 @@ bulb-detection = ["bulb-detection"]
 # slower solver when it's absent. No Windows wheels (sdist only, needs
 # SuiteSparse), so it's excluded there rather than failing to build.
 scikit-sparse = ["scikit-sparse; sys_platform != 'win32'"]
+neuron-hulls = ["neuron-hulls"]
 
 [build-system]
 requires = ["setuptools>=61.0"]

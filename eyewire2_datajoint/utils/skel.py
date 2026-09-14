@@ -1,5 +1,9 @@
 import numpy as np
-from neuron_hulls import skeleton_coverage
+
+try:
+    from neuron_hulls import skeleton_coverage
+except ImportError:
+    skeleton_coverage = None
 from pywarper.warpers import segment_lengths
 from scipy.spatial import ConvexHull
 from skeliner import Skeleton

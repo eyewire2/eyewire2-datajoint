@@ -1,5 +1,9 @@
 from abc import abstractmethod
 
+try:
+    import neuron_hulls as nh
+except ImportError:
+    nh = None
 import datajoint as dj
 import numpy as np
 from matplotlib import pyplot as plt
@@ -8,6 +12,15 @@ from skeliner.plot import projection
 from eyewire2_datajoint.utils import load_skel
 from eyewire2_datajoint.utils.skel import compute_tight_hull_features
 from pywarper.warpers import hdr
+
+
+def _require_neuron_hulls():
+    if nh is None:
+        raise ImportError(
+            "neuron_hulls is required for this operation but is not installed. "
+            "It is an optional dependency; install it via "
+            "`pip install eyewire2-datajoint[neuron-hulls]`."
+        )
 
 
 class TightHullTemplate(dj.Computed):
@@ -63,6 +76,8 @@ class TightHullTemplate(dj.Computed):
             pass
 
     def make(self, key):
+        _require_neuron_hulls()
+
         z_edges = (self.tab_z_marginal_params & key).fetch1("z_edges")
         z_marginal = (self.tab_z_marginal & key).fetch1(self._z_marginal_col)
         swc_file, post_has_axon = (self.tab_skel_final & key).fetch1('swc_file', 'post_has_axon')
