@@ -1,8 +1,10 @@
 import numpy as np
 
 try:
+    import shapely
     from neuron_hulls import skeleton_coverage
 except ImportError:
+    shapely = None
     skeleton_coverage = None
 from pywarper.warpers import segment_lengths
 from scipy.spatial import ConvexHull
@@ -38,9 +40,9 @@ def compute_convex_hull_features(points):
 
 def compute_tight_hull_features(nodes, edges, radii, mask, **coverage_kwargs):
     """
-    Compute a "tight" hull for a subset of skeleton nodes: the area the
+    Compute "tight fit" features for a subset of skeleton nodes: the area the
     thickened skeleton itself covers (via `neuron_hulls.skeleton_coverage`),
-    rather than the convex hull of its points.
+    along with the holes left inside it and the convex hull around it.
 
     Parameters:
         nodes (np.ndarray): (N, 2) node xy positions for the whole skeleton
@@ -53,8 +55,11 @@ def compute_tight_hull_features(nodes, edges, radii, mask, **coverage_kwargs):
             simplify, max_vertices)
 
     Returns:
-        dict: hull_points, hull_area, hull_perimeter, hull_diameter -- same
-        shape as `compute_convex_hull_features`.
+        dict: fit_points, fit_area, fit_perimeter, fit_diameter (the
+        thickened-skeleton outline, excluding holes); hull_points, hull_area,
+        hull_perimeter, hull_diameter (the convex hull around the thickened
+        skeleton); hole_points, hole_area, n_holes (the holes left inside the
+        fit); fit_hull_ratio (fit_area / hull_area).
     """
     new_index = np.full(len(mask), -1, dtype=np.int64)
     new_index[mask] = np.arange(int(mask.sum()))
@@ -65,24 +70,52 @@ def compute_tight_hull_features(nodes, edges, radii, mask, **coverage_kwargs):
 
     polygon = coverage.polygon
     if polygon is None or polygon.is_empty:
+        empty_points = nodes[mask]
         return {
-            'hull_points': nodes[mask],
+            'fit_points': empty_points,
+            'fit_area': 0.0,
+            'fit_perimeter': 0.0,
+            'fit_diameter': 0.0,
+            'hull_points': empty_points,
             'hull_area': 0.0,
             'hull_perimeter': 0.0,
             'hull_diameter': 0.0,
+            'hole_points': [],
+            'hole_area': 0.0,
+            'n_holes': 0,
+            'fit_hull_ratio': 0.0,
         }
 
-    # A tight hull can come back as several disconnected parts (e.g. once the
+    # A tight fit can come back as several disconnected parts (e.g. once the
     # HDR z-window splits the arbor); area/perimeter still cover all of them,
-    # but only the largest part's ring is kept as `hull_points`, since the
+    # but only the largest part's ring is kept as `fit_points`, since the
     # schema stores a single outline (see e.g. `TightHullTemplate.plot1`).
-    largest = max(polygon.geoms, key=lambda part: part.area) if hasattr(polygon, "geoms") else polygon
+    parts = list(polygon.geoms) if hasattr(polygon, "geoms") else [polygon]
+    largest = max(parts, key=lambda part: part.area)
+
+    holes = [np.asarray(ring.coords[:-1]) for part in parts for ring in part.interiors]
+    hole_area = sum((shapely.Polygon(ring).area for part in parts for ring in part.interiors), 0.0)
+
+    # The convex hull of the thickened cell: unaffected by holes, since their
+    # points always lie inside the hull of the exterior rings.
+    convex_hull = polygon.convex_hull
+    hull_area = convex_hull.area
+
+    fit_area = coverage.area
 
     return {
-        'hull_points': np.asarray(largest.exterior.coords[:-1]),
-        'hull_area': coverage.area,
-        'hull_perimeter': polygon.length,
-        'hull_diameter': np.sqrt(4 * coverage.area / np.pi) if coverage.area > 1e-20 else 0.0,
+        'fit_points': np.asarray(largest.exterior.coords[:-1]),
+        'fit_area': fit_area,
+        'fit_perimeter': polygon.length,
+        'fit_diameter': np.sqrt(4 * fit_area / np.pi) if fit_area > 1e-20 else 0.0,
+        'hull_points': np.asarray(convex_hull.exterior.coords[:-1]),
+        'hull_area': hull_area,
+        'hull_perimeter': convex_hull.length,
+        'hull_diameter': np.sqrt(4 * hull_area / np.pi) if hull_area > 1e-20 else 0.0,
+        'hole_points': holes,
+        'hole_area': float(hole_area),
+        'n_holes': len(holes),
+        'fit_hull_ratio': fit_area / hull_area if hull_area > 1e-20 else 0.0,
     }
 
 
