@@ -29,6 +29,8 @@ class TightHullTemplate(dj.Computed):
     _zlim: tuple[float, float] | None = None
     _z_marginal_col: str = "polar_dens_z"
     _dz_per_hdr : float | None = 3  # Buffer around High-Density-Regions (HDRs) in um to include in the tight hull computation
+    _hdr_mass : float = 0.75  # Mass fraction to use for HDR computation
+    _only_deepest_hdr : bool = False  # if True, only keep the HDR with the lowest values (typically negative, i.e. deepest)
 
     # neuron_hulls.skeleton_coverage parameters -- see its docstring for details
     _reach: float = 5.0  # extra buffer beyond each neurite's own radius, in um
@@ -56,7 +58,7 @@ class TightHullTemplate(dj.Computed):
         hole_area : float32  # total area enclosed by holes inside the fit, in um^2
         n_holes : int  # number of holes inside the fit
         fit_hull_ratio : float32  # solidity of the thickened cell: fit_area / hull_area
-        hull_points : <blob>  # dict with 'fit', 'hull', and 'holes' point arrays
+        hull_points : <blob>  # dict with 'fit', 'hull', 'holes', and 'zbands' point arrays
         """
         return definition
 
@@ -98,10 +100,11 @@ class TightHullTemplate(dj.Computed):
         else:
             mask = skel.ntype == 2
 
+        zbands = None
         if self._dz_per_hdr is not None:
             # Compute high-density regions (HDRs) based on the z-marginal density and include a buffer around them
             z_centers = 0.5 * (z_edges[:-1] + z_edges[1:])
-            intervals = hdr(z_centers, z_marginal, mass=0.95)
+            intervals = hdr(z_centers, z_marginal, mass=self._hdr_mass)
             # add buffer around the HDRs, fuse regions that are close together, and clip to the z-limits
             intervals = sorted((lo - self._dz_per_hdr, hi + self._dz_per_hdr) for lo, hi in intervals)
 
@@ -111,6 +114,10 @@ class TightHullTemplate(dj.Computed):
                     fused[-1] = (fused[-1][0], max(fused[-1][1], hi))
                 else:
                     fused.append((lo, hi))
+
+            if self._only_deepest_hdr:
+                # keep only the HDR with the lowest values (typically negative, i.e. deepest)
+                fused = [min(fused, key=lambda iv: iv[0])]
 
             if self._zlim is not None:
                 zmin, zmax = self._zlim
@@ -125,6 +132,8 @@ class TightHullTemplate(dj.Computed):
             for lo, hi in fused:
                 in_hdr |= (node_z >= lo) & (node_z <= hi)
             mask &= in_hdr
+
+            zbands = fused
 
         hull_dict = compute_tight_hull_features(
             skel.nodes[:, :2], skel.edges, skel.r, mask,
@@ -153,6 +162,7 @@ class TightHullTemplate(dj.Computed):
                 fit=hull_dict['fit_points'].astype(np.float32),
                 hull=hull_dict['hull_points'].astype(np.float32),
                 holes=[hole.astype(np.float32) for hole in hull_dict['hole_points']],
+                zbands=np.asarray(zbands, dtype=np.float32) if zbands else np.zeros((0, 2), dtype=np.float32),
             ),
         )
 
@@ -169,9 +179,10 @@ class TightHullTemplate(dj.Computed):
         fit_points = hull_points['fit']
         convex_hull_points = hull_points['hull']
         hole_points = hull_points['holes']
+        zbands = hull_points.get('zbands')
         skel = load_skel(swc_file or skel_file)
 
-        fig, ax = plt.subplots(1, 1, figsize=(6, 6))
+        fig, (ax, ax_xz) = plt.subplots(1, 2, figsize=(12, 6))
         ax.plot(np.append(convex_hull_points[:, 0], convex_hull_points[0, 0]),
                 np.append(convex_hull_points[:, 1], convex_hull_points[0, 1]),
                 color='gray', ls='--', lw=1.5, alpha=0.8, zorder=-2, clip_on=False, label='convex hull')
@@ -181,14 +192,25 @@ class TightHullTemplate(dj.Computed):
         for i, hole in enumerate(hole_points):
             ax.fill(np.append(hole[:, 0], hole[0, 0]),
                     np.append(hole[:, 1], hole[0, 1]),
-                    facecolor='white', edgecolor='crimson', hatch='//', lw=1.2, zorder=0,
+                    facecolor='white', edgecolor='cyan', hatch='//', lw=1.2, zorder=0,
                     label='holes' if i == 0 else None)
         projection(ax=ax, skel=skel, plane='xy', draw_edges=True)
         all_x = np.concatenate([convex_hull_points[:, 0], fit_points[:, 0]])
         all_y = np.concatenate([convex_hull_points[:, 1], fit_points[:, 1]])
         ax.set_xlim(all_x.min() - 30, all_x.max() + 30)
         ax.set_ylim(all_y.min() - 30, all_y.max() + 30)
-        ax.set_title(f'Tight Hull\nKey: {key}')
+        
         ax.legend(loc='best', fontsize=8)
         ax.set_aspect('equal', 'box')
+
+        projection(ax=ax_xz, skel=skel, plane='xz', draw_edges=True)
+        if zbands is not None and len(zbands) > 0:
+            for i, (lo, hi) in enumerate(zbands):
+                ax_xz.axhspan(lo, hi, facecolor='orange', alpha=0.2, zorder=-3,
+                              label='z-band' if i == 0 else None)
+        ax_xz.legend(loc='best', fontsize=8)
+        ax_xz.set_aspect('equal', 'box')
+
+        fig.suptitle(f'Tight Hull\nKey: {key}', fontsize=8, y=1.1)
+
         plt.show()

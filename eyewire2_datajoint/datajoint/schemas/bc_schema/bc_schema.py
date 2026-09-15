@@ -211,3 +211,16 @@ class PercentilesZmarg(tables.PercentilesZTemplate):
     
     tab_z_limits = DensityPolarParams
     tab_z_dens = DensityPolarMarginals
+
+
+@bc_schema
+class TightHull(tables.TightHullTemplate):
+    _reach: float = 3
+    _zlim = CELL_ZLIM
+    _z_marginal_col: str = "polar_dens_z"
+    _only_deepest_hdr: bool = True
+    _hdr_mass: float = 0.5
+    _dz_per_hdr : float | None = 3
+    tab_z_marginal = DensityPolarMarginals
+    tab_z_marginal_params  = DensityPolarParams
+    tab_skel_final = SkelFinal

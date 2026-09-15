@@ -492,16 +492,16 @@ with warnings.catch_warnings():
 TightHull()
 
 # %%
+#TightHull().drop()
 
 # %%
-TightHull().delete()
+TightHull().populate("ds=2", (SkelFinal() & "n_nodes>50" & "n_nodes<200").proj(), max_calls=50, display_progress=True)
 
 # %%
-TightHull().populate("ds=2", (SkelFinal() & "n_nodes>1000").proj(), max_calls=100, display_progress=True)
 
 # %%
 for i in range(5):
-    TightHull().plot1()
+    (TightHull() & "hull_area > 0").plot1()
 
 # %% [markdown]
 # ## Stats

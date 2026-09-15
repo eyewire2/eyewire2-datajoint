@@ -217,7 +217,10 @@ SkelFinal()
 # # Features
 
 # %% [markdown]
-# ## Convex hull
+# ## Hull
+
+# %% [markdown]
+# ### Convex hull
 
 # %%
 with warnings.catch_warnings():
@@ -226,6 +229,26 @@ with warnings.catch_warnings():
 
 # %%
 ConvexHull().plot1()
+
+# %% [markdown]
+# ### Tight hull
+
+# %%
+TightHull().delete()
+
+# %%
+TightHull().populate("ds=2", max_calls=500, display_progress=True, processes=20)
+
+# %%
+plt.hist((TightHull() & "hull_diameter>0" & (CellClass & "label1='BC'")).to_arrays('fit_hull_ratio'), bins=51);
+
+# %%
+for i in range(20):
+    (TightHull() & "fit_hull_ratio<0.8 AND hull_diameter>0" & (CellClass & "label1='BC'")).plot1()
+
+# %%
+for i in range(20):
+    (TightHull() & "hull_area > 0").plot1()
 
 # %% [markdown]
 # ## Stats
