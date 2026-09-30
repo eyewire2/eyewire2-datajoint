@@ -518,7 +518,7 @@ populate_morphopy_stats()
 MorphoPyStatXYZ().populate("ds=2", processes=20, display_progress=True)
 
 # %%
-((SkelFinal & "n_nodes>1000").proj('skel_file') & (MorphoPyStatXYZ() & "z_tortuosity_median>1").proj()).plot1()
+((SkelFinal & "n_nodes>1000").proj('skel_file') & (MorphoPyStatXYZ() & "z_excess_path_median>0.5").proj()).plot1()
 
 # %%
 MorphoPyStatXYZ().plot()

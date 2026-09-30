@@ -132,17 +132,20 @@ def _branch_angles_xy_z(neurontree):
     return xy_angle, z_angle
 
 
-def _tortuosity_components_xy_z(neurontree):
-    """xy/z counterpart of the path_length / euclidean_dist ratio behind tortuosity.
+def _excess_path_xy_z(neurontree):
+    """xy/z decomposition of how much a segment's path deviates from a straight line.
 
     Mirrors ``NeuronTree.get_topological_minor()``'s walk from each tip back to
     the nearest branch point/root, but accumulates the xy and z contributions to
-    path_length separately, and normalizes both by the xy (in-plane) euclidean
-    distance rather than each by its own axis: ``xy_tortuosity`` is in-plane path
-    length per unit of in-plane displacement, and ``z_tortuosity`` is out-of-plane
-    (vertical) path length per unit of that same in-plane displacement - i.e. how
-    much a branch curves within the plane vs. orthogonal to it, for a given amount
-    of lateral travel.
+    path_length separately. For each segment, the excess of each over its
+    straight-line counterpart is normalized by the same 3D euclidean distance
+    the combined tortuosity uses:
+
+    - ``xy_excess_path = (xy_path_len - xy_dist) / dist``
+    - ``z_excess_path  = (z_path_len - |z_dist|) / dist``
+
+    Both are 0 for a straight segment regardless of its orientation, so they
+    measure in-plane vs. vertical wiggliness rather than segment elevation.
     """
     root = neurontree.get_root()
     other_points = set(np.unique(np.append(neurontree.get_branchpoints(), root)).tolist())
@@ -157,7 +160,7 @@ def _tortuosity_components_xy_z(neurontree):
     def _z_len(a, b):
         return float(abs(nodes_data[a]["pos"][2] - nodes_data[b]["pos"][2]))
 
-    xy_tortuosity, z_tortuosity = [], []
+    xy_excess_path, z_excess_path = [], []
     nodes = set(tips)
     while nodes:
         current_node = nodes.pop()
@@ -174,13 +177,13 @@ def _tortuosity_components_xy_z(neurontree):
             xy_path_len += _xy_len(cn, pred)
             z_path_len += _z_len(cn, pred)
 
-        xy_dist = _xy_len(current_node, pred)
-        if xy_dist > 0:
-            xy_tortuosity.append(xy_path_len / xy_dist)
-            z_tortuosity.append(z_path_len / xy_dist)
+        dist = float(np.linalg.norm(nodes_data[current_node]["pos"] - nodes_data[pred]["pos"]))
+        if dist > 0:
+            xy_excess_path.append((xy_path_len - _xy_len(current_node, pred)) / dist)
+            z_excess_path.append((z_path_len - _z_len(current_node, pred)) / dist)
 
         nodes.add(pred)
-    return xy_tortuosity, z_tortuosity
+    return xy_excess_path, z_excess_path
 
 
 def plot_df_hists(df, ncols: int = 5):
@@ -200,7 +203,7 @@ def _tiny_neurite_nodes(neurontree, max_len_um):
     """Return the set of node ids making up short terminal branches.
 
     A terminal branch is the run of nodes from a tip back to the nearest
-    branch point or root (same traversal as ``_tortuosity_components_xy_z``).
+    branch point or root (same traversal as ``_excess_path_xy_z``).
     Every such branch whose summed ``path_length`` is below ``max_len_um`` is
     included. This is a single pass: branch points exposed by trimming one
     tip are not re-evaluated against the threshold within the same call.
@@ -411,10 +414,11 @@ class MorphoPyStatTemplate(dj.Computed):
 
 
 class MorphoPyStatXYZTemplate(dj.Computed):
-    """Copy of ``MorphoPyStatTemplate`` with ``path_angle``, ``tortuosity`` and
-    ``branch_angle`` each split into an ``xy_`` component (within the xy-plane,
-    x and y not split further) and a ``z_`` component (change in elevation off
-    the xy-plane, resp. vertical excursion), instead of one combined 3D value.
+    """Copy of ``MorphoPyStatTemplate`` with ``path_angle`` and ``branch_angle``
+    each split into an ``xy_`` component (within the xy-plane, x and y not split
+    further) and a ``z_`` component (change in elevation off the xy-plane),
+    instead of one combined 3D value. ``tortuosity`` is replaced by
+    ``xy_excess_path``/``z_excess_path`` (see ``_excess_path_xy_z``).
     """
 
     database = ""
@@ -438,16 +442,16 @@ class MorphoPyStatXYZTemplate(dj.Computed):
             z_path_angle_std : float32
             z_path_angle_q5 : float32
             z_path_angle_q95 : float32
-            xy_tortuosity_median : float32
-            xy_tortuosity_mean : float32
-            xy_tortuosity_std : float32
-            xy_tortuosity_q5 : float32
-            xy_tortuosity_q95 : float32
-            z_tortuosity_median : float32
-            z_tortuosity_mean : float32
-            z_tortuosity_std : float32
-            z_tortuosity_q5 : float32
-            z_tortuosity_q95 : float32
+            xy_excess_path_median : float32
+            xy_excess_path_mean : float32
+            xy_excess_path_std : float32
+            xy_excess_path_q5 : float32
+            xy_excess_path_q95 : float32
+            z_excess_path_median : float32
+            z_excess_path_mean : float32
+            z_excess_path_std : float32
+            z_excess_path_q5 : float32
+            z_excess_path_q95 : float32
             xy_branch_angle_median : float32
             xy_branch_angle_mean : float32
             xy_branch_angle_std : float32
@@ -717,9 +721,10 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
     sensible dummy values so all non-nullable schema fields get filled.
 
     :param split_xy_z: if True, report ``path_angle``, ``branch_angle`` and
-        ``tortuosity`` as separate ``xy_`` (within the xy-plane) and ``z_``
-        (change in elevation off the xy-plane, resp. vertical excursion) fields
-        instead of one combined 3D field each.
+        as separate ``xy_`` (within the xy-plane) and ``z_`` (change in
+        elevation off the xy-plane) fields instead of one combined 3D field
+        each, and replace ``tortuosity`` by ``xy_excess_path``/``z_excess_path``
+        (see ``_excess_path_xy_z``).
     :param incl_extra: if False, skip the extent/tips/stems/branch_points/
         total_length/max_branch_order/segment-length/tree_asymmetry fields
         (only meaningful together with ``incl_no_radii=True``) - useful when a
@@ -731,12 +736,14 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
 
     # Per-statistic dummy values used when the underlying array is empty.
     # Chosen so downstream stats are not misleading: zero for counts/lengths,
-    # zero for angles/asymmetry, 1.0 for tortuosity (a straight segment),
+    # zero for angles/asymmetry, 1.0 for tortuosity and 0.0 for excess path
+    # (a straight segment),
     # 0.0 for radii.
     EMPTY_DUMMY = {
         "radius":       0.0,
         "path_angle":   0.0,
         "tortuosity":   1.0,
+        "excess_path":  0.0,
         "branch_angle": 0.0,
     }
 
@@ -808,10 +815,10 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
         if R is not None:
             if split_xy_z:
                 try:
-                    xy_tortuosity, z_tortuosity = _tortuosity_components_xy_z(neurontree)
+                    xy_excess_path, z_excess_path = _excess_path_xy_z(neurontree)
                 except (ValueError, IndexError) as e:
-                    print(f"[morphopy] tortuosity (xy/z) failed: {e}")
-                    xy_tortuosity, z_tortuosity = [], []
+                    print(f"[morphopy] excess_path (xy/z) failed: {e}")
+                    xy_excess_path, z_excess_path = [], []
 
                 try:
                     xy_branch_angles, z_branch_angles = _branch_angles_xy_z(R)
@@ -838,7 +845,7 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
                     branch_angles = []
         else:
             if split_xy_z:
-                xy_tortuosity, z_tortuosity = [], []
+                xy_excess_path, z_excess_path = [], []
                 xy_branch_angles, z_branch_angles = [], []
             else:
                 tortuosity = []
@@ -906,8 +913,8 @@ def compute_morphometric_statistics(neurontree=None, incl_no_radii=True, incl_ra
             if split_xy_z:
                 z[f"xy_path_angle_{stat}"]   = _get_stats(xy_path_angles,   stat, dummy=EMPTY_DUMMY["path_angle"])
                 z[f"z_path_angle_{stat}"]    = _get_stats(z_path_angles,    stat, dummy=EMPTY_DUMMY["path_angle"])
-                z[f"xy_tortuosity_{stat}"]   = _get_stats(xy_tortuosity,    stat, dummy=EMPTY_DUMMY["tortuosity"])
-                z[f"z_tortuosity_{stat}"]    = _get_stats(z_tortuosity,     stat, dummy=EMPTY_DUMMY["tortuosity"])
+                z[f"xy_excess_path_{stat}"]  = _get_stats(xy_excess_path,   stat, dummy=EMPTY_DUMMY["excess_path"])
+                z[f"z_excess_path_{stat}"]   = _get_stats(z_excess_path,    stat, dummy=EMPTY_DUMMY["excess_path"])
                 z[f"xy_branch_angle_{stat}"] = _get_stats(xy_branch_angles, stat, dummy=EMPTY_DUMMY["branch_angle"])
                 z[f"z_branch_angle_{stat}"]  = _get_stats(z_branch_angles,  stat, dummy=EMPTY_DUMMY["branch_angle"])
             else:

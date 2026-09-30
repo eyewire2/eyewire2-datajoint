@@ -1,8 +1,8 @@
-"""Tests for the xy_/z_ split of path_angle, branch_angle and tortuosity added
+"""Tests for the xy_/z_ split of path_angle, branch_angle and excess path added
 alongside the existing (unsplit) MorphoPyStatTemplate stats.
 
 Build tiny synthetic NeuronTrees by hand (no skeleton files / database needed)
-so the exact expected angles and tortuosity ratios can be derived and checked.
+so the exact expected angles and excess path ratios can be derived and checked.
 """
 import numpy as np
 import pandas as pd
@@ -13,7 +13,7 @@ from eyewire2_datajoint.datajoint.tables.morphopy_stats import (
     compute_morphometric_statistics,
     _path_angles_xy_z,
     _branch_angles_xy_z,
-    _tortuosity_components_xy_z,
+    _excess_path_xy_z,
 )
 
 
@@ -83,25 +83,24 @@ def test_branch_angles_xy_z_matches_hand_computed_values():
     assert z_angle[key] == pytest.approx(54.735610, abs=1e-4)
 
 
-def test_tortuosity_components_xy_z_matches_hand_computed_values():
+def test_excess_path_xy_z_matches_hand_computed_values():
     tree = branching_tree()
-    xy_tort, z_tort = _tortuosity_components_xy_z(tree)
+    xy_excess, z_excess = _excess_path_xy_z(tree)
 
-    # Both xy_tortuosity and z_tortuosity are normalized by the same in-plane
-    # (xy) euclidean distance, so a segment only contributes when it has some
-    # lateral displacement.
+    # Both components are (path length - straight-line length) along their axis,
+    # normalized by the same 3D euclidean distance, so a straight segment gives 0
+    # for both regardless of its orientation.
     #
-    # Merged edge 1->4 (via 2,3): xy straight-line distance between node 1 and 4
-    # is 0 (both sit on the z-axis) even though the path wiggles in xy, so this
-    # segment is undefined/excluded for both components.
+    # Merged edge 1->4 (via 2,3): 3D distance = 10. xy path = 0 + 2 + 2 = 4 with
+    # xy_dist = 0 -> xy_excess = 4 / 10 = 0.4. z path = 5 + 3 + 2 = 10 with
+    # |z_dist| = 10 (monotonic in z) -> z_excess = 0.
     #
-    # Edge 4->5: straight single hop, xy_dist = sqrt(50). xy_tortuosity = 1.0.
-    # z displacement is 0 (both at z=10) -> z_tortuosity = 0 / sqrt(50) = 0.0.
+    # Edge 4->5: straight single hop in the plane -> both 0.
     #
-    # Edge 4->6: straight single hop, xy_dist = sqrt(50). xy_tortuosity = 1.0.
-    # z path length is 10 -> z_tortuosity = 10 / sqrt(50) = sqrt(2).
-    assert sorted(xy_tort) == pytest.approx(sorted([1.0, 1.0]))
-    assert sorted(z_tort) == pytest.approx(sorted([0.0, np.sqrt(2)]))
+    # Edge 4->6: straight single hop with xy + z motion -> both 0 (the old
+    # xy-normalized z_tortuosity would have given sqrt(2) purely from elevation).
+    assert sorted(xy_excess) == pytest.approx(sorted([0.4, 0.0, 0.0]))
+    assert sorted(z_excess) == pytest.approx([0.0, 0.0, 0.0])
 
 
 def test_compute_morphometric_statistics_plain_unaffected_by_split_flag():
@@ -114,7 +113,7 @@ def test_compute_morphometric_statistics_plain_unaffected_by_split_flag():
     assert "tortuosity_median" in df.columns
     assert "branch_angle_median" in df.columns
     assert "xy_path_angle_median" not in df.columns
-    assert "z_tortuosity_median" not in df.columns
+    assert "z_excess_path_median" not in df.columns
 
     assert df["branch_angle_median"].iloc[0] == pytest.approx(90.0)
     assert df["tortuosity_median"].iloc[0] == pytest.approx(1.0)
@@ -124,12 +123,16 @@ def test_compute_morphometric_statistics_split_has_expected_columns_only():
     tree = branching_tree()
     df = compute_morphometric_statistics(neurontree=tree, incl_no_radii=True, incl_radii=True, split_xy_z=True)
 
-    for base in ["path_angle", "tortuosity", "branch_angle"]:
+    for base in ["path_angle", "branch_angle"]:
         for stat in ["median", "mean", "std", "q5", "q95"]:
             assert f"xy_{base}_{stat}" in df.columns
             assert f"z_{base}_{stat}" in df.columns
             # combined (unsplit) field must not be present
             assert f"{base}_{stat}" not in df.columns
+    for stat in ["median", "mean", "std", "q5", "q95"]:
+        assert f"xy_excess_path_{stat}" in df.columns
+        assert f"z_excess_path_{stat}" in df.columns
+        assert f"tortuosity_{stat}" not in df.columns
 
     # mean_soma_exit_angle is a genuinely nullable field (needs >=2 stems off the
     # soma to be defined); branching_tree() has a single stem, so it is NaN here.
