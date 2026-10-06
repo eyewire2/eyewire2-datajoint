@@ -113,8 +113,8 @@ def populate_spreadsheets():
 
 def populate_mesh():
     # Convert any legacy .obj/.obj.gz meshes to .npz
-    Mesh().convert_existing(ds=1, verbose=True, n_workers=20)
-    Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
+    #Mesh().convert_existing(ds=1, verbose=True, n_workers=20)
+    #Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
 
     # Add already downloaded meshes
     Mesh().populate(make_kwargs=dict(verbose=False, download_missing=False), processes=30, display_progress=True)
@@ -239,6 +239,9 @@ def populate_convex_hull():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         ConvexHull().populate(processes=20, display_progress=True, suppress_errors=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        ConvexHullONOFF().populate(processes=20, display_progress=True, suppress_errors=True)
 
 
 def populate_morphopy_stats():

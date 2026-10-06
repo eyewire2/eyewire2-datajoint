@@ -12,12 +12,13 @@ dataset:
 joins:
   json_annots: true
   morph_stats: true
-  morph_stats_cal: false
+  morph_stats_cal: true
   morph_stats_pruned: true
   morph_stats_xyz: true
   axon_stats: true
   convex_hull: true
   convex_hull_ipl: true
+  convex_hull_onoff: true
   sholl: true
   hits_edge: true
   layer_name : true

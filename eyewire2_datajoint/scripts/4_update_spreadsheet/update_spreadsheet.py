@@ -22,8 +22,10 @@ Pipeline (each numbered step can be skipped -- see "Skipping steps" below):
        without a resolved supervoxel keep their original Latest SegID/NucID value. Reads
        Step 3's "NEW Nuc/Soma SupervoxID" columns when available, otherwise falls back to
        the raw Nuc/Soma SupervoxID columns (e.g. when Step 3 is skipped).
-    5. Update the "NEW Cell Type/Class (machine)" classifier prediction columns from the
-       latest CellType/CellClass classifier run. `clear_missing_predictions` controls
+    5. Update the "NEW Cell Type/Class (machine)" and "NEW Mesh Status (machine)" classifier
+       prediction columns from the latest CellType/CellClass/MeshStatus classifier run
+       (Mesh Status only for sheets that have that column; skippable via
+       --skip-mesh-status-classifier / update.skip_mesh_status_classifier). `clear_missing_predictions` controls
        what happens to cells with no current prediction: leave the existing value in
        place (default) or blank it out. The CellType and CellClass classifiers can each
        be skipped independently of one another (and of the rest of Step 5) via
@@ -319,31 +321,41 @@ def fill_layer_name_weights(df_main, row_cell, LayerNameZmarg, polar_dens_id, ds
     return df_main
 
 
-def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier, use_celltype=True, use_cellclass=True):
+def _latest_classifier_id(ClassifierTable):
+    ids, names = ClassifierTable().to_arrays('classifier_id', 'classifier_name')
+    return int(ids[np.argsort(names)[-1]])
+
+
+def get_latest_classifier_ids(CellTypeClassifier, CellClassClassifier, MeshStatusClassifier,
+                              use_celltype=True, use_cellclass=True, use_mesh_status=True):
     """Look up the latest (alphabetically-last classifier_name) classifier_id for each
-    classifier table. `use_celltype`/`use_cellclass` (set False to skip a classifier
-    entirely, e.g. glia have no CellType classifier run) skip that table's lookup and
-    return None for its id instead -- see update_classifier_predictions."""
-    type_classifier_id = None
-    if use_celltype:
-        type_ids, type_names = CellTypeClassifier().to_arrays('classifier_id', 'classifier_name')
-        type_classifier_id = int(type_ids[np.argsort(type_names)[-1]])
+    classifier table. `use_celltype`/`use_cellclass`/`use_mesh_status` (set False to skip
+    a classifier entirely, e.g. glia have no CellType classifier run) skip that table's
+    lookup and return None for its id instead -- see update_classifier_predictions."""
+    type_classifier_id = _latest_classifier_id(CellTypeClassifier) if use_celltype else None
+    class_classifier_id = _latest_classifier_id(CellClassClassifier) if use_cellclass else None
+    mesh_classifier_id = None
+    if use_mesh_status:
+        # MeshStatusClassifier is newer than the other classifiers -- tolerate it not
+        # being declared/run yet instead of failing the whole update.
+        if not MeshStatusClassifier().is_declared or len(MeshStatusClassifier()) == 0:
+            logger.warning("MeshStatusClassifier is missing or empty -- skipping Mesh Status predictions")
+        else:
+            mesh_classifier_id = _latest_classifier_id(MeshStatusClassifier)
 
-    class_classifier_id = None
-    if use_cellclass:
-        class_ids, class_names = CellClassClassifier().to_arrays('classifier_id', 'classifier_name')
-        class_classifier_id = int(class_ids[np.argsort(class_names)[-1]])
-
-    logger.info(f"Using classifiers: type={type_classifier_id}, class={class_classifier_id}")
-    return type_classifier_id, class_classifier_id
+    logger.info(f"Using classifiers: type={type_classifier_id}, class={class_classifier_id}, "
+                f"mesh_status={mesh_classifier_id}")
+    return type_classifier_id, class_classifier_id, mesh_classifier_id
 
 
-def update_classifier_predictions(df_main, row_cell, CellType, CellClass,
-                                   type_classifier_id, class_classifier_id, clear_missing=False):
+def update_classifier_predictions(df_main, row_cell, CellType, CellClass, MeshStatus,
+                                   type_classifier_id, class_classifier_id, mesh_classifier_id,
+                                   clear_missing=False):
     """Step 5: update the machine-prediction columns from the latest classifier run.
-    Pass `type_classifier_id`/`class_classifier_id` as None (see get_latest_classifier_ids)
-    to skip that classifier entirely -- its "NEW ..." columns are then simply not created,
-    same as any other skipped update.
+    Pass `type_classifier_id`/`class_classifier_id`/`mesh_classifier_id` as None (see
+    get_latest_classifier_ids) to skip that classifier entirely -- its "NEW ..." columns
+    are then simply not created, same as any other skipped update. The MeshStatus
+    prediction is also skipped for sheets without a "Mesh Status (machine)" column.
 
     Returns (df_main, touched) -- `touched` maps each prediction column's base name (e.g.
     "Cell Type (machine)") to the list of row labels actually written into its NEW column.
@@ -387,6 +399,19 @@ def update_classifier_predictions(df_main, row_cell, CellType, CellClass,
     else:
         logger.info("Cell Class classifier skipped")
 
+    if mesh_classifier_id is None:
+        logger.info("Mesh Status classifier skipped")
+    elif 'Mesh Status (machine)' not in df_main.columns:
+        logger.info("Mesh Status classifier skipped -- sheet has no 'Mesh Status (machine)' column")
+    else:
+        df_mesh = (MeshStatus() & dict(classifier_id=mesh_classifier_id)).to_pandas().reset_index().set_index('cell')
+        df_mesh.index = df_mesh.index.astype(str)
+        df_mesh = df_mesh[~df_mesh.index.duplicated(keep='first')]
+
+        n, touched['Mesh Status (machine)'] = spsh_utils.sync_column_from_lookup(
+            df_main, row_to_cell_str, df_mesh['label1'], 'NEW Mesh Status (machine)', clear_missing=clear_missing)
+        logger.info(f"Mesh Status: wrote {n} rows")
+
     return df_main, touched
 
 
@@ -411,6 +436,7 @@ SPARSE_NEW_TO_BASE = {
     'NEW Confidence Cell Type (machine)': 'Confidence Cell Type (machine)',
     'NEW Cell Class (machine)': 'Cell Class (machine)',
     'NEW Confidence Cell Class (machine)': 'Confidence Cell Class (machine)',
+    'NEW Mesh Status (machine)': 'Mesh Status (machine)',
 }
 CHANGED_COLUMNS = ('CHANGED Nuc Coords', 'CHANGED Soma Coords')
 
@@ -477,7 +503,7 @@ STEPS = (1, 2, 3, 4, 5, 6)
 
 
 def main(config_path, clear_missing_predictions=None, inplace=None, skip=None, only=None,
-         skip_celltype_classifier=None, skip_cellclass_classifier=None,
+         skip_celltype_classifier=None, skip_cellclass_classifier=None, skip_mesh_status_classifier=None,
          verbose=False, log_file=None):
     setup_logging(verbose=verbose, log_file=log_file)
     cfg = load_config(config_path)
@@ -503,6 +529,8 @@ def main(config_path, clear_missing_predictions=None, inplace=None, skip=None, o
         skip_celltype_classifier = update_cfg.get('skip_celltype_classifier', False)
     if skip_cellclass_classifier is None:
         skip_cellclass_classifier = update_cfg.get('skip_cellclass_classifier', False)
+    if skip_mesh_status_classifier is None:
+        skip_mesh_status_classifier = update_cfg.get('skip_mesh_status_classifier', False)
 
     if only is not None:
         steps_to_run = set(only)
@@ -545,11 +573,13 @@ def main(config_path, clear_missing_predictions=None, inplace=None, skip=None, o
 
     classifier_touched = {}
     if 5 in steps_to_run:
-        type_classifier_id, class_classifier_id = get_latest_classifier_ids(
-            tabs.CellTypeClassifier, tabs.CellClassClassifier,
-            use_celltype=not skip_celltype_classifier, use_cellclass=not skip_cellclass_classifier)
+        type_classifier_id, class_classifier_id, mesh_classifier_id = get_latest_classifier_ids(
+            tabs.CellTypeClassifier, tabs.CellClassClassifier, tabs.MeshStatusClassifier,
+            use_celltype=not skip_celltype_classifier, use_cellclass=not skip_cellclass_classifier,
+            use_mesh_status=not skip_mesh_status_classifier)
         df_main, classifier_touched = update_classifier_predictions(
-            df_main, row_cell, tabs.CellType, tabs.CellClass, type_classifier_id, class_classifier_id,
+            df_main, row_cell, tabs.CellType, tabs.CellClass, tabs.MeshStatus,
+            type_classifier_id, class_classifier_id, mesh_classifier_id,
             clear_missing=clear_missing_predictions)
 
     layer_name_cfg = cfg.get('layer_name')
@@ -610,6 +640,11 @@ if __name__ == '__main__':
              'Overrides the config file\'s update.skip_cellclass_classifier when passed.',
     )
     parser.add_argument(
+        '--skip-mesh-status-classifier', action='store_true', default=None,
+        help='Skip the MeshStatus (Fragment) classifier within Step 5. Overrides the config file\'s '
+             'update.skip_mesh_status_classifier when passed.',
+    )
+    parser.add_argument(
         '--inplace', action='store_true', default=None,
         help='Overwrite existing columns (e.g. "Latest SegID", "Soma Coords") directly instead of '
              'creating separate "NEW ..." columns; "CHANGED ..." tracking columns are not created '
@@ -632,4 +667,5 @@ if __name__ == '__main__':
          skip=args.skip, only=args.only,
          skip_celltype_classifier=args.skip_celltype_classifier,
          skip_cellclass_classifier=args.skip_cellclass_classifier,
+         skip_mesh_status_classifier=args.skip_mesh_status_classifier,
          verbose=args.verbose, log_file=args.log_file)

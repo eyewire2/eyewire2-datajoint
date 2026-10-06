@@ -46,6 +46,7 @@ LAYER_NAME_KEYS = [
                    
 
 HULL_KEYS = ['hull_perimeter', 'hull_area', 'hull_diameter', 'hull_points']
+ONOFF_HULL_KEYS = [f'{layer}_{k}' for layer in ('on', 'off') for k in HULL_KEYS]
 
 AXON_KEYS = [
     'branch_points', 'total_length',
@@ -227,6 +228,12 @@ def build_dataframe(tabs, cfg, verbose=True):
         q = _get_table(tabs, 'convex_hull', 'ConvexHull').proj(
             **{k: k for k in HULL_KEYS}) & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="ConvexHull")
+
+    if joins.get('convex_hull_onoff'):
+        logger.debug("Left-joining ConvexHullONOFF")
+        q = _get_table(tabs, 'convex_hull_onoff', 'ConvexHullONOFF').proj(
+            *ONOFF_HULL_KEYS) & f"ds={ds}"
+        df = left_join(df, q, index_names, base_cols, label="ConvexHullONOFF")
 
     if joins.get('sholl'):
         logger.debug("Left-joining MorphoPySholl")

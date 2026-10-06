@@ -109,6 +109,18 @@ class CellClass(tables.LabelsTemplate):
     tab_cellclass = SpreadsheetCell
 
 
+@bc_schema
+class MeshStatusClassifier(tables.ClassifierTemplate):
+    pass
+
+
+@bc_schema
+class MeshStatus(tables.LabelsTemplate):
+    tab_classifier = MeshStatusClassifier
+    tab_cell = Cell
+    tab_cellclass = SpreadsheetCell
+
+
 ##########################################################################
 # Skeletons
 ##########################################################################

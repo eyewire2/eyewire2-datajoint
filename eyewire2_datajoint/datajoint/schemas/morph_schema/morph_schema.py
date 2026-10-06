@@ -115,6 +115,20 @@ class CellClass(tables.LabelsTemplate):
     tab_cellclass = SpreadsheetCell
 
 
+# Mesh-status (Fragment vs. OK) predictions -- kept separate from CellClass since a
+# cell can be both a Fragment and e.g. an RGC.
+@morph_schema
+class MeshStatusClassifier(tables.ClassifierTemplate):
+    pass
+
+
+@morph_schema
+class MeshStatus(tables.LabelsTemplate):
+    tab_classifier = MeshStatusClassifier
+    tab_cell = Cell
+    tab_cellclass = SpreadsheetCell
+
+
 # Reference-dataset celltype classifiers: trained on a historical, exhaustively
 # labeled dataset (ew1 = ds1, e2006 = ds3) and used to predict celltype for ds=2
 # (ew2) cells. Kept separate from CellTypeClassifier/CellType (which trains on
@@ -247,6 +261,13 @@ class ConvexHull(tables.ConvexHullTemplate):
 class ConvexHullIPL(tables.ConvexHullTemplate):
     _zlim = CELL_IPL_ZLIM
     tab_skel_final = SkelFinal
+
+
+@morph_schema
+class ConvexHullONOFF(tables.ConvexHullONOFFTemplate):
+    tab_skel_final = SkelFinal
+    _zlim_on = (-12, 5)
+    _zlim_off = (5, 22)
 
 
 @morph_schema

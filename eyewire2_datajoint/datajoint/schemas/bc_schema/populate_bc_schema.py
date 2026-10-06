@@ -111,8 +111,7 @@ def populate_spreadsheets():
 
 def populate_mesh():
     # Convert any legacy .obj/.obj.gz meshes to .npz
-    Mesh().convert_existing(ds=1, verbose=True, n_workers=20)
-    Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
+    #Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
 
     # Add already downloaded meshes
     Mesh().populate(make_kwargs=dict(verbose=False, download_missing=False), processes=30, display_progress=True)

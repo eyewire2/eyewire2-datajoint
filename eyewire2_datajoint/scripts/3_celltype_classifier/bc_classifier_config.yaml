@@ -13,7 +13,6 @@ input:
 # (empty in the original notebook — no corrections logged yet for this stage)
 mislabel_overrides:
   AC: []
-  Fragment: []
 
 filters:
   cellclasses: ["BC"]

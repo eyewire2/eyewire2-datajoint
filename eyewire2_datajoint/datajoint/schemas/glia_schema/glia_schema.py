@@ -62,6 +62,18 @@ class CellClass(tables.LabelsTemplate):
     tab_cellclass = SpreadsheetCell
 
 
+@glia_schema
+class MeshStatusClassifier(tables.ClassifierTemplate):
+    pass
+
+
+@glia_schema
+class MeshStatus(tables.LabelsTemplate):
+    tab_classifier = MeshStatusClassifier
+    tab_cell = Cell
+    tab_cellclass = SpreadsheetCell
+
+
 ##########################################################################
 # Skeletons
 ##########################################################################

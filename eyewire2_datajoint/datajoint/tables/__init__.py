@@ -3,7 +3,7 @@ from .dataset import DatasetTemplate
 from .augmentation import AugmentParamsTemplate, AugmentSeedTemplate, AugmentSkelTemplate
 from .cell import CellTemplate
 from .classifier import ClassifierTemplate, LabelsTemplate
-from .convex_hull import ConvexHullTemplate
+from .convex_hull import ConvexHullTemplate, ConvexHullONOFFTemplate
 from .tight_hull import TightHullTemplate
 from .density_polar import DensityPolarParamsTemplate, DensityPolarTemplate, DensityPolarMarginalsTemplate
 from .density_xy import DensityXYParamsTemplate, DensityXYTemplate

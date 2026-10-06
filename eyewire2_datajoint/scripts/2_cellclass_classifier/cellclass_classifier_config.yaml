@@ -1,4 +1,5 @@
-# Config for cellclass_classifier.py — trains BC/AC/RGC/HC/.../Fragment classifier.
+# Config for cellclass_classifier.py — trains a BC/AC/RGC/HC/... cellclass classifier and a
+# separate Fragment-vs-OK mesh-status classifier.
 
 input:
   # `dir` keys resolve to `<data.root>/<dir>` (data.root comes from the project's
@@ -17,6 +18,10 @@ mislabel_overrides:
     - 720575940562117815
     - 720575940575879598
     - 720575940559989128
+
+# Cells whose mesh is obviously a fragment — manual corrections of the spreadsheet's
+# "Mesh Status" column (formerly cellclass "Fragment" overrides).
+mesh_status_overrides:
   Fragment:
     - 720575940545808389
     - 720575940551582463
@@ -100,7 +105,10 @@ filters:
   bc_hull_shape_idx_thresh: 0.2
   bc_height_min: 10
   valid_statuses: ["ok", "Complete", "Complete (cut off)", "Unknown"]
-  valid_classes: ["BC", "AC", "RGC", "HC", "Nucleus", "Vascular", "Glia", "Fragment"]
+  valid_classes: ["BC", "AC", "RGC", "HC", "Nucleus", "Vascular", "Glia"]
+  # Cells with these (human) "Mesh Status" labels are excluded from training the
+  # cellclass and celltype classifiers (they still get predictions).
+  train_exclude_mesh_status: ["Fragment", "Broken", "Incomplete"]
   invalid_types: ["other", "unknown", "new-other", "on-off - subtype unknown", "motion sensor"]
 
 features:
@@ -181,6 +189,27 @@ classifier:
   test_size: 0.2
   val_size: 0.2
   other_threshold: 0.0
+  ultra_rare_min_count: 3
+
+# Binary Fragment-vs-OK classifier on the same features, trained on the human
+# "Mesh Status" labels listed in train_labels.
+fragment_classifier:
+  target_col: mesh_status
+  train_labels: ["OK", "Fragment"]
+  fragment_threshold: 0.5
+  # Only predict for main-spreadsheet cells (the only ones with human Mesh Status labels);
+  # bc/glia cells are out of distribution for this model.
+  predict_all_cells_only: true
+  apply_augmentation: false
+  balance_rare_classes: false
+  augment_ratio: 0.5
+  noise_level: 0.1
+  class_weight: balanced
+  random_state: 100
+  max_depth: 8
+  calibrate: true
+  test_size: 0.2
+  val_size: 0.2
 
 output:
   dir: all_neurons
@@ -194,6 +223,8 @@ db_write:
       schema_name: ageuler_eyewire_ii_morph_v2
     classifier_table: CellClassClassifier
     label_table: CellClass
+    mesh_status_classifier_table: MeshStatusClassifier
+    mesh_status_label_table: MeshStatus
     classifier_name_prefix: MP
     valid_cellclass: false
     ds: 2
@@ -202,6 +233,8 @@ db_write:
       schema_name: ageuler_eyewire_ii_bc_v2
     classifier_table: CellClassClassifier
     label_table: CellClass
+    mesh_status_classifier_table: MeshStatusClassifier
+    mesh_status_label_table: MeshStatus
     classifier_name_prefix: MP
     valid_cellclass: false
     ds: 2
@@ -210,6 +243,8 @@ db_write:
       schema_name: ageuler_eyewire_ii_glia_v2
     classifier_table: CellClassClassifier
     label_table: CellClass
+    mesh_status_classifier_table: MeshStatusClassifier
+    mesh_status_label_table: MeshStatus
     classifier_name_prefix: MP
     valid_cellclass: false
     ds: 2

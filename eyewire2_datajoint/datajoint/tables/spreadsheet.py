@@ -259,6 +259,8 @@ class SpreadsheetRowTemplate(dj.Computed):
         ais = NULL : enum('Annotated', 'No Axon', 'AC', 'N/A')  # Whether the axon initial segment was annotated
         cellclass = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Vascular', 'Other')
         cellclass_alt = NULL: enum('RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Vascular', 'Other')
+        mesh_status = NULL: enum('OK', 'Incomplete', 'Broken', 'Fragment')  # Human mesh-quality label
+        mesh_status_alt = NULL: enum('OK', 'Incomplete', 'Broken', 'Fragment')  # Machine mesh-quality label
         celltype = NULL: varchar(63)  # Raw label from the spreadsheet
         celltype_conf = NULL: varchar(8)  # Confidence in the celltype label
         ew2type = NULL: varchar(31)  # Raw label from the spreadsheet
@@ -507,6 +509,8 @@ class SpreadsheetRowTemplate(dj.Computed):
             ('ais',           'ais_col',           {'Annotated', 'No Axon', 'AC', 'N/A'}),
             ('cellclass',     'cellclass_col',     {'RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Vascular', 'Other'}),
             ('cellclass_alt', 'cellclass_alt_col', {'RGC', 'AC', 'BC', 'HC', 'Glia', 'Nucleus', 'Fragment', 'Vascular', 'Other'}),
+            ('mesh_status',     'mesh_status_col',     {'OK', 'Incomplete', 'Broken', 'Fragment'}),
+            ('mesh_status_alt', 'mesh_status_alt_col', {'OK', 'Incomplete', 'Broken', 'Fragment'}),
         ]
 
         for db_col, col_key, allowed_values in enum_fields:

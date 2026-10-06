@@ -51,6 +51,9 @@ diagram
 # %% [markdown]
 # # Datasets
 
+# %% [markdown]
+# # Datasets
+
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_dataset
 
@@ -60,14 +63,8 @@ Dataset()
 # %% [markdown]
 # # Spreadsheets and Cell Lists
 
-# %%
-Spreadsheet()
-
 # %% [markdown]
 # ## EW2 (ds=2): main CSV spreadsheet
-
-# %%
-MAIN_COL_DICT
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import MAIN_COL_DICT
@@ -87,13 +84,13 @@ files = [f for f in sorted(os.listdir(EW2_MAIN_DIR)) if f.startswith("Eyewire II
 latest_spsh = files[-1]
 print(latest_spsh)
 
-Spreadsheet().sync_csv(ds=2, spsh_id=1, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
+Spreadsheet().sync_csv(ds=2, spsh_id=1, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh), col_dict=MAIN_COL_DICT,
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
 
 # %%
 cell_ids = set(Cell.to_arrays('cell')) 
 spsh_ids = set(SpreadsheetCell.to_arrays('cell'))
-print(f"{len(cell_ids)=} vs. {len(spsh_ids)=}")
+#print(f"{len(cell_ids)=} vs. {len(spsh_ids)=}")
 print(f"diff={cell_ids - spsh_ids}")
 
 # %%
@@ -209,17 +206,20 @@ Spreadsheet().sync_csv(ds=3, spsh_id=1, csv_path=spsh_file, col_dict=COL_DICT,
 restriction = "ds=2"
 JsonState().populate(restriction, processes=5, make_kwargs=dict(exists='accept'),
                      display_progress=True, suppress_errors=True)
-JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
+JsonAnnots().populate(restriction, processes=30, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
 # # Lineages
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_supervoxel_lineages
 
-populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-08-07")
+populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-09-29")
 
 # %%
 #SupervoxelLineage().export_csv()
+
+# %%
+print('done')
 
 # %% [markdown]
 # # Mesh download
@@ -228,7 +228,10 @@ populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-08-07")
 Mesh().convert_existing(ds=1, verbose=True, n_workers=20)
 
 # %%
-Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
+all([f.full_path.endswith('.npz') for f in (Mesh & "ds=1").fetch('mesh_file')])
+
+# %%
+#Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
 
 # %%
 check_corrupted = True
@@ -241,10 +244,13 @@ Mesh().populate(dict(ds=3), make_kwargs=dict(verbose=False, download_missing=Tru
 
 # %%
 # Add already downloaded meshes
-Mesh().populate(make_kwargs=dict(verbose=False, download_missing=False), processes=30, display_progress=True)
+Mesh().populate("ds=2", make_kwargs=dict(verbose=False, download_missing=False), processes=30, display_progress=True)
 
 # %%
-len(Cell() - Mesh())
+len((Cell & "ds=2").proj() - Mesh().proj())
+
+# %%
+#((Cell & "ds=2").proj() - Mesh().proj()).to_arrays('cell')
 
 # %%
 # Download new meshes
@@ -252,7 +258,12 @@ Mesh().download_batches(verbose=True, batch_size=10)
 
 # %%
 # Download new meshes
-Mesh().populate(make_kwargs=dict(verbose=False, download_missing=True), processes=1, display_progress=True, suppress_errors=False)
+Mesh().populate("ds=2", make_kwargs=dict(verbose=False, download_missing=True), processes=1, display_progress=True, suppress_errors=False)
+
+# %%
+mesh_all_cells = (Mesh() & "ds=2").to_arrays('cell')
+
+np.save('../../mesh_all_cells', mesh_all_cells)
 
 # %% [markdown]
 # ## Mesh preprocessing
@@ -297,6 +308,9 @@ SkelParams()
 (Skel() & "n_nodes>5000 AND ds=2").plot1();
 
 # %%
+Skel & "cell=10005"
+
+# %%
 for ds in [3, 2, 1]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     Skel().populate(
@@ -304,6 +318,12 @@ for ds in [3, 2, 1]:
         display_progress=True, suppress_errors=True,
         make_kwargs=dict(exists='accept', verbose=False, expect_soma=(ds==2)),
         processes=5)
+
+# %%
+#[f for f in [f.full_path for f in Mesh().to_arrays('mesh_file')] if f.endswith('.npz')]
+
+# %%
+(Skel & "cell=720575940538815667").plot1();
 
 # %%
 for ds in [3]:
@@ -471,9 +491,6 @@ BulbProfile()
 # ### Convex hull
 
 # %%
-SkelFinal()
-
-# %%
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", RuntimeWarning)
     ConvexHullIPL().populate(processes=20, display_progress=True, suppress_errors=True)
@@ -486,10 +503,24 @@ with warnings.catch_warnings():
 (ConvexHull() & "ds=3").plot1()
 
 # %% [markdown]
+# ### ON OFF hull
+
+# %%
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", RuntimeWarning)
+    ConvexHullONOFF().populate(processes=20, display_progress=True, suppress_errors=True)
+
+# %%
+ConvexHullONOFF()
+
+# %%
+(ConvexHullONOFF()).plot1()
+
+# %% [markdown]
 # ### Tight Hull
 
 # %%
-TightHull()
+len(TightHull())
 
 # %%
 #TightHull().drop()
@@ -498,9 +529,7 @@ TightHull()
 TightHull().populate("ds=2", (SkelFinal() & "n_nodes>50" & "n_nodes<200").proj(), max_calls=50, display_progress=True)
 
 # %%
-
-# %%
-for i in range(5):
+for i in range(2):
     (TightHull() & "hull_area > 0").plot1()
 
 # %% [markdown]
@@ -515,22 +544,28 @@ populate_morphopy_stats()
 (MorphoPyStat() & "ds=3").plot1()
 
 # %%
-MorphoPyStatXYZ().populate("ds=2", processes=20, display_progress=True)
+MorphoPyStatXYZ().populate("ds=2", processes=20, display_progress=True, max_calls=2000)
 
 # %%
 ((SkelFinal & "n_nodes>1000").proj('skel_file') & (MorphoPyStatXYZ() & "z_excess_path_median>0.5").proj()).plot1()
 
 # %%
-MorphoPyStatXYZ().plot()
+MorphoPyStatXYZ()
 
 # %%
 MorphoPyStat().plot()
 
 # %%
-MorphoPyStatXYZ().plot()
+(MorphoPyStatXYZ() & "ds=2").plot1()
 
 # %%
-(MorphoPyStatXYZ() & "ds=2").plot1()
+(MorphoPyStatXYZ() & "ds=2").plot()
+
+# %%
+(MorphoPyStatXYZ() & "ds=2 AND xy_path_angle_std<10").plot1()
+
+# %%
+(MorphoPyStatXYZ() & "ds=2 AND xy_path_angle_std>30").plot1()
 
 # %%
 MorphoPyStatCalibratedRadii().populate(processes=20, display_progress=True)
@@ -601,365 +636,11 @@ HitsEdge()
 # # Test
 
 # %%
-"""Pretty concave hulls by optimising perimeter efficiency.
+missing_2p_cells = [720575940572873585, 720575940562681623, 720575940568024948, 720575940569766977, 720575940573652984, 720575940582250542, 720575940547915976, 720575940553403093, 720575940559177956, 720575940566494116, 720575940557467881, 720575940573291199, 720575940566641653, 720575940572857888, 720575940559745052, 720575940570960588, 720575940567276470, 720575940556522701, 720575940570413236, 720575940556777475, 720575940554855132, 720575940558596397, 720575940570235701, 720575940551541759, 720575940579233680, 720575940557521752, 720575940562029822, 720575940551546623, 720575940550176551, 720575940559144651, 720575940587475860, 720575940559897777]
 
-Implementation of the heuristic described in Levi John Wolf,
-"A simple heuristic for pretty concave hulls" (2026-04-10).
-https://www.ljwolf.org/posts/pretty_concave_hull/
-
-The idea: `shapely.concave_hull` / `GeoSeries.concave_hull` are controlled by an
-unintuitive `ratio` parameter.  Instead of guessing it, score each candidate
-hull on two competing metrics and pick the ratio that maximises their weighted
-harmonic mean.
-
-    enclosure ratio    = 1 - candidate.area / convex.area      (want high)
-    boundary amplitude = convex.length / candidate.length      (want high)
-
-    PE = 1 / (w / enclosure_ratio + (1 - w) / boundary_amplitude)
-
-Because it is a harmonic mean, PE collapses to ~0 if either term collapses: a
-hull identical to the convex hull scores 0 (no area squeezed out) and a spiky,
-fragmented mess scores 0 (perimeter blows up).  The optimum sits in between.
-
-Note on the weight: the blog post writes the weights the other way round,
-`(1 - w_area) / enclosure + w_area / amplitude`, which contradicts its own prose
-("enclosure ratio is an areal measure", "area weight of .8 ... we care about
-coverage 4 times more").  Here `area_weight` weights the *areal* term, i.e. the
-enclosure ratio, so `area_weight=0.8` pulls towards tighter hulls.  If you want
-the formula exactly as printed in the post, pass `area_weight=0.2`.
-
-Dependencies: numpy, shapely>=2.0.  geopandas is optional (only needed if you
-hand in a GeoSeries/GeoDataFrame).
-"""
-
-from __future__ import annotations
-
-from dataclasses import dataclass, field
-
-import numpy as np
-import shapely
-from shapely.geometry.base import BaseGeometry
-
-__all__ = [
-    "HullScore",
-    "ConcaveHullResult",
-    "enclosure_ratio",
-    "boundary_amplitude",
-    "perimeter_efficiency",
-    "score_ratio",
-    "pretty_concave_hull",
-]
-
-DEFAULT_AREA_WEIGHT = 0.8
-
-
-# --------------------------------------------------------------------------- #
-# containers
-# --------------------------------------------------------------------------- #
-@dataclass(frozen=True)
-class HullScore:
-    """The three scores for a single candidate hull."""
-
-    ratio: float
-    enclosure_ratio: float
-    boundary_amplitude: float
-    perimeter_efficiency: float
-
-    def __repr__(self) -> str:  # pragma: no cover - cosmetic
-        return (
-            f"HullScore(ratio={self.ratio:.4f}, "
-            f"enclosure={self.enclosure_ratio:.4f}, "
-            f"amplitude={self.boundary_amplitude:.4f}, "
-            f"PE={self.perimeter_efficiency:.4f})"
-        )
-
-
-@dataclass(frozen=True)
-class ConcaveHullResult:
-    """The chosen hull, the ratio that produced it, and the search trace."""
-
-    geometry: BaseGeometry
-    convex_hull: BaseGeometry
-    score: HullScore
-    trace: np.ndarray = field(repr=False)  # (n, 2) array of [ratio, PE]
-
-    @property
-    def ratio(self) -> float:
-        return self.score.ratio
-
-    @property
-    def perimeter_efficiency(self) -> float:
-        return self.score.perimeter_efficiency
-
-
-# --------------------------------------------------------------------------- #
-# input handling
-# --------------------------------------------------------------------------- #
-def _as_geometry(points) -> BaseGeometry:
-    """Coerce points to a single shapely geometry.
-
-    Accepts a shapely geometry, a geopandas GeoSeries/GeoDataFrame, or anything
-    array-like with shape (n, 2).
-    """
-    if isinstance(points, BaseGeometry):
-        return points
-
-    geometry = getattr(points, "geometry", None)
-    if geometry is not None:  # GeoSeries / GeoDataFrame
-        if hasattr(geometry, "union_all"):
-            return geometry.union_all()
-        return geometry.unary_union  # geopandas < 1.0
-
-    coords = np.asarray(points, dtype=float)
-    if coords.ndim != 2 or coords.shape[1] < 2:
-        raise ValueError(
-            "points must be a shapely geometry, a GeoSeries/GeoDataFrame, or an "
-            f"(n, 2) array of coordinates; got array with shape {coords.shape}."
-        )
-    coords = coords[:, :2]
-    coords = coords[np.isfinite(coords).all(axis=1)]
-    if len(coords) == 0:
-        raise ValueError("no finite coordinates supplied.")
-    return shapely.MultiPoint(coords)
-
-
-# --------------------------------------------------------------------------- #
-# metrics
-# --------------------------------------------------------------------------- #
-def enclosure_ratio(candidate: BaseGeometry, convex: BaseGeometry) -> float:
-    """Share of the convex hull's area squeezed out by the candidate.
-
-    0 means the candidate covers as much area as the convex hull (no hugging);
-    values near 1 mean large swathes of empty space have been carved away.
-    """
-    convex_area = convex.area
-    if convex_area <= 0:
-        return 0.0
-    return 1.0 - candidate.area / convex_area
-
-
-def boundary_amplitude(candidate: BaseGeometry, convex: BaseGeometry) -> float:
-    """How smooth the candidate's boundary is, relative to the convex hull.
-
-    1 for the convex hull itself (minimal perimeter); falls towards 0 as the
-    boundary becomes more indented and folded.
-    """
-    candidate_length = candidate.length
-    if candidate_length <= 0:
-        return 0.0
-    return convex.length / candidate_length
-
-
-def perimeter_efficiency(
-    candidate: BaseGeometry,
-    convex: BaseGeometry,
-    area_weight: float = DEFAULT_AREA_WEIGHT,
-) -> float:
-    """Weighted harmonic mean of the enclosure ratio and boundary amplitude.
-
-    Bounded in [0, 1]; higher is "prettier".  Returns 0 when either component is
-    non-positive (degenerate, collapsed, or fully convex hulls).
-    """
-    if not 0.0 <= area_weight <= 1.0:
-        raise ValueError(f"area_weight must be in [0, 1]; got {area_weight}.")
-
-    enclosure = enclosure_ratio(candidate, convex)
-    amplitude = boundary_amplitude(candidate, convex)
-    if enclosure <= 0 or amplitude <= 0:
-        return 0.0
-
-    denominator = area_weight / enclosure + (1.0 - area_weight) / amplitude
-    if denominator <= 0:
-        return 0.0
-    return 1.0 / denominator
-
-
-def score_ratio(
-    geometry: BaseGeometry,
-    ratio: float,
-    convex: BaseGeometry | None = None,
-    area_weight: float = DEFAULT_AREA_WEIGHT,
-    allow_holes: bool = False,
-) -> tuple[BaseGeometry, HullScore]:
-    """Build the concave hull at `ratio` and score it."""
-    if convex is None:
-        convex = shapely.convex_hull(geometry)
-
-    candidate = shapely.concave_hull(geometry, ratio=ratio, allow_holes=allow_holes)
-
-    score = HullScore(
-        ratio=float(ratio),
-        enclosure_ratio=enclosure_ratio(candidate, convex),
-        boundary_amplitude=boundary_amplitude(candidate, convex),
-        perimeter_efficiency=perimeter_efficiency(candidate, convex, area_weight),
-    )
-    return candidate, score
-
-
-# --------------------------------------------------------------------------- #
-# the search
-# --------------------------------------------------------------------------- #
-def pretty_concave_hull(
-    points,
-    area_weight: float = DEFAULT_AREA_WEIGHT,
-    allow_holes: bool = False,
-    grid: int = 41,
-    refinements: int = 3,
-    ratio_bounds: tuple[float, float] = (0.0, 1.0),
-) -> ConcaveHullResult:
-    """Find the concave hull that maximises perimeter efficiency.
-
-    Parameters
-    ----------
-    points
-        A shapely geometry, a geopandas GeoSeries/GeoDataFrame, or an (n, 2)
-        array of coordinates.
-    area_weight
-        Weight on the enclosure ratio in the harmonic mean, in [0, 1].  Higher
-        means "carve out more empty area, tolerate a wigglier boundary".  0.8 is
-        the value suggested in the post.
-    allow_holes
-        Passed to `shapely.concave_hull`.  Holes usually hurt the boundary
-        amplitude, so leaving this False keeps the search well behaved.
-    grid
-        Number of ratios evaluated in the first sweep.
-    refinements
-        Number of zoom-in passes around the current best ratio.  `concave_hull`
-        is a step function of `ratio`, so a sweep-and-zoom is more reliable here
-        than a gradient-free scalar optimiser like golden section.
-    ratio_bounds
-        Search interval for `ratio`.  ratio=1 is the convex hull; ratio=0 is the
-        most detailed (spikiest) hull.
-
-    Returns
-    -------
-    ConcaveHullResult
-        The winning geometry, its scores, the convex hull, and the full
-        (ratio, PE) trace for inspection or plotting.
-    """
-    if grid < 3:
-        raise ValueError("grid must be at least 3.")
-    low, high = (float(ratio_bounds[0]), float(ratio_bounds[1]))
-    if not 0.0 <= low < high <= 1.0:
-        raise ValueError(f"ratio_bounds must satisfy 0 <= low < high <= 1; got {ratio_bounds}.")
-
-    geometry = _as_geometry(points)
-    convex = shapely.convex_hull(geometry)
-
-    # Degenerate input: collinear, duplicated, or too few points. Nothing to
-    # carve out, so hand back the convex hull.
-    if convex.area <= 0:
-        score = HullScore(1.0, 0.0, 1.0 if convex.length > 0 else 0.0, 0.0)
-        return ConcaveHullResult(convex, convex, score, np.empty((0, 2)))
-
-    cache: dict[float, tuple[BaseGeometry, HullScore]] = {}
-
-    def evaluate(ratio: float) -> tuple[BaseGeometry, HullScore]:
-        key = round(float(ratio), 9)
-        if key not in cache:
-            cache[key] = score_ratio(geometry, key, convex, area_weight, allow_holes)
-        return cache[key]
-
-    best_geometry, best_score = evaluate(high)
-
-    for _ in range(refinements + 1):
-        ratios = np.linspace(low, high, grid)
-        for ratio in ratios:
-            candidate, score = evaluate(ratio)
-            if score.perimeter_efficiency > best_score.perimeter_efficiency:
-                best_geometry, best_score = candidate, score
-
-        # Zoom into the bracket around the current best grid point.
-        step = (high - low) / (grid - 1)
-        low = max(ratio_bounds[0], best_score.ratio - step)
-        high = min(ratio_bounds[1], best_score.ratio + step)
-        if high - low <= 1e-9:
-            break
-
-    trace = np.array(
-        sorted((score.ratio, score.perimeter_efficiency) for score in
-               (entry[1] for entry in cache.values()))
-    )
-    return ConcaveHullResult(best_geometry, convex, best_score, trace)
-
-
+(SkelFinal & [dict(cell=c) for c in missing_2p_cells]).fetch('skel_file')
 
 # %%
-ks = (SkelFinal() & "ds=2").keys()
-
-# %%
-k = np.random.choice(ks)
-
-print(k['cell'])
-(SkelFinal() & k).plot1();
-
-# %%
-#cell = '720575940584685691'
-cell = '720575940582724222'
-cell = '720575940538539187'
-
-# %%
-(SkelFinal() & f"cell={cell}").plot1();
-
-# %%
-from eyewire2_datajoint.utils import load_skel
-
-# %%
-skel = load_skel((SkelFinal() & f"cell={cell}").fetch1('skel_file').full_path)
-
-# %%
-TAU = 2.0 * np.pi
-
-def disk_hull_approx(centers, radii, k=8, outer=False, prefilter=True):
-    """Polygonal approximation of the hull of the disks.
- 
-    Replaces every disk by a regular k-gon and runs a plain point hull.
-    outer=False -> inscribed k-gon, hull is slightly too small
-                   (radial error r * (1 - cos(pi/k)))
-    outer=True  -> circumscribed k-gon, hull provably CONTAINS every disk.
-    Returns (P, hull) where P is the ordered CCW polygon.
-    """
-    centers = np.asarray(centers, float)
-    radii = np.asarray(radii, float)
-    if prefilter:
-        idx = prefilter_disks(centers, ra++dii)
-        centers, radii = centers[idx], radii[idx]
-    th = np.arange(k) * (TAU / k)
-    scale = 1.0 / np.cos(np.pi / k) if outer else 1.0
-    ring = scale * np.stack([np.cos(th), np.sin(th)], 1)          # (k, 2)
-    pts = (centers[:, None, :] + radii[:, None, None] * ring).reshape(-1, 2)
-    return pts
-
-
-# %%
-points = skel.nodes[(skel.ntype != 2), :2]
-radii = skel.radii['trim']
-
-result = pretty_concave_hull(disk_hull_approx(points, radii, k=8, outer=False, prefilter=False), area_weight=0.1, ratio_bounds=(0.05, 0.35), grid=5)
-
-# %%
-figure, (left, right) = plt.subplots(1, 2, figsize=(12, 5.5))
- 
-left.scatter(points[:, 0], points[:, 1], s=4, color="0.55", zorder=1)
-for geometry, colour, label in (
-    (result.convex_hull, "tab:orange", "convex hull"),
-    (result.geometry, "tab:blue", f"pretty concave hull (ratio={result.ratio:.3f})"),
-):
-    parts = getattr(geometry, "geoms", [geometry])
-    for index, part in enumerate(parts):
-        x, y = part.exterior.xy
-        left.plot(x, y, color=colour, linewidth=2, zorder=2,
-                  label=label if index == 0 else None)
-left.set_aspect("equal")
-left.legend(loc="lower left", frameon=False)
-left.set_title("hulls")
-
-right.plot(result.trace[:, 0], result.trace[:, 1], marker=".", linewidth=1)
-right.axvline(result.ratio, color="tab:red", linestyle="--")
-right.set_xlabel("ratio")
-right.set_ylabel("perimeter efficiency")
-right.set_title("objective")
-
-figure.tight_layout()
+len(missing_2p_cells)
 
 # %%

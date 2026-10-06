@@ -761,10 +761,41 @@ df = df.rename(mapper, axis=1)
 
 # %%
 out_cfg = cfg['output']
-out_dir = resolve_io_dir(out_cfg)
-out_dir.mkdir(parents=True, exist_ok=True)
 timestamp = datetime.now().replace(minute=0, second=0, microsecond=0).strftime('%Y-%m-%d-%Hh')
 
+out_dir = resolve_io_dir(out_cfg)
+print(out_dir)
+out_dir.mkdir(parents=True, exist_ok=True)
+
+swc_dir = out_dir / f'swc_{timestamp}'
+print(swc_dir)
+swc_dir.mkdir(parents=True, exist_ok=True)
+
+# %% [markdown]
+# ## Save skeletons
+
+# %%
+import os
+import shutil
+import tqdm
+
+for i, row in tqdm.tqdm(df.iterrows(), total=len(df)):
+    src_file = row.skel_file.replace('.npz', '.swc')
+    assert os.path.isfile(src_file)
+    dst_file = os.path.join(swc_dir, os.path.basename(src_file))
+    
+    shutil.copyfile(src_file, dst_file)
+
+# %% [markdown]
+# ## Save pickle
+
+# %%
+[c for c in df.columns if 'file' in c]
+
+# %%
+df.drop([c for c in ['mesh_file', 'skel_file'] if c in df.columns], axis=1, inplace=True)
+
+# %%
 df_path = out_dir / out_cfg['filename_template'].format(timestamp=timestamp)
 df.to_pickle(df_path)
 print(f"Saved {df.shape} to {df_path}")

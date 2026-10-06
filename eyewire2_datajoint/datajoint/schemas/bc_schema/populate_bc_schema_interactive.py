@@ -45,6 +45,34 @@ bc_schema = setup(create_tables=True)
 diagram = dj.Diagram(bc_schema)
 diagram
 
+# %%
+
+# %%
+
+# %%
+for i in range(5):
+    (DensityPolarMarginals() & (CellType() & "label1='t4' AND classifier_id=10").proj()).plot1()
+    plt.show()
+
+# %%
+DensityPolarMarginals()
+
+# %%
+plt.imshow(np.vstack((DensityPolarMarginals() & (CellType() & "label1='t2' AND classifier_id=10")).to_arrays('polar_dens_z')), aspect='auto')
+plt.axvline(75)
+
+# %%
+DensityPolarParams().fetch1('z_edges')[5]
+
+# %%
+plt.imshow(np.vstack((DensityPolarMarginals() & (CellType() & "label1='RBC' AND classifier_id=10")).to_arrays('polar_dens_z'))**0.1, aspect='auto')
+plt.axvline(5)
+
+# %%
+for i in range(5):
+    (DensityPolarMarginals() & (CellType() & "label1='t5t' AND classifier_id=10").proj()).plot1()
+    plt.show()
+
 # %% [markdown]
 # # Datasets
 
@@ -53,6 +81,11 @@ from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import po
 
 populate_dataset()
 Dataset()
+
+# %%
+#mesh_all_bcs = (Mesh() & "ds=2").to_arrays('cell')
+#
+#np.save('../../mesh_all_bcs', mesh_all_bcs)
 
 # %% [markdown]
 # # Spreadsheets and Cell Lists
@@ -102,7 +135,10 @@ JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_
 # %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
 
-populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-08-07")
+populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-09-29")
+
+# %%
+print('done')
 
 # %% [markdown]
 # # Mesh download
@@ -130,6 +166,9 @@ Mesh().download_batches(verbose=True, batch_size=10)
 # Download new meshes
 Mesh().populate(make_kwargs=dict(verbose=False, download_missing=True), processes=1, display_progress=True, suppress_errors=False)
 
+# %%
+SpreadsheetCell() & "cell='720575940411860495'"
+
 # %% [markdown]
 # # Raw skeletons
 
@@ -142,14 +181,6 @@ populate_skel_params()
 SkelParams()
 
 # %%
-ds = 2
-Skel().populate(
-    f"ds={ds}",
-    display_progress=True, suppress_errors=False,
-    make_kwargs=dict(exists='overwrite', verbose=True, expect_soma=(ds==2)),
-    processes=1, max_calls=1)
-
-# %%
 for ds in [2]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     Skel().populate(
@@ -157,6 +188,14 @@ for ds in [2]:
         display_progress=True, suppress_errors=True,
         make_kwargs=dict(exists='accept', verbose=False, expect_soma=False),
         processes=15)
+
+# %%
+ds = 2
+Skel().populate(
+    f"ds={ds}",
+    display_progress=True, suppress_errors=False,
+    make_kwargs=dict(exists='overwrite', verbose=True, expect_soma=(ds==2)),
+    processes=1, max_calls=1)
 
 # %%
 for ds in [2]:
@@ -234,7 +273,6 @@ ConvexHull().plot1()
 # ### Tight hull
 
 # %%
-TightHull().delete()
 
 # %%
 TightHull().populate("ds=2", max_calls=500, display_progress=True, processes=20)
@@ -247,8 +285,8 @@ for i in range(20):
     (TightHull() & "fit_hull_ratio<0.8 AND hull_diameter>0" & (CellClass & "label1='BC'")).plot1()
 
 # %%
-for i in range(20):
-    (TightHull() & "hull_area > 0").plot1()
+#for i in range(20):
+#    (TightHull() & "hull_area > 0").plot1()
 
 # %% [markdown]
 # ## Stats

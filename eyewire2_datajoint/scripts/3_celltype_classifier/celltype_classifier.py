@@ -12,6 +12,8 @@ rgc_ac_classifier.py) into one, driven entirely by the config file:
 - `filters.ribbon_ipl_count_min` (optional) adds a ribbon-count filter.
 - `filters.fillna_zero` (optional) fills NaNs in the listed columns before
   filtering.
+- Cells with `valid_mesh == False` (bad human Mesh Status, set by
+  cellclass_classifier.py) are excluded from training but still predicted.
 - `weights` (optional) recomputes a depth-stratified `fda_weight` column via
   KDE; if omitted, the `fda_weight` column already present in the input
   pickle (from cellclass_classifier.py) is used as-is.
@@ -148,13 +150,22 @@ def train_and_predict(df, feat_cols_norm, cfg):
     clf_cfg = cfg['classifier']
     target_col = clf_cfg['target_col']
 
-    celltypes_all, celltype_counts = np.unique(df[target_col][df['valid_celltype']], return_counts=True)
+    if 'valid_mesh' not in df.columns:
+        raise ValueError("Input pickle has no 'valid_mesh' column -- re-run cellclass_classifier.py first.")
+    # Cells with a bad human Mesh Status (Fragment/Broken/Incomplete, see
+    # cellclass_classifier.py) are never used as training examples -- but are still
+    # predicted below.
+    valid_train = df['valid_celltype'] & df['valid_mesh']
+    logger.info(f"Excluding {int((df['valid_celltype'] & ~df['valid_mesh']).sum())} labeled cells "
+                f"from training due to mesh_status")
+
+    celltypes_all, celltype_counts = np.unique(df[target_col][valid_train], return_counts=True)
     ignore_types = set(celltypes_all[celltype_counts < clf_cfg.get('ultra_rare_min_count', 3)])
     ignore_types = ignore_types.union(clf_cfg.get('ignore_types_extra', []))
     logger.debug(f"Ignoring {len(ignore_types)} celltypes: {sorted(ignore_types)}")
 
     incl_features = df[feat_cols_norm].notna().all(axis=1)
-    incl_clf = incl_features & df['valid_celltype'] & ~df[target_col].isin(ignore_types)
+    incl_clf = incl_features & valid_train & ~df[target_col].isin(ignore_types)
     logger.info(f"Training on {int(incl_clf.sum())}/{len(df)} rows (target={target_col!r})")
 
     clf = train_random_forest(

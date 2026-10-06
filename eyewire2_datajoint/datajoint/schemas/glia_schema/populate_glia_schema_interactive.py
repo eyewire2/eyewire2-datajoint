@@ -54,6 +54,11 @@ from eyewire2_datajoint.datajoint.schemas.glia_schema.populate_glia_schema impor
 populate_dataset()
 Dataset()
 
+# %%
+# mesh_all_glia = (Mesh() & "ds=2").to_arrays('cell')
+
+# np.save('../../mesh_all_glia', mesh_all_glia)
+
 # %% [markdown]
 # # Spreadsheets and Cell Lists
 
@@ -82,10 +87,6 @@ Spreadsheet().sync_csv(ds=2, spsh_id=3, csv_path=os.path.join(EW2_MAIN_DIR, late
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
 
 # %%
-# Keep only cells with labels for now
-(Cell & pd.DataFrame([dict(cell=c) for c in (SpreadsheetCell() & "cellclass<>'Glia' OR cellclass IS NULL and cell IS NOT NULL").to_arrays('cell')])).delete()
-
-# %%
 fig, ax = plt.subplots(1, 1, figsize=(22, 3))
 sns.countplot(ax=ax, data=(SpreadsheetCell() & "ds=2").to_pandas(), x='celltype')
 ax.tick_params(axis='x', labelrotation=90, labelsize=8)
@@ -95,7 +96,7 @@ plt.show()
 # # Mesh download
 
 # %%
-Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
+#Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
 
 # %%
 # Add already downloaded meshes
@@ -110,8 +111,11 @@ if check_corrupted:
 len(Cell() - Mesh())
 
 # %%
+Mesh().populate(make_kwargs=dict(verbose=False, download_missing=False), processes=1, display_progress=True, suppress_errors=False)
+
+# %%
 # # Download new meshes
-# Mesh().download_batches(verbose=True, batch_size=10)
+Mesh().download_batches(verbose=True, batch_size=10)
 
 # %%
 # # Download new meshes
@@ -219,6 +223,8 @@ populate_z_properties()
 
 # %%
 PercentilesZmarg().populate(processes=5)
+
+# %%
 
 # %%
 
