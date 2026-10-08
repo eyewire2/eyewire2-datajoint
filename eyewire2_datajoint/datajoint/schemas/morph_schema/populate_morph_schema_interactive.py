@@ -120,12 +120,18 @@ df1_rgc['cellclass'] = 'RGC'
 df1_rgc
 
 # %%
+df1_rgc[df1_rgc.ew1type == '3o']
+
+# %%
+MorphoPyStat & (SpreadsheetCell & "ds=1 AND ew1type='3o'").to_pandas()
+
+# %%
 Spreadsheet().add1(df=df1_rgc, spsh_id=1, ds=1, save_dir="/gpfs01/berens/data/data/Eyewire2/morphologies-ew1/csv/",
                    col_dict={f"{c}_col": c for c in df1_rgc.columns})
 
 # %%
 Spreadsheet().sync_csv(ds=1, spsh_id=1, csv_path="/gpfs01/berens/data/data/Eyewire2/morphologies-ew1/csv/spreadsheet_1_1_20260701_170258.csv",
-                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell())
+                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), run_if_name_not_new=False)
 
 # %%
 fig, ax = plt.subplots(1, 1, figsize=(22, 3))
@@ -198,6 +204,9 @@ spsh_file, latest_csv = (Spreadsheet() & "ds=3").fetch1('spsh_file', 'latest_csv
 csv_file = latest_csv if latest_csv is not None else spsh_file
 Spreadsheet().sync_csv(ds=3, spsh_id=1, csv_path=spsh_file, col_dict=COL_DICT,
                        spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(),  confirm_deletions=True, run_if_name_not_new=True)
+
+# %%
+(SkelFinal & (SpreadsheetCell & "celltype='H14' AND ds=3").to_pandas()).plot1()
 
 # %% [markdown]
 # ## JSON states
@@ -587,6 +596,9 @@ MorphoPyStatPruned().populate(processes=20, display_progress=True)
 
 # %%
 (MorphoPyStatPruned() & "ds=2 AND cell=720575940537162675").plot1()
+
+# %%
+MorphoPyStatAxon()
 
 # %% [markdown]
 # ## Density

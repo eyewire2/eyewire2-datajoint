@@ -45,34 +45,6 @@ bc_schema = setup(create_tables=True)
 diagram = dj.Diagram(bc_schema)
 diagram
 
-# %%
-
-# %%
-
-# %%
-for i in range(5):
-    (DensityPolarMarginals() & (CellType() & "label1='t4' AND classifier_id=10").proj()).plot1()
-    plt.show()
-
-# %%
-DensityPolarMarginals()
-
-# %%
-plt.imshow(np.vstack((DensityPolarMarginals() & (CellType() & "label1='t2' AND classifier_id=10")).to_arrays('polar_dens_z')), aspect='auto')
-plt.axvline(75)
-
-# %%
-DensityPolarParams().fetch1('z_edges')[5]
-
-# %%
-plt.imshow(np.vstack((DensityPolarMarginals() & (CellType() & "label1='RBC' AND classifier_id=10")).to_arrays('polar_dens_z'))**0.1, aspect='auto')
-plt.axvline(5)
-
-# %%
-for i in range(5):
-    (DensityPolarMarginals() & (CellType() & "label1='t5t' AND classifier_id=10").proj()).plot1()
-    plt.show()
-
 # %% [markdown]
 # # Datasets
 
@@ -112,7 +84,7 @@ latest_spsh = files[-1]
 print(latest_spsh)
 
 Spreadsheet().sync_csv(ds=2, spsh_id=2, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh),
-                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
+                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=True)
 
 # %%
 fig, ax = plt.subplots(1, 1, figsize=(22, 3))
@@ -124,10 +96,10 @@ plt.show()
 # ## JSON states
 
 # %%
-restriction = "ds=2"
-JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
-                     display_progress=True, suppress_errors=True, max_calls=20)
-JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
+#restriction = "ds=2"
+#JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
+#                     display_progress=True, suppress_errors=True, max_calls=20)
+#JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
 # # Lineages
@@ -165,9 +137,6 @@ Mesh().download_batches(verbose=True, batch_size=10)
 # %%
 # Download new meshes
 Mesh().populate(make_kwargs=dict(verbose=False, download_missing=True), processes=1, display_progress=True, suppress_errors=False)
-
-# %%
-SpreadsheetCell() & "cell='720575940411860495'"
 
 # %% [markdown]
 # # Raw skeletons
