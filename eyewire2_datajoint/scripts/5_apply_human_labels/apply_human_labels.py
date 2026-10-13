@@ -17,6 +17,17 @@ IDs into named clusters, each assigned a single celltype/cellclass:
 spreadsheet's authoritative "Cell Type" column -- if it already appears there, main()
 raises rather than silently applying a label that contradicts the "new type" claim.
 
+A cluster can instead *remove* wrong labels: with `remove_label: true`, `celltype` names the
+(wrong) label to clear and `cellclass` is ignored. For each id, "Cell Type" is blanked only if
+its current value equals `celltype` (rows holding something else are skipped with a warning, so a
+stale list can't wipe a label that has since been corrected). Cell Class and Cell Typer Name are
+left untouched. Not allowed in mode "fill" (which by definition never overwrites real labels).
+
+    cluster_remove_H22:
+      remove_label: true
+      celltype: 'H22'
+      ids: (720575940546393349, ...)
+
 Three write modes (--mode, or config's labels.mode):
   - "new":     write into "NEW Cell Type (human)"/"NEW Cell Class (human)", each
                initialized as a full copy of the base "Cell Type"/"Cell Class" column,
@@ -103,7 +114,14 @@ def load_clusters(cfg):
         if not ids:
             raise ValueError(f"Cluster {name!r} has no ids")
 
+        remove_label = bool(spec.get('remove_label', False))
+        if remove_label and spec.get('is_new_type'):
+            raise ValueError(f"Cluster {name!r}: remove_label and is_new_type are mutually exclusive")
+        if remove_label and not spec.get('celltype'):
+            raise ValueError(f"Cluster {name!r}: remove_label=true requires `celltype` (the label to remove)")
+
         clusters[name] = {
+            'remove_label': remove_label,
             'is_new_type': bool(spec.get('is_new_type', False)),
             'celltype': spec.get('celltype'),
             'cellclass': spec.get('cellclass'),
@@ -111,7 +129,8 @@ def load_clusters(cfg):
         }
         logger.info(
             f"  {name}: {len(ids)} cell(s), celltype={clusters[name]['celltype']!r}, "
-            f"cellclass={clusters[name]['cellclass']!r}, is_new_type={clusters[name]['is_new_type']}"
+            f"cellclass={clusters[name]['cellclass']!r}, is_new_type={clusters[name]['is_new_type']}, "
+            f"remove_label={remove_label}"
         )
     return clusters
 
@@ -212,6 +231,27 @@ def apply_cluster(df_main, matched_rows, cluster_name, value, target_col, mode, 
     return changed_rows
 
 
+def remove_cluster_labels(df_main, matched_rows, cluster_name, celltype, target_col, mode):
+    """Blank `target_col` for the `matched_rows` whose current value equals `celltype`; rows
+    holding any other value are left alone (warned about). Returns the cleared rows."""
+    if mode == 'fill':
+        raise ValueError(
+            f"Cluster {cluster_name!r}: remove_label=true is not allowed in mode='fill'. "
+            f"Use mode='new' or 'inplace'."
+        )
+    expected = _normalize_for_compare(celltype)
+    cleared = [r for r in matched_rows if _normalize_for_compare(df_main.at[r, target_col]) == expected]
+    skipped = [r for r in matched_rows if r not in set(cleared)]
+    if skipped:
+        found = {r: df_main.at[r, target_col] for r in skipped[:5]}
+        logger.warning(
+            f"Cluster {cluster_name!r}: {len(skipped)}/{len(matched_rows)} matched row(s) do not hold "
+            f"{celltype!r} in {target_col!r} -- left untouched (e.g. {found})"
+        )
+    df_main.loc[cleared, target_col] = None
+    return cleared
+
+
 def update_typer_name(df_main, matched_rows, typer_target, typer_name):
     """Record `typer_name` in `typer_target` for `matched_rows`: a blank/placeholder
     existing value is replaced outright; a non-blank one gets `typer_name` appended as
@@ -240,6 +280,14 @@ def apply_clusters(df_main, row_cell, clusters, celltype_target, cellclass_targe
         matched_rows = match_cluster_rows(row_cell, spec['ids'], name)
         if not matched_rows:
             logger.warning(f"Cluster {name!r}: no ids matched a spreadsheet row -- nothing written")
+            continue
+
+        if spec['remove_label']:
+            cleared = remove_cluster_labels(df_main, matched_rows, name, spec['celltype'], celltype_target, mode)
+            written[celltype_target] += len(cleared)
+            logger.info(f"Cluster {name!r}: removed {spec['celltype']!r} from {len(cleared)} row(s) in {celltype_target!r}")
+            if note_col:
+                df_main.loc[cleared, note_col] = name
             continue
 
         changed_celltype_rows = apply_cluster(df_main, matched_rows, name, spec['celltype'], celltype_target, mode, placeholder_values)
