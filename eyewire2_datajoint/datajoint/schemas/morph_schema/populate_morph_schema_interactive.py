@@ -78,7 +78,8 @@ Spreadsheet().add1(ds=2,
 #     ds=2, spsh_id=1, save_dir=EW2_MAIN_DIR, sheet_name="All Cells", confirm_deletions=False, local_browser=False)
 
 # %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import EW2_MAIN_DIR
+from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import EW2_MAIN_DIR, MAIN_COL_DICT
+
 
 files = [f for f in sorted(os.listdir(EW2_MAIN_DIR)) if f.startswith("Eyewire II Proofread Cells Main List - All Cells")]
 latest_spsh = files[-1]
@@ -98,6 +99,17 @@ fig, ax = plt.subplots(1, 1, figsize=(22, 3))
 sns.countplot(ax=ax, data=(SpreadsheetCell() & "ds=2").to_pandas(), x='celltype')
 ax.tick_params(axis='x', labelrotation=90, labelsize=8)
 plt.show()
+
+# %%
+tips = (MorphoPyStat() & (SpreadsheetCell & "celltype='ON SAC' AND ds=2").to_pandas()).to_arrays('tips')
+
+cells_mv = [720575940557961826, 720575940561243984, 720575940551837888, 720575940552687573, 720575940552101462, 720575940558832617, 720575940561010110, 720575940572220316, 720575940554362199, 720575940563526975]
+tips_mv = (MorphoPyStat() & [dict(cell=c) for c in cells_mv]).to_arrays('tips')
+
+sns.histplot(tips, color='b', stat='density')
+sns.histplot(tips_mv, color='r', alpha=0.5, stat='density')
+
+# %%
 
 # %% [markdown]
 # ## EW1 (ds=1): RGCs only
@@ -543,6 +555,9 @@ for i in range(2):
 
 # %% [markdown]
 # ## Stats
+
+# %%
+MorphoPyStat()
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_morphopy_stats

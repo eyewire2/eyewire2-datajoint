@@ -13,7 +13,7 @@ CLI usage — run only a subset of steps, or run everything except a subset:
 
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip json_annotations supervoxel_lineages cell_coords     
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip morphopy_stats polar_density sholl
-    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only mesh json_annotations skel skel_final morphopy_stats polar_density sholl --verbose
+    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only mesh skel skel_final morphopy_stats polar_density sholl --verbose
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only skel_cal bulbs bulb_profiles --verbose
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only  hits_edge convex_hull morphopy_stats polar_density z_properties sholl skel_cal bulbs bulb_profiles
 
