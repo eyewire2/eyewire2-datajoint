@@ -62,6 +62,9 @@ diagram
 # ## Setup
 
 # %%
+SkelFinal().AxonManual()
+
+# %%
 SkelFinal().AxonManual().populate_from_csv()
 
 print(len(SkelFinal().AxonManual()))
@@ -72,8 +75,25 @@ PK = SkelFinal.heading.primary_key
 # candidate lists below by default, so already-reviewed cells aren't re-flagged.
 REVIEWED = (dj.U(*PK) & SkelFinal.AxonManual()).proj().to_pandas()
 
-RGC_CELLS = pd.DataFrame(dict(cell=(SpreadsheetCell & "cellclass='RGC'").to_arrays('cell')))
-NON_RGC_CELLS = pd.DataFrame(dict(cell=(SpreadsheetCell & "cellclass!='RGC'").to_arrays('cell')))
+ok_cells = set(
+    (SpreadsheetCell() &
+     "(status_alt IS NULL OR status_alt = 'Include') AND cell IS NOT NULL")
+    .to_arrays('cell')
+)
+
+RGC_CELLS = pd.DataFrame({
+    'cell': (SpreadsheetCell &
+             "cellclass = 'RGC' AND ds IN (1, 2)")
+            .to_arrays('cell')
+})
+RGC_CELLS = RGC_CELLS[RGC_CELLS['cell'].isin(ok_cells)]
+
+NON_RGC_CELLS = pd.DataFrame({
+    'cell': (SpreadsheetCell &
+             "cellclass != 'RGC' AND ds IN (2, 3)")
+            .to_arrays('cell')
+})
+NON_RGC_CELLS = NON_RGC_CELLS[NON_RGC_CELLS['cell'].isin(ok_cells)]
 
 # %% [markdown]
 # ## 1) RGCs where axon detection likely failed (false negatives)
@@ -232,3 +252,20 @@ session = SkelFinal().correct_axon(review_keys)
 
 # %%
 SkelFinal().AxonManual().export_csv()
+
+# %% [markdown]
+# # Delete skels
+
+# %%
+assert False
+
+# %%
+os.remove((Skel & dict(cell=720575940564130443)).fetch1('skel_file').full_path)
+os.remove((SkelFinal & dict(cell=720575940564130443)).fetch1('skel_file').full_path)
+
+# %%
+(Skel & dict(cell=720575940564130443)).delete()
+
+# %%
+
+# %%

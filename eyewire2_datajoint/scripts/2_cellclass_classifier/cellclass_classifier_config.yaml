@@ -116,15 +116,15 @@ features:
   weight_n_per_celltype: 200
   weight_seed: 42
   polar_dens_id: 1
-  rad_basis: {type: bspline, n_basis: 7}
+  rad_basis: {type: bspline, n_basis: 6}
   theta_basis: {type: fourier, n_basis: 6}
-  z_basis: {type: bspline, n_basis: 22}
-  z_2d_basis: {type: bspline, n_basis: 11}
+  z_basis: {type: bspline, n_basis: 25}
+  z_2d_basis: {type: bspline, n_basis: 8}
   n_r: 4
-  n_t: 1
+  n_t: 0
   n_z: 10
   n_rt_res: 0
-  n_rz_res: 5
+  n_rz_res: 4
   n_tz_res: 0
   log_scale_vars:
     - total_length_1
@@ -152,20 +152,14 @@ features:
     - log_median_intermediate_segment_pl
     - log_median_terminal_segment_pl
     - log_tortuosity_median
-    - branch_angle_median
     - branch_angle_mean
     - branch_angle_std
-    - branch_angle_q5
     - branch_angle_q95
-    - path_angle_median
     - path_angle_mean
     - path_angle_std
-    - path_angle_q5
     - path_angle_q95
     - log_radius_mean
-    - log_radius_median
     - log_radius_std
-    - log_radius_q5
     - log_radius_q95
     - axon_total_length
     - axon_branch_points

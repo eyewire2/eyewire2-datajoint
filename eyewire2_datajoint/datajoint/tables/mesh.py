@@ -387,6 +387,81 @@ class MeshTemplate(dj.Computed):
 
         return summary
 
+    def delete_converted_sources(self, ds=2, dry_run=True, verbose=False):
+        """
+        Delete legacy .obj/.obj.gz files whose `.npz` sibling already exists and is valid.
+
+        Does not convert anything. A source is only removed after its `.npz` passes
+        `is_valid_mesh_npz`, so legacy files without a (valid) `.npz` are left alone.
+        Table rows are not touched; run `convert_existing` afterwards (or before) to
+        point `mesh_file` at the `.npz` paths. Rows still pointing at a deleted
+        legacy file are reported in the summary.
+
+        Parameters
+        ----------
+        ds : int, default=2
+            Which dataset to operate on.
+        dry_run : bool, default=True
+            Only report what would be deleted. Pass False to actually delete.
+        verbose : bool, default=False
+            Print progress information.
+
+        Returns
+        -------
+        dict
+            {'deleted': int, 'kept_no_npz': int, 'kept_invalid_npz': int,
+             'bytes_freed': int, 'errors': [(path, exception), ...]}
+        """
+        data_dir = self._get_data_dir(ds)
+
+        if not os.path.isdir(data_dir):
+            raise FileNotFoundError(f"Data path {data_dir} does not exist.")
+
+        legacy_files = [
+            os.path.join(data_dir, fname)
+            for fname in os.listdir(data_dir)
+            if fname.endswith('.obj') or fname.endswith('.obj.gz')
+        ]
+
+        deleted = kept_no_npz = kept_invalid = bytes_freed = 0
+        errors = []
+
+        for src in tqdm(legacy_files, desc="Checking legacy meshes", disable=not verbose):
+            npz = _npz_path_for(src)
+            if not os.path.exists(npz):
+                kept_no_npz += 1
+                continue
+            try:
+                if not is_valid_mesh_npz(npz):
+                    kept_invalid += 1
+                    continue
+                size = os.path.getsize(src)
+                if not dry_run:
+                    os.remove(src)
+                deleted += 1
+                bytes_freed += size
+            except Exception as e:
+                errors.append((src, e))
+
+        summary = {
+            'deleted': deleted,
+            'kept_no_npz': kept_no_npz,
+            'kept_invalid_npz': kept_invalid,
+            'bytes_freed': bytes_freed,
+            'errors': errors,
+        }
+
+        if verbose or errors:
+            print(
+                f"\n{'[dry run] would delete' if dry_run else 'Deleted'} {deleted} files "
+                f"({bytes_freed / 1e9:.2f} GB); kept {kept_no_npz} without npz, "
+                f"{kept_invalid} with invalid npz; errors={len(errors)}"
+            )
+            for path, err in errors:
+                print(f"  {path}: {err}")
+
+        return summary
+
     def remove_corrupted_meshes(self, ds=2, restriction="", verbose=False):
         """
         Find mesh files for this ds that fail a full read (e.g. left truncated by an

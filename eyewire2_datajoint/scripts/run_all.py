@@ -41,6 +41,7 @@ STEPS = [
         'configs': [
             SCRIPTS_DIR / '1_export_features' / 'export_cell_features_morph.yaml',
             SCRIPTS_DIR / '1_export_features' / 'export_cell_features_bc.yaml',
+            #SCRIPTS_DIR / '1_export_features' / 'export_cell_features_glia.yaml',
         ],
         'supports_data_dir': False,
         'supports_no_db_write': False,
