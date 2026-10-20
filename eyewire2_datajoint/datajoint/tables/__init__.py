@@ -21,7 +21,9 @@ from .pairwise_dist import HullOverlapTemplate, CrossHullOverlapTemplate, CrossS
 from .skel import SkelParamsTemplate, SkelTemplate
 from .skel_preproc import SkelPreprocTemplate
 from .skel_final import SkelFinalTemplate
-from .skel_final_cal import SkelFinalCalTemplate, BulbDetectionTemplate, BulbProfileTemplate
+from .skel_final_cal import (
+    SkelFinalCalTemplate, BulbDetectionTemplate, BulbProfileTemplate, DensityPolarVolumeMarginalsTemplate,
+)
 from .spline_z import SplineZTemplate
 from .spreadsheet import SpreadsheetTemplate, SpreadsheetRowTemplate
 from .surface import SACSurfaceTemplate

@@ -1010,3 +1010,60 @@ class BulbProfileTemplate(dj.Computed):
 
         plt.tight_layout()
         return fig
+
+
+class DensityPolarVolumeMarginalsTemplate(DensityPolarMarginalsTemplate):
+    """Polar (r, theta, z) *volume* density marginals from the calibrated skeleton.
+
+    Same decomposition as DensityPolarMarginalsTemplate, but the mass binned is
+    dendritic volume (sum of per-segment frusta, using the calibrated radii in
+    SkelFinalCal's SWC) instead of cable length, so the radii must be calibrated
+    for the numbers to be meaningful. Bin edges / center / drop_axon etc. come
+    from the same tab_polar_dens_params row as the length-based table.
+    """
+    database = ""
+
+    _total_col = 'total_volume'
+    # The calibrated radius is written to the SWC's single radius column, which
+    # comes back identically under 'median'/'mean'/'trim' (see BulbDetection).
+    _profile_kws = {'measure': 'volume', 'radius_metric': 'median'}
+
+    @property
+    def definition(self):
+        definition = f"""
+        -> self.tab_polar_dens_params
+        -> self.tab_skel_final_cal
+        ---
+        total_volume : float32  # Total dendritic volume (um^3) within the bounding box
+        polar_dens_r : <blob>  # 1d r-density (=normalized volume per r-bin)
+        polar_dens_t : <blob>  # 1d t-density (=normalized volume per t-bin)
+        polar_dens_z : <blob>  # 1d z-density (=normalized volume per z-bin)
+        polar_dens_rt_res : <blob>  # 2d (r, t) density, as residuals from 1d marginals
+        polar_dens_rz_res : <blob>  # 2d (r, z) density, as residuals from 1d marginals
+        polar_dens_tz_res : <blob>  # 2d (t, z) density, as residuals from 1d marginals
+        var_expl_z1d : float32  # R² of 3D histogram explained by z marginal alone (uniform in r, t)
+        var_expl_1d : float32  # R² of 3D histogram explained by 1D marginals alone
+        var_expl_2d : float32  # R² of 3D histogram explained by 1D + 2D marginals
+        polar_center_x_um : float32 # x coordinate of the center used for polar conversion
+        polar_center_y_um : float32 # y coordinate of the center used for polar conversion
+        """
+        return definition
+
+    @property
+    @abstractmethod
+    def tab_skel_final_cal(self):
+        pass
+
+    @property
+    def tab_skel_final(self):
+        return self.tab_skel_final_cal
+
+    @property
+    def key_source(self):
+        try:
+            return (self.tab_skel_final_cal & "swc_cal_file IS NOT NULL").proj() * self.tab_polar_dens_params.proj()
+        except (AttributeError, TypeError):
+            pass
+
+    def _swc_path(self, key):
+        return (self.tab_skel_final_cal & key).fetch1('swc_cal_file').full_path

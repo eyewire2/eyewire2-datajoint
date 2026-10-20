@@ -62,6 +62,12 @@ class DensityPolarTemplate(dj.Computed):
     def tab_skel_final(self):
         pass
 
+    # Extra get_xyz_profile kwargs (e.g. measure/radius_metric) set by subclasses.
+    _profile_kws: dict = {}
+
+    def _swc_path(self, key):
+        return (self.tab_skel_final & key).fetch1('swc_file').full_path
+
     @staticmethod
     def _infer_r_scale(r_edges):
         r_diffs = np.diff(r_edges)
@@ -106,11 +112,11 @@ class DensityPolarTemplate(dj.Computed):
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
         
-        swc_file = (self.tab_skel_final & key).fetch1('swc_file').full_path
+        swc_file = self._swc_path(key)
         skel = load_skel(swc_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
-            coordinate_system="polar", **polar_dens_kws)
+            coordinate_system="polar", **self._profile_kws, **polar_dens_kws)
 
         row = dict(
             **key,
@@ -125,7 +131,7 @@ class DensityPolarTemplate(dj.Computed):
         if key is None:
             key = np.random.choice(self.fetch("KEY"))
 
-        swc_file = (self.tab_skel_final & key).fetch1("swc_file").full_path
+        swc_file = self._swc_path(key)
         polar_dens, polar_center_x_um, polar_center_y_um = (self & key).fetch1(
             "polar_dens", "polar_center_x_um", "polar_center_y_um")
 
@@ -183,6 +189,9 @@ class DensityPolarTemplate(dj.Computed):
 class DensityPolarMarginalsTemplate(DensityPolarTemplate):
     database = ""
 
+    # Name of the total-mass column written by make() (see `definition`).
+    _total_col = 'total_length'
+
     @property
     def definition(self):
         definition = f"""
@@ -214,12 +223,12 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
         
-        swc_file = (self.tab_skel_final & key).fetch1('swc_file').full_path
+        swc_file = self._swc_path(key)
         skel = load_skel(swc_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
 
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
-            coordinate_system="polar", **polar_dens_kws)
+            coordinate_system="polar", **self._profile_kws, **polar_dens_kws)
 
         histogram = polar_profile_dict['histogram']  # (Nr, Nt, Nz), raw mass per bin
         total_length = float(histogram.sum())
@@ -250,7 +259,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
 
         row = dict(
             **key,
-            total_length=total_length,
+            **{self._total_col: total_length},
             polar_dens_r=marginals['x'][0].astype(np.float32),
             polar_dens_t=marginals['y'][0].astype(np.float32),
             polar_dens_z=marginals['z'][0].astype(np.float32),
@@ -270,7 +279,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         if key is None:
             key = np.random.choice(self.fetch("KEY"))
 
-        swc_file = (self.tab_skel_final & key).fetch1("swc_file").full_path
+        swc_file = self._swc_path(key)
         (polar_dens_r, polar_dens_t, polar_dens_z,
          polar_dens_rt_res, polar_dens_rz_res, polar_dens_tz_res,
          polar_center_x_um, polar_center_y_um,

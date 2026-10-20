@@ -351,8 +351,14 @@ class DensityPolarParams(tables.DensityPolarParamsTemplate):
 class DensityPolarMarginals(tables.DensityPolarMarginalsTemplate):
     tab_polar_dens_params = DensityPolarParams
     tab_skel_final = SkelFinal
-    
-    
+
+
+@morph_schema
+class DensityPolarVolumeMarginals(tables.DensityPolarVolumeMarginalsTemplate):
+    tab_polar_dens_params = DensityPolarParams
+    tab_skel_final_cal = SkelFinalCal
+
+
 @morph_schema
 class PercentilesZmarg(tables.PercentilesZTemplate):
     _z_dens_key = 'polar_dens_z'

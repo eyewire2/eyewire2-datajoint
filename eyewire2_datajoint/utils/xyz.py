@@ -1,9 +1,34 @@
 import numpy as np
-from pywarper.warpers import segment_lengths, xy_column_volume
+from pywarper.warpers import segment_lengths
 from scipy.ndimage import gaussian_filter
 from skeliner import Skeleton
+from skeliner._core import _bfs_parents
 
 from eyewire2_datajoint.utils.skel import get_skel_center
+
+
+def segment_volumes(skel: "Skeleton", radius_metric: str | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Per-edge frustum volume (unit³) at each child node, plus edge midpoints.
+
+    Same layout as ``segment_lengths`` (one entry per node, nonzero at child
+    nodes), so the volume can be binned at segment midpoints and keeps its
+    z-resolution. Overlap between neighbouring segments is not corrected for.
+    """
+    if radius_metric is None:
+        radius_metric = skel.recommend_radius()[0]
+    radii = np.asarray(skel.radii[radius_metric], dtype=float).reshape(-1)
+
+    parent = np.asarray(_bfs_parents(skel.edges, len(skel.nodes), root=0), dtype=np.int64)
+    child = np.where(parent != -1)[0]
+    vec = skel.nodes[parent[child]] - skel.nodes[child]
+    length = np.linalg.norm(vec, axis=1)
+    r1, r2 = radii[child], radii[parent[child]]
+
+    mid = skel.nodes.copy()
+    mid[child] += 0.5 * vec
+    volumes = np.zeros(len(skel.nodes), dtype=float)
+    volumes[child] = np.pi * length / 3 * (r1 ** 2 + r1 * r2 + r2 ** 2)
+    return volumes, mid
 
 
 def get_xyz_profile(
@@ -39,12 +64,7 @@ def get_xyz_profile(
         base_unit = skel.meta.get("unit", "µm")
         unit = f"{base_unit} / {base_unit}³"
     elif measure == "volume":
-        density, nodes = xy_column_volume(
-            skel,
-            voxel_size=voxel_size,
-            include_soma=include_soma,
-            radius_metric=radius_metric
-        )
+        density, nodes = segment_volumes(skel, radius_metric=radius_metric)
         base_unit = skel.meta.get("unit", "µm")
         unit = f"{base_unit}³ / {base_unit}³"
     elif measure in ("branch_points", "tips"):
