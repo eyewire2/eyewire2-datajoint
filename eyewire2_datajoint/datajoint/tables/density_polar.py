@@ -116,7 +116,7 @@ class DensityPolarTemplate(dj.Computed):
         skel = load_skel(swc_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
-            coordinate_system="polar", **self._profile_kws, **polar_dens_kws)
+            coordinate_system="polar", **{**self._profile_kws, **polar_dens_kws})
 
         row = dict(
             **key,
@@ -226,9 +226,12 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
         swc_file = self._swc_path(key)
         skel = load_skel(swc_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
 
+        if verbose:
+            print(f"{r_edges=}, {t_edges=}, {z_edges=}")
+        
         polar_profile_dict = get_xyz_profile(
             skel=skel, edges=[r_edges, t_edges, z_edges],
-            coordinate_system="polar", **self._profile_kws, **polar_dens_kws)
+            coordinate_system="polar", **{**self._profile_kws, **polar_dens_kws})
 
         histogram = polar_profile_dict['histogram']  # (Nr, Nt, Nz), raw mass per bin
         total_length = float(histogram.sum())

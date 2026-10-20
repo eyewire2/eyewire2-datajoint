@@ -16,6 +16,7 @@ import skeliner as sk
 from matplotlib import pyplot as plt
 from pywarper.unwarper import unwarp_nodes, unwarp_skeleton
 from tqdm import tqdm
+import zipfile
 
 from eyewire2_datajoint.datajoint.tables.density_polar import (
     DensityPolarMarginalsTemplate, _plot_r_marginal, _plot_theta_marginal, _plot_z_marginal,
@@ -185,7 +186,10 @@ def _make_cheap_compute(args):
     ``needs_full`` rather than raised -- so only genuine errors (e.g. a
     missing file) propagate out of the pool."""
     key, skel_file = args
-    skel = load_skel(skel_file, target_unit='um')
+    try:
+        skel = load_skel(skel_file, target_unit='um')
+    except zipfile.BadZipFile as e:
+        raise RuntimeError(f"Corrupt skeleton npz for {key}: {skel_file}") from e
     if 'calibrated' not in skel.radii:
         return dict(key=key, swc_cal_file=None, needs_full=True)
     swc_cal_file = str(skel_file).replace('.npz', '_cal.swc')

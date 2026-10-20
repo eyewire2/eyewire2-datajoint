@@ -325,6 +325,16 @@ def load_mesh(mesh_file: str | os.PathLike) -> Trimesh:
             raise FileNotFoundError(f"Mesh file {mesh_file} does not exist.")
         return load_mesh_npz(mesh_file)
 
+    # A row written before the format switch may still name the '.obj'/'.obj.gz' path
+    # after `convert_existing` replaced the file on disk with its '.npz' sibling.
+    if not os.path.isfile(mesh_file) and not os.path.isfile(mesh_file + '.gz'):
+        for suffix in ('.obj.gz', '.obj'):
+            if mesh_file.endswith(suffix):
+                npz_file = mesh_file[: -len(suffix)] + '.npz'
+                if os.path.isfile(npz_file):
+                    return load_mesh_npz(npz_file)
+                break
+
     # --- legacy gzipped/plain OBJ ---------------------------------------------
     # A legacy row may hold either the '.obj' or the '.obj.gz' path, so accept a '.obj'
     # path whose file is actually compressed too.

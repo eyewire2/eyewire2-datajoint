@@ -48,6 +48,9 @@ diagram
 # %%
 # morph_schema.drop()
 
+# %%
+#(SkelFinal & {'cell': 720575940579314473, 'ds': 2, 'skel_kws_id': 0, 'surface_id': 2, 'warper_id': 2}).delete()
+
 # %% [markdown]
 # # Datasets
 
@@ -570,9 +573,6 @@ MorphoPyStatPruned().populate(processes=20, display_progress=True)
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_polar_density
 
 populate_polar_density()
-
-# %%
-#DensityPolarParams().fetch()
 
 # %%
 DensityPolarMarginals().plot1()

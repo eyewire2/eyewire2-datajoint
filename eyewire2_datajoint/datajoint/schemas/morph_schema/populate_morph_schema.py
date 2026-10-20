@@ -257,6 +257,10 @@ def populate_morphopy_stats():
     MorphoPyStatAxon().populate(processes=10, display_progress=True, suppress_errors=True)
 
 
+
+_VOLUME_MAX_HULL_DIAMETER_UM = 100
+
+
 def populate_polar_density():
     for cfg in CONFIG['density_polar_params']:
         pid = cfg['polar_dens_id']
@@ -283,7 +287,14 @@ def populate_polar_density():
         )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            DensityPolarMarginals().populate(*populate_args, **kws)
+            # measure="volume" params go to the calibrated volume table only;
+            # everything else (length, tips, ...) to the original table.
+            is_volume = cfg['polar_dens_kws'].get('measure') == 'volume'
+            if is_volume:
+                # For now only small cells (cells without a ConvexHull row are skipped).
+                populate_args.append(ConvexHull() & f'hull_diameter < {_VOLUME_MAX_HULL_DIAMETER_UM}')
+            tab = DensityPolarVolumeMarginals() if is_volume else DensityPolarMarginals()
+            tab.populate(*populate_args, **kws)
 
 
 def populate_z_properties(z_restriction = "polar_dens_id=1"):
