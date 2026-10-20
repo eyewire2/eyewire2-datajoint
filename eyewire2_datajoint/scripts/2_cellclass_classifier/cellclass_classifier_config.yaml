@@ -183,7 +183,16 @@ classifier:
   test_size: 0.2
   val_size: 0.2
   other_threshold: 0.0
-  ultra_rare_min_count: 3
+  # With cv enabled, each fold model trains on (n_splits-1)/n_splits of the data and
+  # train_random_forest splits that again, so rare classes need more examples (>= ~6).
+  ultra_rare_min_count: 6
+  # Cross-fitting: labeled cells are predicted only by models that did not train on them
+  # (out-of-fold), so their probabilities are honest uncertainties. Other cells get the
+  # mean over the fold models. enabled: false = single model on all labels (old behavior).
+  cv:
+    enabled: true
+    n_splits: 3
+    random_state: 100
 
 # Binary Fragment-vs-OK classifier on the same features, trained on the human
 # "Mesh Status" labels listed in train_labels.
@@ -204,6 +213,10 @@ fragment_classifier:
   calibrate: true
   test_size: 0.2
   val_size: 0.2
+  cv:
+    enabled: true
+    n_splits: 3
+    random_state: 100
 
 output:
   dir: all_neurons

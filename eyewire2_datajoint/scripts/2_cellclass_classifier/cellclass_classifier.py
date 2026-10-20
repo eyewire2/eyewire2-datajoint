@@ -31,7 +31,9 @@ import numpy as np
 import pandas as pd
 
 from eyewire2_datajoint.paths import resolve_io_dir, set_data_dir
-from eyewire2_datajoint.utils.classifier import make_basis, predict_top_classes, train_random_forest
+from eyewire2_datajoint.utils.classifier import (
+    cross_fit_predict_proba, make_basis, predict_top_classes, top_classes_from_proba, train_random_forest,
+)
 from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_predictions
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
 from eyewire2_datajoint.utils.io import latest_pickle, load_config
@@ -253,13 +255,34 @@ def train_and_predict(df, feat_cols_norm, cfg):
     }).fillna(0).astype(int).sort_values('total', ascending=False)
     logger.info(f"Label counts (total vs. in train set):\n{label_counts}")
 
-    clf = _train_rf(df.loc[incl_clf, feat_cols_norm].values, df.loc[incl_clf, target_col], clf_cfg)
-
-    y_classes = np.unique(df.loc[incl_clf, target_col])
-    logger.info(f"Predicting over {y_classes.size} classes: {list(y_classes)}")
-    df_pred = predict_top_classes(
-        clf['rf'], df[feat_cols_norm].values, df=df,
-        top_k=int(y_classes.size), other_threshold=clf_cfg.get('other_threshold', 0.0))
+    X_all = df[feat_cols_norm].values
+    cv_cfg = clf_cfg.get('cv', {})
+    if cv_cfg.get('enabled', False):
+        y_all = df[target_col].values
+        proba, y_classes, fold_id, proba_std = cross_fit_predict_proba(
+            X_all, y_all, incl_clf.values,
+            train_fn=lambda X, y: _train_rf(X, y, clf_cfg),
+            n_splits=cv_cfg.get('n_splits', 3), random_state=cv_cfg.get('random_state', 100))
+        oof = fold_id >= 0
+        oof_acc = np.mean(y_classes[proba[oof].argmax(axis=1)] == y_all[oof].astype(str))
+        logger.info(f"Cross-fit ({cv_cfg.get('n_splits', 3)} folds): out-of-fold accuracy on {int(oof.sum())} "
+                    f"labeled cells = {oof_acc:.3f}")
+        logger.info("Out-of-fold confusion (rows=true, cols=predicted):\n"
+                    f"{pd.crosstab(pd.Series(y_all[oof].astype(str), name='true'), pd.Series(y_classes[proba[oof].argmax(axis=1)], name='pred'))}")
+        logger.info(f"Predicting over {y_classes.size} classes: {list(y_classes)}")
+        df_pred = top_classes_from_proba(
+            proba, y_classes, df, top_k=int(y_classes.size),
+            other_threshold=clf_cfg.get('other_threshold', 0.0))
+        df['cellclass_oof'] = oof
+        df['cellclass_fold'] = fold_id
+        df['cellclass_prob_std'] = proba_std
+    else:
+        clf = _train_rf(df.loc[incl_clf, feat_cols_norm].values, df.loc[incl_clf, target_col], clf_cfg)
+        y_classes = np.unique(df.loc[incl_clf, target_col])
+        logger.info(f"Predicting over {y_classes.size} classes: {list(y_classes)}")
+        df_pred = predict_top_classes(
+            clf['rf'], X_all, df=df,
+            top_k=int(y_classes.size), other_threshold=clf_cfg.get('other_threshold', 0.0))
 
     df['cellclass_pred'] = df_pred['pred_1']
     df['cellclass_pred_prob'] = df_pred['pred_1_prob']
@@ -292,7 +315,24 @@ def train_and_predict_fragment(df, feat_cols_norm, cfg):
         f"Fragment classifier: training on {int(incl_clf.sum())}/{len(df)} rows; label counts:\n"
         f"{df.loc[incl_clf, target_col].value_counts()}")
 
-    clf = _train_rf(df.loc[incl_clf, feat_cols_norm].values, df.loc[incl_clf, target_col], frag_cfg)
+    X_all = df[feat_cols_norm].values
+    cv_cfg = frag_cfg.get('cv', {})
+    if cv_cfg.get('enabled', False):
+        y_all = df[target_col].values
+        proba_all, classes, fold_id, _ = cross_fit_predict_proba(
+            X_all, y_all, incl_clf.values,
+            train_fn=lambda X, y: _train_rf(X, y, frag_cfg),
+            n_splits=cv_cfg.get('n_splits', 3), random_state=cv_cfg.get('random_state', 100))
+        classes = list(classes)
+        oof = fold_id >= 0
+        oof_acc = np.mean(np.array(classes)[proba_all[oof].argmax(axis=1)] == y_all[oof].astype(str))
+        logger.info(f"Fragment classifier cross-fit: out-of-fold accuracy on {int(oof.sum())} labeled cells = {oof_acc:.3f}")
+        df['mesh_status_oof'] = oof
+        predict_proba = lambda mask: proba_all[mask]
+    else:
+        clf = _train_rf(df.loc[incl_clf, feat_cols_norm].values, df.loc[incl_clf, target_col], frag_cfg)
+        classes = list(clf['rf'].classes_)
+        predict_proba = lambda mask: clf['rf'].predict_proba(X_all[mask])
 
     # The model only ever sees main-spreadsheet cells (mostly AC/RGC), so its output on
     # other populations (e.g. the ~46k bipolar cells, which are small like fragments) is
@@ -302,10 +342,8 @@ def train_and_predict_fragment(df, feat_cols_norm, cfg):
     else:
         pred_mask = np.ones(len(df), dtype=bool)
 
-    classes = list(clf['rf'].classes_)
     fragment_prob = np.full(len(df), np.nan)
-    fragment_prob[pred_mask] = clf['rf'].predict_proba(
-        df.loc[pred_mask, feat_cols_norm].values)[:, classes.index('Fragment')]
+    fragment_prob[pred_mask] = predict_proba(pred_mask)[:, classes.index('Fragment')]
     is_fragment = fragment_prob >= thresh  # NaN compares False
 
     df['fragment_prob'] = fragment_prob

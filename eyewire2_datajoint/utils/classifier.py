@@ -11,7 +11,7 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.frozen import FrozenEstimator
 from sklearn.metrics import accuracy_score, confusion_matrix
-from sklearn.model_selection import StratifiedShuffleSplit
+from sklearn.model_selection import StratifiedKFold, StratifiedShuffleSplit
 
 BASIS_TYPES = {
     'bspline': skfda.representation.basis.BSplineBasis,
@@ -494,10 +494,63 @@ def plot_feature_importance(rf, feature_names, nmax=10):
 def predict_top_classes(model, X_new, df, top_k=3, other_threshold=0.4, verbose=False):
     if X_new.shape[0] != df.shape[0]:
         raise ValueError('Size mismatch between df and X_new')
+    return top_classes_from_proba(
+        model.predict_proba(X_new), model.classes_, df,
+        top_k=top_k, other_threshold=other_threshold, verbose=verbose)
+
+
+def cross_fit_predict_proba(X, y, train_mask, train_fn, n_splits=3, random_state=100):
+    """Out-of-fold class probabilities for labeled rows, ensemble probabilities for the rest.
+
+    Rows where `train_mask` is True are split into `n_splits` stratified folds; a model is
+    trained (via `train_fn(X_train, y_train)`, which must return a dict with an ``'rf'``
+    model, like `train_random_forest`) on all other folds and used to predict the held-out
+    fold, so no labeled row is ever scored by a model that saw its label. Rows outside
+    `train_mask` were in no training set and get the mean over the fold models.
+
+    Returns (proba, classes, fold_id, proba_std):
+      proba     (n_rows, n_classes) on the common sorted class list `classes` (a fold model
+                missing a rare class contributes 0 for it)
+      fold_id   (n_rows,) fold the row was held out in, -1 for rows outside `train_mask`
+      proba_std (n_rows,) std across fold models of the probability of the row's top class
+                (NaN for labeled rows, which only have one model's prediction)
+    """
+    X = np.asarray(X)
+    y = np.asarray(y, dtype=object)
+    train_mask = np.asarray(train_mask, dtype=bool)
+    train_idx = np.where(train_mask)[0]
+    classes = np.unique(y[train_idx].astype(str))
+    class_pos = {c: i for i, c in enumerate(classes)}
+
+    skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+    fold_id = np.full(len(X), -1)
+    fold_probas = []
+    for k, (tr, te) in enumerate(skf.split(train_idx, y[train_idx].astype(str))):
+        print(f"\n--- Cross-fit fold {k + 1}/{n_splits}: train on {len(tr)}, predict {len(te)} held-out ---")
+        res = train_fn(X[train_idx[tr]], y[train_idx[tr]])
+        model = res['rf']
+        p = np.zeros((len(X), len(classes)))
+        cols = [class_pos[str(c)] for c in model.classes_]
+        p[:, cols] = model.predict_proba(X)
+        fold_probas.append(p)
+        fold_id[train_idx[te]] = k
+
+    stack = np.stack(fold_probas)  # (n_splits, n_rows, n_classes)
+    proba = stack.mean(axis=0)
+    labeled = fold_id >= 0
+    proba[labeled] = stack[fold_id[labeled], np.where(labeled)[0]]
+
+    top = proba.argmax(axis=1)
+    proba_std = stack[:, np.arange(len(X)), top].std(axis=0)
+    proba_std[labeled] = np.nan
+    return proba, classes, fold_id, proba_std
+
+
+def top_classes_from_proba(probabilities, class_names, df, top_k=3, other_threshold=0.4, verbose=False):
+    if probabilities.shape[0] != df.shape[0]:
+        raise ValueError('Size mismatch between df and probabilities')
 
     df_result = df.copy()
-    probabilities = model.predict_proba(X_new)
-    class_names = model.classes_
     top_k = min(top_k, len(class_names))
 
     # Initialize columns
