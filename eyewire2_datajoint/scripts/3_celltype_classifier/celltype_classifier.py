@@ -38,7 +38,7 @@ from scipy.stats import gaussian_kde
 
 from eyewire2_datajoint.paths import resolve_io_dir, set_data_dir
 from eyewire2_datajoint.utils.classifier import (
-    cross_fit_predict_proba, make_basis, predict_top_classes, top_classes_from_proba, train_random_forest,
+    cross_fit_predict_proba, make_basis, predict_top_classes, save_classifier_report_pdf, top_classes_from_proba, train_random_forest,
 )
 from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_predictions
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
@@ -161,14 +161,34 @@ def train_and_predict(df, feat_cols_norm, cfg):
     logger.info(f"Excluding {int((df['valid_celltype'] & ~df['valid_mesh']).sum())} labeled cells "
                 f"from training due to mesh_status")
 
-    celltypes_all, celltype_counts = np.unique(df[target_col][valid_train], return_counts=True)
-    ignore_types = set(celltypes_all[celltype_counts < clf_cfg.get('ultra_rare_min_count', 3)])
-    ignore_types = ignore_types.union(clf_cfg.get('ignore_types_extra', []))
-    logger.debug(f"Ignoring {len(ignore_types)} celltypes: {sorted(ignore_types)}")
+    min_count = clf_cfg.get('ultra_rare_min_count', 3)
+    extra_ignore = set(clf_cfg.get('ignore_types_extra', []))
+    counts = df.loc[valid_train, target_col].value_counts()
+    rare = set(counts[counts < min_count].index)
+    ignore_types = rare | extra_ignore
 
     incl_features = df[feat_cols_norm].notna().all(axis=1)
     incl_clf = incl_features & valid_train & ~df[target_col].isin(ignore_types)
-    logger.info(f"Training on {int(incl_clf.sum())}/{len(df)} rows (target={target_col!r})")
+    logger.info(f"Training on {int(incl_clf.sum())}/{len(df)} rows (target={target_col!r}); "
+                f"{int(valid_train.sum())} valid labeled, {int((valid_train & ~incl_features).sum())} of them lack features")
+
+    if ignore_types:
+        ignored = pd.DataFrame({
+            'n_valid_labeled': [int(counts.get(t, 0)) for t in sorted(ignore_types)],
+            'reason': [
+                ' + '.join(r for r, hit in (
+                    ('in ignore_types_extra', t in extra_ignore),
+                    (f'< {min_count} examples (ultra_rare_min_count)', t in rare)) if hit)
+                for t in sorted(ignore_types)],
+        }, index=pd.Index(sorted(ignore_types), name='ignored celltype'))
+        logger.info(f"Ignoring {len(ignored)} celltypes (not trained on, still predicted as other types):\n{ignored}")
+
+    label_counts = pd.DataFrame({
+        'valid_labeled': counts,
+        'in_train_set': df.loc[incl_clf, target_col].value_counts(),
+    }).fillna(0).astype(int).sort_values('in_train_set', ascending=False)
+    logger.info(f"Celltypes in training ({int((label_counts['in_train_set'] > 0).sum())}); "
+                f"valid labeled vs. in train set:\n{label_counts[label_counts['in_train_set'] > 0]}")
 
     def train_fn(X, y):
         return train_random_forest(
@@ -200,12 +220,15 @@ def train_and_predict(df, feat_cols_norm, cfg):
         per_type = (pd.Series(pred_oof == y_all[oof].astype(str), index=y_all[oof].astype(str))
                     .groupby(level=0).agg(['count', 'mean']).rename(columns={'mean': 'oof_recall'}))
         logger.info(f"Out-of-fold recall per celltype:\n{per_type}")
+        eval_set = (y_all[oof].astype(str), pred_oof, 'out-of-fold', proba[oof].max(axis=1))
         df_pred = top_classes_from_proba(proba, classes, df, top_k=top_k, other_threshold=other_threshold)
         df['celltype_oof'] = oof
         df['celltype_fold'] = fold_id
         df['celltype_prob_std'] = proba_std
     else:
         clf = train_fn(df.loc[incl_clf, feat_cols_norm].values, df.loc[incl_clf, target_col])
+        eval_set = (clf['y_test'], clf['y_test_pred'], 'held-out test split',
+                    clf['rf'].predict_proba(clf['X_test']).max(axis=1))
         df_pred = predict_top_classes(
             clf['rf'], df[feat_cols_norm].values, df=df, top_k=top_k, other_threshold=other_threshold)
 
@@ -217,7 +240,21 @@ def train_and_predict(df, feat_cols_norm, cfg):
         'pred_3': 'celltype_pred3', 'pred_3_prob': 'celltype_pred3_prob',
     })], axis=1)
 
-    return df
+    return df, eval_set
+
+
+def save_report(eval_set, df, cfg):
+    y_true, y_pred, source, conf = eval_set
+    out_cfg = cfg['output']
+    out_dir = resolve_io_dir(out_cfg)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # Daystamp (not the hourly pickle timestamp) so reports from different days sit side by side.
+    filename_template = out_cfg.get('report_filename_template', 'classifier_report_{daystamp}.pdf')
+    save_path = out_dir / filename_template.format(daystamp=date.today().isoformat())
+    save_classifier_report_pdf(
+        y_true, y_pred, conf, save_path, title=f"{cfg['classifier']['target_col']}, {source}",
+        all_pred=df['celltype_pred'])
+    logger.info(f"Saved classifier report to {save_path}")
 
 
 def save_outputs(df, feat_cols_norm, cfg):
@@ -276,12 +313,13 @@ def main(config_path, data_dir=None, no_save=False, no_db_write=False, verbose=F
     df = filter_candidates(df, cfg)
     df = compute_depth_weights(df, cfg)
     df, feat_cols_norm = engineer_features(df, cfg)
-    df = train_and_predict(df, feat_cols_norm, cfg)
+    df, eval_set = train_and_predict(df, feat_cols_norm, cfg)
 
     if no_save:
         logger.info("--no-save set, skipping pickle write")
     else:
         save_outputs(df, feat_cols_norm, cfg)
+        save_report(eval_set, df, cfg)
 
     if no_db_write:
         logger.info("--no-db-write set, skipping database write")

@@ -115,6 +115,7 @@ classifier:
     - "Medium-field low in IPL sustained"
     - "Medium-field low in IPL transient"
     - "Medium-field deep in IPL"
+    - EW82
 
 output:
   dir: clf_rgcs_and_acs

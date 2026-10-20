@@ -30,17 +30,48 @@ file_path, df = spsh_utils.load_main(verbose=True)
 df['Confidence Cell Type (machine)'] = df['Confidence Cell Type (machine)'].astype(float)
 
 # %%
-is_human_sac = df['Cell Type'].isin(['ON SAC', 'OFF SAC']) & (~(~df['Cell Type (machine)'].isin(['ON SAC', 'OFF SAC']) & df['Confidence Cell Type (machine)'] > 0.5)) &  df['Cell Type (machine)'].notna()
-is_machine_sac = (df['Cell Type (machine)'].isin(['ON SAC', 'OFF SAC']) & df['Confidence Cell Type (machine)'].astype(float) > 0.8) & (df['Cell Type'].isin(['ON SAC', 'OFF SAC']) | df['Cell Type'].isna())
+# Latest SegID as python ints (float64 would lose precision for 18-digit IDs)
+# (object dtype: a None-containing int column would otherwise be upcast to float64)
+df['seg_id_int'] = pd.Series(
+    [int(x) if pd.notna(x) and str(x).strip() != '' else None for x in df['Latest SegID']],
+    index=df.index, dtype=object,
+)
 
-is_sac = is_human_sac | is_machine_sac
-
-print(f"{sum(is_human_sac)}")
-print(f"{sum(is_machine_sac)}")
-print(f"{sum(is_sac)}")
+is_human_sac = (
+    df['Cell Type'].isin(['ON SAC', 'OFF SAC'])
+    & ~(~df['Cell Type (machine)'].isin(['ON SAC', 'OFF SAC']) & (df['Confidence Cell Type (machine)'] > 0.5))
+    & df['Cell Type (machine)'].notna()
+)
+is_machine_sac = (
+    df['Cell Type (machine)'].isin(['ON SAC', 'OFF SAC'])
+    & (df['Confidence Cell Type (machine)'] > 0.9)
+    & (df['Cell Type'].isin(['ON SAC', 'OFF SAC']) | df['Cell Type'].isna())
+    & (df['Cell Class (machine)'] == 'AC')
+)
 
 # %%
-df.loc[is_human_sac, ['Cell Type', 'Cell Type (machine)']]
+# Machine-only SACs are only accepted if manually approved
+approved_ids = [
+    720575940548394425, 720575940550014011, 720575940551774912, 720575940552031560, 720575940553326531, 720575940553514842, 720575940555652590, 720575940556019427, 720575940556665282, 720575940556672578, 720575940557716726, 720575940558159228, 720575940558213353, 720575940558318946, 720575940558745146, 720575940558933259, 720575940559029464, 720575940559228942, 720575940559294478, 720575940559400932, 720575940560577837, 720575940561822897, 720575940561867726, 720575940562017674, 720575940562330782, 720575940563008229, 720575940563214731, 720575940563455827, 720575940563996571, 720575940565343901, 720575940565497076, 720575940568520626, 720575940568633199, 720575940568646668, 720575940568742541, 720575940569509642, 720575940571120274, 720575940571195457, 720575940571608625, 720575940571633083, 720575940573430684, 720575940574000540, 720575940574091932, 720575940575982153, 720575940576996526, 720575940577471406, 720575940577657109, 720575940578577362, 720575940583981179, 720575940584214334
+]
+
+is_approved = df['seg_id_int'].isin(approved_ids)
+is_machine_sac_approved = is_machine_sac & ~is_human_sac & is_approved
+
+# %%
+# Machine candidates (not human-labelled) that are still awaiting approval
+df.loc[is_machine_sac & ~is_human_sac & ~is_approved & df['seg_id_int'].notnull(), ['Cell Type', 'Cell Type (machine)', 'Latest SegID']]
+
+# %%
+is_sac = is_human_sac | is_machine_sac_approved
+
+print(f"human: {sum(is_human_sac)}")
+print(f"machine (all): {sum(is_machine_sac)}")
+print(f"machine (approved, not human): {sum(is_machine_sac_approved)}")
+print(f"total: {sum(is_sac)}")
+
+# %%
+df.loc[is_human_sac, ['Cell Type', 'Cell Type (machine)', 'Latest SegID']]
 
 # %%
 df.loc[is_sac, 'Cell Type (machine)'].isna().sum()
@@ -50,8 +81,8 @@ sns.histplot(data=df.loc[is_sac], x='Cell Type', y='Cell Type (machine)')
 plt.show()
 
 # %%
-is_on_sac = (df['Cell Type (machine)'] == 'ON SAC') & is_sac & df['Latest SegID'].notnull()
-is_off_sac = (df['Cell Type (machine)'] == 'OFF SAC') & is_sac & df['Latest SegID'].notnull()
+is_on_sac = (df['Cell Type (machine)'] == 'ON SAC') & is_sac & df['seg_id_int'].notnull()
+is_off_sac = (df['Cell Type (machine)'] == 'OFF SAC') & is_sac & df['seg_id_int'].notnull()
 
 # %% [markdown]
 # # Create neuroglancer links for ON and OFF SACs
@@ -100,7 +131,7 @@ print(LINKS_FILE)
 on_sac_ids = (
     df.loc[is_on_sac]
       .sort_values('Confidence Cell Type (machine)', ascending=False)
-      ['Latest SegID']
+      ['seg_id_int']
       .drop_duplicates()
       .tolist()
 )
@@ -108,7 +139,7 @@ on_sac_ids = (
 off_sac_ids = (
     df.loc[is_off_sac]
       .sort_values('Confidence Cell Type (machine)', ascending=False)
-      ['Latest SegID']
+      ['seg_id_int']
       .drop_duplicates()
       .tolist()
 )
@@ -127,12 +158,16 @@ print(f"Links saved to {LINKS_FILE}")
 
 # %%
 non_sacs = [720575940559952435, 720575940563455827, 720575940559420039, 720575940561847013, 720575940563214731, 720575940554051465, 720575940574326589,
-            720575940562250634, 720575940550828002, 720575940575305776, 720575940580916661, 720575940568653197, 720575940553034691, 720575940575357433,
+            720575940562250634, 720575940575305776, 720575940580916661, 720575940568653197, 720575940553034691, 720575940575357433,
             720575940565312413, 720575940576935839]
 
+# 720575940550828002, 
+
+# actual SACs, but misplaced 720575940554051465, 720575940576935839
+
 # %%
-on_sacs_filtered = set(on_sac_ids) - set([str(c) for c in non_sacs])
-off_sacs_filtered = set(off_sac_ids) - set([str(c) for c in non_sacs])
+on_sacs_filtered = set(on_sac_ids) - set(non_sacs)
+off_sacs_filtered = set(off_sac_ids) - set(non_sacs)
 
 print(f"{len(on_sac_ids)=}; {len(off_sac_ids)=}")
 print(f"{len(on_sacs_filtered)=}; {len(off_sacs_filtered)=}")

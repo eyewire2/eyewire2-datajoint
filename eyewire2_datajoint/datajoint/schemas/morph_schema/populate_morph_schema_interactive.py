@@ -247,11 +247,12 @@ print('done')
 # # Mesh download
 
 # %%
-Mesh().convert_existing(ds=2, verbose=True, n_workers=20, delete_source=True)
-#Mesh().delete_converted_sources(ds=2, dry_run=False, verbose=True)
+(Mesh & "ds=2" & "mesh_file LIKE '%720575940569584246%'")
+
 
 # %%
-all([f.full_path.endswith('.npz') for f in (Mesh & "ds=1").fetch('mesh_file')])
+Mesh().convert_existing(ds=2, verbose=True, n_workers=20, delete_source=True)
+#Mesh().delete_converted_sources(ds=2, dry_run=False, verbose=True)
 
 # %%
 #Mesh().convert_existing(ds=2, verbose=True, n_workers=20)
@@ -284,9 +285,9 @@ Mesh().download_batches(verbose=True, batch_size=10)
 Mesh().populate("ds=2", make_kwargs=dict(verbose=False, download_missing=True), processes=1, display_progress=True, suppress_errors=False)
 
 # %%
-mesh_all_cells = (Mesh() & "ds=2").to_arrays('cell')
+# mesh_all_cells = (Mesh() & "ds=2").to_arrays('cell')
 
-np.save('../../mesh_all_cells', mesh_all_cells)
+# np.save('../../mesh_all_cells', mesh_all_cells)
 
 # %% [markdown]
 # ## Mesh preprocessing
@@ -391,19 +392,7 @@ populate_skel_final()
 # # Radius calibration
 
 # %%
-len(SkelFinalCal())
-
-# %%
 cells = ((SkelFinal - SkelFinalCal.proj()) & "ds=2").to_arrays('cell')
-
-# %%
-len(cells)
-
-# %%
-np.sort(cells)[len(cells)//2]
-
-# %%
-SkelFinal & "cell>720575940560946097"
 
 # %%
 SkelFinalCal().populate_cheap("ds=2", verbose=True, processes=20)
@@ -417,17 +406,6 @@ for ds in [2]:
         display_progress=True, suppress_errors=False,
         make_kwargs=dict(verbose=False),
         processes=10,
-    )
-
-# %%
-for ds in [2]:
-    print('#'*60, f'\n{ds=}', '\n' + '#'*60)
-    SkelFinalCal().populate(
-        f"ds={ds}",
-        SkelFinal & "n_nodes > 10",
-        display_progress=True, suppress_errors=False,
-        make_kwargs=dict(verbose=False),
-        processes=1,
     )
 
 # %%

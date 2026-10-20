@@ -13,3 +13,14 @@ grid_spacing: 5.0
 smoothness: 15
 conformal_jump: 1
 n_anchors: 4
+
+# Node source: 'skel_final' (default) refits from the stored soma-collapsed,
+# pre-warp nodes (extra['nodes_raw']) of existing SkelFinal rows; 'raw' collapses
+# soma nodes of the raw skeletons from scratch (first fit). Cells missing from
+# SkelFinal fall back to the raw path.
+source: skel_final
+ds: 3
+connection:
+  schema: morph
+  schema_name: ageuler_eyewire_ii_morph_v2
+# skel_final_restriction: {skel_hash: ...}  # optional, if several SkelFinal rows per cell

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import re
 import time
 
@@ -6,11 +8,12 @@ import pandas as pd
 import seaborn as sns
 import skfda.representation.basis
 from matplotlib import pyplot as plt
+from matplotlib.backends.backend_pdf import PdfPages
 from scipy.optimize import linear_sum_assignment
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.frozen import FrozenEstimator
-from sklearn.metrics import accuracy_score, confusion_matrix
+from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_fscore_support
 from sklearn.model_selection import StratifiedKFold, StratifiedShuffleSplit
 
 BASIS_TYPES = {
@@ -458,8 +461,178 @@ def plot_train_test_confusion_matrices(y_train, y_train_pred, y_test, y_test_pre
         ax.set_title(f'{name} confusion matrix (n={len(y_true)})')
 
     plt.tight_layout()
-    fig.savefig(save_path, dpi=150)
+    fig.savefig(save_path, dpi=150, bbox_inches='tight')
     plt.close(fig)
+
+
+def _confusion_matrix_figure(y_true, y_pred, title):
+    """Row-normalized (proportion of each true label), diagonalized confusion-matrix
+    heatmap annotated with the raw counts of non-empty cells."""
+    labels = sorted(set(y_true) | set(y_pred), key=_natural_sort_key)
+
+    cm = pd.crosstab(y_true, y_pred).reindex(index=labels, columns=labels, fill_value=0)
+    cm_norm = cm.div(cm.sum(axis=1).replace(0, 1), axis=0)
+    cm_norm = _diagonalize_confusion(cm_norm)
+    cm = cm.loc[cm_norm.index, cm_norm.columns]
+    annot = pd.DataFrame(np.where(cm.values != 0, cm.values.astype(str), ''), index=cm.index, columns=cm.columns)
+
+    side = min(24, 4 + len(labels) * 0.4)
+    fig, ax = plt.subplots(figsize=(side + 1, side))
+    sns.heatmap(
+        cm_norm, annot=annot, fmt='', annot_kws={'fontsize': 6}, cmap='Blues', vmin=0, vmax=1,
+        cbar_kws={'label': 'Proportion of true label'},
+        xticklabels=True, yticklabels=True, linewidths=0.5, linecolor='lightgray', ax=ax,
+    )
+    ax.set_xlabel('Predicted')
+    ax.set_ylabel('True label')
+    ax.set_title(f'{title}\nconfusion matrix (n={len(y_true)}, accuracy={np.mean(y_true.values == y_pred.values):.3f})')
+    fig.tight_layout()
+    return fig
+
+
+def _per_class_figure(y_true, y_pred, title):
+    """Horizontal precision/recall/F1 bars per true class, with its support (n labeled)."""
+    labels = sorted(set(y_true), key=_natural_sort_key)
+    prec, rec, f1, support = precision_recall_fscore_support(y_true, y_pred, labels=labels, zero_division=0)
+    n = len(labels)
+    y = np.arange(n)
+    fig, (ax, ax_n) = plt.subplots(
+        1, 2, figsize=(11, max(5, 1.5 + 0.28 * n)), sharey=True, gridspec_kw={'width_ratios': [4, 1]})
+    h = 0.27
+    ax.barh(y - h, prec, h, label='precision', color='tab:blue')
+    ax.barh(y, rec, h, label='recall', color='tab:orange')
+    ax.barh(y + h, f1, h, label='F1', color='tab:green')
+    ax.set_yticks(y)
+    ax.set_yticklabels(labels)
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1)
+    ax.set_xlabel('score')
+    ax.legend(loc='lower left', fontsize=7)
+    ax.set_title(f'{title}\nper-class precision / recall / F1')
+    ax_n.barh(y, support, color='gray')
+    ax_n.set_xlabel('support (n labeled)')
+    fig.tight_layout()
+    return fig
+
+
+def _confidence_figure(correct, conf, title):
+    """Reliability curve, top-1 confidence histogram (correct vs wrong), and
+    accuracy / coverage as a function of a minimum-confidence threshold."""
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
+
+    ax = axes[0]
+    bins = np.linspace(conf.min(), 1, 11) if conf.min() < 1 else np.array([0.0, 1.0])
+    which = np.clip(np.digitize(conf, bins[1:-1]), 0, len(bins) - 2)
+    xs, ys, ns = [], [], []
+    for b in range(len(bins) - 1):
+        m = which == b
+        if m.any():
+            xs.append(conf[m].mean())
+            ys.append(correct[m].mean())
+            ns.append(m.sum())
+    ax.plot([0, 1], [0, 1], 'k--', lw=1, label='perfect')
+    ax.plot(xs, ys, 'o-', color='tab:blue')
+    for x, y, n in zip(xs, ys, ns):
+        ax.annotate(str(n), (x, y), textcoords='offset points', xytext=(0, 6), ha='center', fontsize=6)
+    ax.set_xlabel('mean top-1 probability (bin)')
+    ax.set_ylabel('observed accuracy (bin)')
+    ax.set_title('Reliability (labels = bin n)')
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1.05)
+
+    ax = axes[1]
+    hist_bins = np.linspace(0, 1, 26)
+    ax.hist([conf[correct], conf[~correct]], bins=hist_bins, stacked=True,
+            color=['tab:green', 'tab:red'], label=['correct', 'wrong'])
+    ax.set_xlabel('top-1 probability')
+    ax.set_ylabel('cells')
+    ax.set_title('Confidence distribution')
+    ax.legend(fontsize=7)
+
+    ax = axes[2]
+    thresholds = np.linspace(0, 0.95, 40)
+    kept = np.array([(conf >= t).mean() for t in thresholds])
+    acc = np.array([correct[conf >= t].mean() if (conf >= t).any() else np.nan for t in thresholds])
+    ax.plot(thresholds, acc, color='tab:blue', label='accuracy of kept')
+    ax.plot(thresholds, kept, color='tab:orange', label='fraction kept')
+    ax.set_xlabel('minimum top-1 probability')
+    ax.set_ylim(0, 1.05)
+    ax.set_title('Accuracy vs. coverage')
+    ax.legend(fontsize=7)
+
+    fig.suptitle(title)
+    fig.tight_layout()
+    return fig
+
+
+def _top_confusions_figure(y_true, y_pred, title, n_top=25):
+    """Bar chart of the most frequent off-diagonal (true -> predicted) pairs."""
+    wrong = y_true.values != y_pred.values
+    pairs = (pd.DataFrame({'true': y_true.values[wrong], 'pred': y_pred.values[wrong]})
+             .value_counts().head(n_top).reset_index(name='n'))
+    # Share of the true class's labeled cells, to separate "common" from "serious" confusions.
+    totals = y_true.value_counts()
+    pairs['frac'] = pairs['n'] / pairs['true'].map(totals)
+    fig, ax = plt.subplots(figsize=(10, max(4, 1.5 + 0.28 * len(pairs))))
+    y = np.arange(len(pairs))
+    ax.barh(y, pairs['n'], color='tab:red')
+    for yi, (n, f) in enumerate(zip(pairs['n'], pairs['frac'])):
+        ax.text(n, yi, f' {f:.0%} of true class', va='center', fontsize=7)
+    ax.set_yticks(y)
+    ax.set_yticklabels([f"{t} \u2192 {p}" for t, p in zip(pairs['true'], pairs['pred'])])
+    ax.invert_yaxis()
+    ax.set_xlabel('cells')
+    ax.set_title(f'{title}\nmost frequent confusions (true \u2192 predicted)')
+    fig.tight_layout()
+    return fig
+
+
+def _prediction_counts_figure(y_true, all_pred, title):
+    """Predicted-class counts over all predicted cells next to the labeled evaluation counts."""
+    all_pred = pd.Series(np.asarray(all_pred).astype(str))
+    labels = sorted(set(all_pred) | set(y_true), key=_natural_sort_key)
+    pred_counts = all_pred.value_counts().reindex(labels, fill_value=0)
+    true_counts = y_true.value_counts().reindex(labels, fill_value=0)
+    y = np.arange(len(labels))
+    fig, ax = plt.subplots(figsize=(10, max(5, 1.5 + 0.28 * len(labels))))
+    h = 0.4
+    ax.barh(y - h / 2, pred_counts.values, h, label=f'predicted, all cells (n={len(all_pred)})', color='tab:blue')
+    ax.barh(y + h / 2, true_counts.values, h, label=f'labeled, evaluation set (n={len(y_true)})', color='gray')
+    ax.set_yticks(y)
+    ax.set_yticklabels(labels)
+    ax.invert_yaxis()
+    ax.set_xscale('symlog')
+    ax.set_xlabel('cells (symlog)')
+    ax.legend(fontsize=7)
+    ax.set_title(f'{title}\npredicted vs. labeled class counts')
+    fig.tight_layout()
+    return fig
+
+
+def save_classifier_report_pdf(y_true, y_pred, conf, save_path, title, all_pred=None):
+    """Save a multi-page PDF report for an evaluation set (out-of-fold or held-out): confusion
+    matrix, per-class precision/recall/F1, confidence calibration and coverage, most frequent
+    confusions, and (if `all_pred` is given) predicted-class counts over all cells.
+
+    `conf` is the top-1 predicted probability of each evaluation cell. No interactive display --
+    meant for unattended runs."""
+    y_true = pd.Series(np.asarray(y_true).astype(str), name='true')
+    y_pred = pd.Series(np.asarray(y_pred).astype(str), name='pred')
+    conf = np.asarray(conf, dtype=float)
+    correct = (y_true.values == y_pred.values)
+
+    with PdfPages(save_path) as pdf:
+        figs = [
+            _confusion_matrix_figure(y_true, y_pred, title),
+            _per_class_figure(y_true, y_pred, title),
+            _confidence_figure(correct, conf, title),
+            _top_confusions_figure(y_true, y_pred, title),
+        ]
+        if all_pred is not None:
+            figs.append(_prediction_counts_figure(y_true, all_pred, title))
+        for fig in figs:
+            pdf.savefig(fig, bbox_inches='tight')
+            plt.close(fig)
 
 
 def plot_feature_importance(rf, feature_names, nmax=10):
@@ -526,9 +699,12 @@ def cross_fit_predict_proba(X, y, train_mask, train_fn, n_splits=3, random_state
     fold_id = np.full(len(X), -1)
     fold_probas = []
     for k, (tr, te) in enumerate(skf.split(train_idx, y[train_idx].astype(str))):
-        print(f"\n--- Cross-fit fold {k + 1}/{n_splits}: train on {len(tr)}, predict {len(te)} held-out ---")
-        res = train_fn(X[train_idx[tr]], y[train_idx[tr]])
+        with contextlib.redirect_stdout(io.StringIO()):  # train_fn's banner/progress prints are noise x n_splits
+            res = train_fn(X[train_idx[tr]], y[train_idx[tr]])
         model = res['rf']
+        print(f"Cross-fit fold {k + 1}/{n_splits}: trained on {len(tr)} cells "
+              f"({len(model.classes_)} classes, {res['training_time']:.1f}s, inner test acc "
+              f"{np.mean(res['y_test_pred'] == res['y_test']):.3f}), held out {len(te)}")
         p = np.zeros((len(X), len(classes)))
         cols = [class_pos[str(c)] for c in model.classes_]
         p[:, cols] = model.predict_proba(X)

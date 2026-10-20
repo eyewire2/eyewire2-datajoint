@@ -19,6 +19,13 @@
 # IPL surface through each layer, and builds the conformal ON/OFF mapping used
 # to warp skeletons into IPL depth coordinates.
 #
+# By default this is a *refit*: the SAC point cloud is taken from the stored
+# pre-warp node positions (`extra['nodes_raw']`, already soma-collapsed) of the
+# cells' existing `SkelFinal` rows. Set `source: raw` in the config to instead
+# collapse the soma nodes of the raw skeletons from scratch (needed for a first
+# fit, when no `SkelFinal` rows exist yet). Cells without a usable `SkelFinal`
+# row fall back to the raw path either way.
+#
 # All dataset-specific paths/parameters come from a YAML config; see
 # fit_SAC_surface_ew2.yaml / fit_SAC_surface_e2006.yaml for examples.
 #
@@ -49,7 +56,7 @@ except NameError:
 parser = argparse.ArgumentParser(description="Fit an ON/OFF SAC surface and conformal mapping.")
 parser.add_argument(
     "--config",
-    default=str(SCRIPT_DIR / "fit_SAC_surface_e2006.yaml"),
+    default=str(SCRIPT_DIR / "fit_SAC_surface_ew2.yaml"),
     help="Path to fit-SAC-surface config YAML file.",
 )
 # parse_known_args ignores extra argv (e.g. a Jupyter kernel's -f flag) so this
@@ -80,10 +87,53 @@ len(on_sacs), len(off_sacs)
 data_root = cfg["data_root"]
 skel_dir = cfg["skel_dir"]
 
+print(skel_dir)
 len(os.listdir(skel_dir))
 
 # %% [markdown]
+# ## Node source
+#
+# `source: skel_final` (default) reads `nodes_raw` from existing `SkelFinal`
+# rows (refit). `source: raw` skips that and collapses soma nodes of every cell
+# below. Cells not found in `SkelFinal` (or lacking `nodes_raw`) are collapsed below.
+
+# %%
+source = cfg.get("source", "skel_final")
+assert source in ("skel_final", "raw"), f"unknown source {source!r}"
+
+all_sacs = np.concatenate([on_sacs, off_sacs])
+nodes_um = {}  # cell -> (n, 3) array in µm, from SkelFinal.nodes_raw
+
+if source == "skel_final":
+    from eyewire2_datajoint.utils.dj_connect import connect
+
+    tabs = connect(cfg)
+    ds = cfg["ds"]
+    rel = tabs.SkelFinal & f"ds={ds}" & "skel_file IS NOT NULL"
+    if cfg.get("skel_final_restriction"):
+        rel = rel & cfg["skel_final_restriction"]
+    rows = (rel & [{"cell": int(c)} for c in all_sacs]).fetch("cell", "skel_file", as_dict=True)
+
+    n_dup = 0
+    for r in tqdm(rows, desc="nodes_raw from SkelFinal"):
+        cell = str(r["cell"])
+        if cell in nodes_um:
+            n_dup += 1  # nodes_raw doesn't depend on the warper; first row wins
+            continue
+        nodes_raw = load_skel(r["skel_file"].full_path, target_unit="um").extra.get("nodes_raw")
+        if nodes_raw is not None:
+            nodes_um[cell] = np.asarray(nodes_raw, dtype=float)
+    if n_dup:
+        print(f"{n_dup} extra SkelFinal row(s) for already-loaded cells ignored "
+              f"(set skel_final_restriction to pick a specific skel_hash/warper_hash)")
+
+missing = [c for c in all_sacs if str(c) not in nodes_um]
+print(f"{len(nodes_um)} cells from SkelFinal.nodes_raw, {len(missing)} via raw soma collapse")
+
+# %% [markdown]
 # ## Collapse soma nodes
+#
+# Only for cells without `SkelFinal.nodes_raw` (all of them if `source: raw`).
 #
 # `skel_dir` holds raw (pre-final) skeletons -- `.npz` for some datasets (e.g.
 # ew2), already-converted `.swc` for others (e.g. e2006) -- where the soma is
@@ -100,7 +150,7 @@ os.makedirs(post_soma_dir, exist_ok=True)
 print(f"Post-soma SWCs: {post_soma_dir}")
 
 # %%
-for cell in tqdm(np.concatenate([on_sacs, off_sacs])):
+for cell in tqdm(missing):
     swc_file = os.path.join(post_soma_dir, f"{cell}.swc")
     if os.path.isfile(swc_file):
         continue
@@ -123,16 +173,26 @@ for cell in tqdm(np.concatenate([on_sacs, off_sacs])):
 # ## Fit surface
 
 # %%
-on_sac_swc_paths = [os.path.join(post_soma_dir, f"{cell}.swc") for cell in on_sacs]
-off_sac_swc_paths = [os.path.join(post_soma_dir, f"{cell}.swc") for cell in off_sacs]
-
 assert len(set(on_sacs).intersection(set(off_sacs))) == 0
 
 # %%
 min_nodes = cfg.get("min_nodes", 0)
 
-x_off, y_off, z_off = read_sac_trace(off_sac_swc_paths, min_nodes=min_nodes)
-x_on, y_on, z_on = read_sac_trace(on_sac_swc_paths, min_nodes=min_nodes)
+
+def collect_trace(cells):
+    """x, y, z (µm) for `cells`: SkelFinal nodes_raw where available, else post-soma SWCs."""
+    swc_cells = [c for c in cells if str(c) not in nodes_um]
+    xyz = [nodes_um[str(c)] for c in cells if str(c) in nodes_um and len(nodes_um[str(c)]) >= min_nodes]
+    parts = [a.T for a in xyz]
+    if swc_cells:
+        parts.append(np.vstack(read_sac_trace(
+            [os.path.join(post_soma_dir, f"{c}.swc") for c in swc_cells], min_nodes=min_nodes)))
+    x, y, z = np.hstack(parts)
+    return x, y, z
+
+
+x_off, y_off, z_off = collect_trace(off_sacs)
+x_on, y_on, z_on = collect_trace(on_sacs)
 
 # %%
 print(f"{x_off.shape=}, {x_off.min()=:.1f}, , {x_off.max()=:.1f}")
@@ -194,5 +254,7 @@ with open(global_map_filepath, "wb") as f:
 
 print(sac_surface_filepath)
 print(global_map_filepath)
+
+# %%
 
 # %%

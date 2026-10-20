@@ -32,7 +32,7 @@ import pandas as pd
 
 from eyewire2_datajoint.paths import resolve_io_dir, set_data_dir
 from eyewire2_datajoint.utils.classifier import (
-    cross_fit_predict_proba, make_basis, predict_top_classes, top_classes_from_proba, train_random_forest,
+    cross_fit_predict_proba, make_basis, predict_top_classes, save_classifier_report_pdf, top_classes_from_proba, train_random_forest,
 )
 from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_predictions
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
@@ -267,6 +267,8 @@ def train_and_predict(df, feat_cols_norm, cfg):
         oof_acc = np.mean(y_classes[proba[oof].argmax(axis=1)] == y_all[oof].astype(str))
         logger.info(f"Cross-fit ({cv_cfg.get('n_splits', 3)} folds): out-of-fold accuracy on {int(oof.sum())} "
                     f"labeled cells = {oof_acc:.3f}")
+        eval_set = (y_all[oof].astype(str), y_classes[proba[oof].argmax(axis=1)], 'out-of-fold',
+                    proba[oof].max(axis=1))
         logger.info("Out-of-fold confusion (rows=true, cols=predicted):\n"
                     f"{pd.crosstab(pd.Series(y_all[oof].astype(str), name='true'), pd.Series(y_classes[proba[oof].argmax(axis=1)], name='pred'))}")
         logger.info(f"Predicting over {y_classes.size} classes: {list(y_classes)}")
@@ -278,6 +280,8 @@ def train_and_predict(df, feat_cols_norm, cfg):
         df['cellclass_prob_std'] = proba_std
     else:
         clf = _train_rf(df.loc[incl_clf, feat_cols_norm].values, df.loc[incl_clf, target_col], clf_cfg)
+        eval_set = (clf['y_test'], clf['y_test_pred'], 'held-out test split',
+                    clf['rf'].predict_proba(clf['X_test']).max(axis=1))
         y_classes = np.unique(df.loc[incl_clf, target_col])
         logger.info(f"Predicting over {y_classes.size} classes: {list(y_classes)}")
         df_pred = predict_top_classes(
@@ -296,7 +300,7 @@ def train_and_predict(df, feat_cols_norm, cfg):
         new_cols[f'cellclass_{y_class}_prob'] = probs
     df = pd.concat([df, pd.DataFrame(new_cols, index=df.index)], axis=1)
 
-    return df, df_pred
+    return df, df_pred, eval_set
 
 
 def train_and_predict_fragment(df, feat_cols_norm, cfg):
@@ -328,10 +332,14 @@ def train_and_predict_fragment(df, feat_cols_norm, cfg):
         oof_acc = np.mean(np.array(classes)[proba_all[oof].argmax(axis=1)] == y_all[oof].astype(str))
         logger.info(f"Fragment classifier cross-fit: out-of-fold accuracy on {int(oof.sum())} labeled cells = {oof_acc:.3f}")
         df['mesh_status_oof'] = oof
+        eval_set = (y_all[oof].astype(str), np.array(classes)[proba_all[oof].argmax(axis=1)], 'out-of-fold',
+                    proba_all[oof].max(axis=1))
         predict_proba = lambda mask: proba_all[mask]
     else:
         clf = _train_rf(df.loc[incl_clf, feat_cols_norm].values, df.loc[incl_clf, target_col], frag_cfg)
         classes = list(clf['rf'].classes_)
+        eval_set = (clf['y_test'], clf['y_test_pred'], 'held-out test split',
+                    clf['rf'].predict_proba(clf['X_test']).max(axis=1))
         predict_proba = lambda mask: clf['rf'].predict_proba(X_all[mask])
 
     # The model only ever sees main-spreadsheet cells (mostly AC/RGC), so its output on
@@ -365,7 +373,19 @@ def train_and_predict_fragment(df, feat_cols_norm, cfg):
         'pred_2': np.where(is_fragment, 'OK', 'Fragment'),
         'pred_2_prob': 1 - df['mesh_status_pred_prob'],
     }, index=df.index)[pred_mask]  # `ds`/`cell` stay in the index; _write_labels reset_index()es them
-    return df, df_pred_mesh
+    return df, df_pred_mesh, eval_set
+
+
+def save_report(eval_set, all_pred, cfg, name):
+    y_true, y_pred, source, conf = eval_set
+    out_cfg = cfg['output']
+    out_dir = resolve_io_dir(out_cfg)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # Daystamp (not the hourly pickle timestamp) so reports from different days sit side by side.
+    filename_template = out_cfg.get('report_filename_template', 'classifier_report_{name}_{daystamp}.pdf')
+    save_path = out_dir / filename_template.format(name=name, daystamp=date.today().isoformat())
+    save_classifier_report_pdf(y_true, y_pred, conf, save_path, title=f"{name}, {source}", all_pred=all_pred)
+    logger.info(f"Saved classifier report to {save_path}")
 
 
 def save_outputs(df, feat_cols_norm, cfg):
@@ -443,15 +463,19 @@ def main(config_path, data_dir=None, no_save=False, no_db_write=False, verbose=F
     df = apply_mesh_status_overrides(df, cfg)
     df = compute_validity_masks(df, cfg)
     df, feat_cols_norm = engineer_features(df, cfg)
-    df, df_pred = train_and_predict(df, feat_cols_norm, cfg)
+    df, df_pred, eval_set = train_and_predict(df, feat_cols_norm, cfg)
     df_pred_mesh = None
+    mesh_eval_set = None
     if 'fragment_classifier' in cfg:
-        df, df_pred_mesh = train_and_predict_fragment(df, feat_cols_norm, cfg)
+        df, df_pred_mesh, mesh_eval_set = train_and_predict_fragment(df, feat_cols_norm, cfg)
 
     if no_save:
         logger.info("--no-save set, skipping pickle write")
     else:
         save_outputs(df, feat_cols_norm, cfg)
+        save_report(eval_set, df['cellclass_pred'], cfg, 'cellclass')
+        if mesh_eval_set is not None:
+            save_report(mesh_eval_set, df['mesh_status_pred'].dropna(), cfg, 'mesh_status')
 
     if no_db_write:
         logger.info("--no-db-write set, skipping database write")
