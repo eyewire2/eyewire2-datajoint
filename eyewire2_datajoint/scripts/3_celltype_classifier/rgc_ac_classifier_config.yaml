@@ -98,7 +98,16 @@ classifier:
   val_size: 0.2
   top_k: 3
   other_threshold: 0.0
-  ultra_rare_min_count: 3
+  # With cv enabled, each fold model trains on (n_splits-1)/n_splits of the data and
+  # train_random_forest splits that again, so rare types need more examples (>= ~6).
+  ultra_rare_min_count: 6
+  # Cross-fitting: labeled cells are predicted only by models that did not train on them
+  # (out-of-fold); other cells get the mean over the fold models. enabled: false = single
+  # model on all labels (old behavior).
+  cv:
+    enabled: true
+    n_splits: 3
+    random_state: 100
   ignore_types_extra:
     - A17
     - A1

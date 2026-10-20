@@ -37,7 +37,9 @@ import pandas as pd
 from scipy.stats import gaussian_kde
 
 from eyewire2_datajoint.paths import resolve_io_dir, set_data_dir
-from eyewire2_datajoint.utils.classifier import make_basis, predict_top_classes, train_random_forest
+from eyewire2_datajoint.utils.classifier import (
+    cross_fit_predict_proba, make_basis, predict_top_classes, top_classes_from_proba, train_random_forest,
+)
 from eyewire2_datajoint.utils.classifier_db import filter_valid_cells, write_predictions
 from eyewire2_datajoint.utils.combine_features import compute_combined_features
 from eyewire2_datajoint.utils.dj_connect import connect
@@ -168,24 +170,44 @@ def train_and_predict(df, feat_cols_norm, cfg):
     incl_clf = incl_features & valid_train & ~df[target_col].isin(ignore_types)
     logger.info(f"Training on {int(incl_clf.sum())}/{len(df)} rows (target={target_col!r})")
 
-    clf = train_random_forest(
-        X=df.loc[incl_clf, feat_cols_norm].values,
-        y=df.loc[incl_clf, target_col],
-        apply_augmentation=clf_cfg.get('apply_augmentation', False),
-        balance_rare_classes=clf_cfg.get('balance_rare_classes', False),
-        augment_ratio=clf_cfg.get('augment_ratio', 0.5),
-        noise_level=clf_cfg.get('noise_level', 0.1),
-        class_weight=clf_cfg.get('class_weight', 'balanced'),
-        random_state=clf_cfg.get('random_state', 100),
-        max_depth=clf_cfg.get('max_depth', 8),
-        calibrate=clf_cfg.get('calibrate', True),
-        test_size=clf_cfg.get('test_size', 0.2),
-        val_size=clf_cfg.get('val_size', 0.2),
-    )
+    def train_fn(X, y):
+        return train_random_forest(
+            X=X, y=y,
+            apply_augmentation=clf_cfg.get('apply_augmentation', False),
+            balance_rare_classes=clf_cfg.get('balance_rare_classes', False),
+            augment_ratio=clf_cfg.get('augment_ratio', 0.5),
+            noise_level=clf_cfg.get('noise_level', 0.1),
+            class_weight=clf_cfg.get('class_weight', 'balanced'),
+            random_state=clf_cfg.get('random_state', 100),
+            max_depth=clf_cfg.get('max_depth', 8),
+            calibrate=clf_cfg.get('calibrate', True),
+            test_size=clf_cfg.get('test_size', 0.2),
+            val_size=clf_cfg.get('val_size', 0.2),
+        )
 
-    df_pred = predict_top_classes(
-        clf['rf'], df[feat_cols_norm].values, df=df,
-        top_k=clf_cfg.get('top_k', 3), other_threshold=clf_cfg.get('other_threshold', 0.0))
+    top_k = clf_cfg.get('top_k', 3)
+    other_threshold = clf_cfg.get('other_threshold', 0.0)
+    cv_cfg = clf_cfg.get('cv', {})
+    if cv_cfg.get('enabled', False):
+        y_all = df[target_col].values
+        proba, classes, fold_id, proba_std = cross_fit_predict_proba(
+            df[feat_cols_norm].values, y_all, incl_clf.values, train_fn,
+            n_splits=cv_cfg.get('n_splits', 3), random_state=cv_cfg.get('random_state', 100))
+        oof = fold_id >= 0
+        pred_oof = classes[proba[oof].argmax(axis=1)]
+        logger.info(f"Cross-fit ({cv_cfg.get('n_splits', 3)} folds): out-of-fold accuracy on {int(oof.sum())} "
+                    f"labeled cells = {np.mean(pred_oof == y_all[oof].astype(str)):.3f}")
+        per_type = (pd.Series(pred_oof == y_all[oof].astype(str), index=y_all[oof].astype(str))
+                    .groupby(level=0).agg(['count', 'mean']).rename(columns={'mean': 'oof_recall'}))
+        logger.info(f"Out-of-fold recall per celltype:\n{per_type}")
+        df_pred = top_classes_from_proba(proba, classes, df, top_k=top_k, other_threshold=other_threshold)
+        df['celltype_oof'] = oof
+        df['celltype_fold'] = fold_id
+        df['celltype_prob_std'] = proba_std
+    else:
+        clf = train_fn(df.loc[incl_clf, feat_cols_norm].values, df.loc[incl_clf, target_col])
+        df_pred = predict_top_classes(
+            clf['rf'], df[feat_cols_norm].values, df=df, top_k=top_k, other_threshold=other_threshold)
 
     df = pd.concat([df, df_pred[[
         'pred_1', 'pred_1_prob', 'pred_2', 'pred_2_prob', 'pred_3', 'pred_3_prob',
