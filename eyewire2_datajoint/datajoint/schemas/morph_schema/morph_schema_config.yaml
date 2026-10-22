@@ -30,10 +30,14 @@ sac_surfaces:
     ds: 1
     surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew1/sac-surface/20251016/sac_surface_j1_a16.npz"
     global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew1/sac-surface/20251016/global_map_j1_a16.npz"
-  - surface_id: 2
+  # - surface_id: 2
+  #   ds: 2
+  #   surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20260713/sac_surface_j1_a16.npz"
+  #   global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20260713/global_map_j1_a16.npz"
+  - surface_id: 12
     ds: 2
-    surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20260713/sac_surface_j1_a16.npz"
-    global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20260713/global_map_j1_a16.npz"
+    surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20261020/sac_surface_j1_a16.npz"
+    global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20261020/global_map_j1_a16.npz"
   - surface_id: 3
     ds: 3
     surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-e2006/sac-surface/20260803/sac_surface_j1_a4.npz"
@@ -44,10 +48,14 @@ warpers:
     ds: 1
     warper_id: 1
     warper_kws: {date: "20251016"}
-  - surface_id: 2
+  # - surface_id: 2
+  #   ds: 2
+  #   warper_id: 2
+  #   warper_kws: {date: "20260713"}
+  - surface_id: 12
     ds: 2
-    warper_id: 2
-    warper_kws: {date: "20260713"}
+    warper_id: 12
+    warper_kws: {date: "20261020"}
   - surface_id: 3
     ds: 3
     warper_id: 3

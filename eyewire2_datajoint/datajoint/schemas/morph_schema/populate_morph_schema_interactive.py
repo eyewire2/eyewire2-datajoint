@@ -54,9 +54,6 @@ diagram
 # %% [markdown]
 # # Datasets
 
-# %% [markdown]
-# # Datasets
-
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_dataset
 
@@ -89,7 +86,7 @@ latest_spsh = files[-1]
 print(latest_spsh)
 
 Spreadsheet().sync_csv(ds=2, spsh_id=1, csv_path=os.path.join(EW2_MAIN_DIR, latest_spsh), col_dict=MAIN_COL_DICT,
-                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=False)
+                       spsh_cell_tab=SpreadsheetCell(), tab_cell=Cell(), confirm_deletions=True, run_if_name_not_new=True)
 
 # %%
 cell_ids = set(Cell.to_arrays('cell')) 
@@ -335,6 +332,10 @@ SkelParams()
 (Skel() & "n_nodes>5000 AND ds=2").plot1();
 
 # %%
+# key = dict(cell=720575940568391309)
+# (SkelFinal & key).plot1();
+
+# %%
 for ds in [3, 2, 1]:
     print('#'*60, f'\n{ds=}', '\n' + '#'*60)
     Skel().populate(
@@ -364,6 +365,9 @@ SACSurface()
 
 # %%
 Warper()
+
+# %%
+#(SkelFinal & dict(cell='720575940566565985')).plot1()
 
 # %% [markdown]
 # # Final skeletons
@@ -415,7 +419,7 @@ for ds in [2]:
 link = SkelFinalCal().spawn_neuroglancer_link()
 
 # %% [markdown]
-# # Bulbs
+# ## Bulbs
 
 # %%
 BulbDetection().populate(
@@ -467,9 +471,6 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore", RuntimeWarning)
     ConvexHull().populate(processes=20, display_progress=True, suppress_errors=True)
 
-# %%
-(ConvexHull() & "ds=3").plot1()
-
 # %% [markdown]
 # ### ON OFF hull
 
@@ -494,7 +495,7 @@ len(TightHull())
 #TightHull().drop()
 
 # %%
-TightHull().populate("ds=2", (SkelFinal() & "n_nodes>50" & "n_nodes<200").proj(), max_calls=50, display_progress=True)
+#TightHull().populate("ds=2", (SkelFinal() & "n_nodes>50" & "n_nodes<200").proj(), max_calls=50, display_progress=True)
 
 # %%
 for i in range(2):
@@ -504,45 +505,18 @@ for i in range(2):
 # ## Stats
 
 # %%
-MorphoPyStat()
-
-# %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_morphopy_stats
 
 populate_morphopy_stats()
 
 # %%
-MorphoPyStatXYZ().populate("ds=2", processes=20, display_progress=True, max_calls=2000)
-
-# %%
-MorphoPyStat().plot()
-
-# %%
-(MorphoPyStatXYZ() & "ds=2").plot1()
-
-# %%
-(MorphoPyStatXYZ() & "ds=2").plot()
-
-# %%
-(MorphoPyStatXYZ() & "ds=2 AND xy_path_angle_std<10").plot1()
-
-# %%
-(MorphoPyStatXYZ() & "ds=2 AND xy_path_angle_std>30").plot1()
+MorphoPyStatXYZ().populate("ds=2", processes=20, display_progress=True)
 
 # %%
 MorphoPyStatCalibratedRadii().populate(processes=20, display_progress=True)
 
 # %%
-sns.scatterplot(data=(MorphoPyStatCalibratedRadii().proj('cal_radius_q5') * MorphoPyStat().proj('radius_q5')).to_pandas(), x='radius_q5', y='cal_radius_q5');
-
-# %%
 MorphoPyStatPruned().populate(processes=20, display_progress=True)
-
-# %%
-(MorphoPyStatPruned() & "ds=2 AND cell=720575940537004211").plot1()
-
-# %%
-(MorphoPyStatPruned() & "ds=2 AND cell=720575940537162675").plot1()
 
 # %% [markdown]
 # ## Density
@@ -572,7 +546,7 @@ PercentilesZmarg()
 # %%
 from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_sholl
 
-populate_sholl()
+#populate_sholl()
 
 # %%
 (MorphoPySholl() & (SkelFinal & "post_has_axon=True").proj()).plot1()
@@ -587,5 +561,11 @@ populate_hits_edge()
 
 # %%
 HitsEdge()
+
+# %% [markdown]
+# # Appendix
+
+# %%
+(CellType & "cell=720575940572454331")
 
 # %%

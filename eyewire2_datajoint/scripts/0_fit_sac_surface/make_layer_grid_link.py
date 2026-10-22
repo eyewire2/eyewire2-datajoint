@@ -13,7 +13,8 @@
 # Builds a neuroglancer link with one line-annotation layer per IPL layer
 # (`0, 1, ..., 9, X, Y, Z`, see `eyewire2_datajoint/datajoint/tables/layer_name.py`),
 # each drawn as an xy grid sheet at the layer's center depth, coloured with
-# viridis (one colour per layer).
+# viridis (one colour per layer), plus the ON / OFF SAC surfaces (z = 0 / 12).
+# It also prints the true ON-OFF SAC distance across the dataset (see sac_distance_stats).
 #
 # The grids are generated in *flattened* space (where a layer is a plane of
 # constant z) and unwarped to raw coordinates with `pywarper.unwarper.unwarp_nodes`
@@ -39,7 +40,9 @@ import numpy as np
 from matplotlib import colormaps
 from matplotlib.colors import to_hex
 from pywarper.unwarper import unwarp_nodes
-from scipy.spatial import Delaunay
+from pywarper.warpers import normalize_nodes, warp_nodes
+from scipy.interpolate import RegularGridInterpolator
+from scipy.spatial import Delaunay, cKDTree
 
 from eyewire2_datajoint.datajoint.tables.layer_name import LAYER_CENTERS, LAYER_NAMES
 from eyewire2_datajoint.utils.io import load_config
@@ -52,6 +55,10 @@ NG_LINK_PREFIX = (
 DEFAULT_NG_STATE_ID = 5958481914888192
 DEFAULT_DATASTACK = "stroeh_mouse_retina"
 DEFAULT_VOXEL_SIZE_NM = (16, 16, 40)
+
+# SAC bands sit at fixed flattened depths (see warp_skeleton's on_sac_pos / off_sac_pos);
+# drawn in their own colours on top of the viridis layers.
+SAC_LAYERS = [("L-ON", 0.0, "#ff2d2d"), ("L-OFF", 12.0, "#ff9f1c")]
 
 
 # %%
@@ -207,6 +214,98 @@ def build_layer_annotations(global_map, layer_z, spacing, sample_step, clip_lo, 
     return out
 
 
+def sac_distance_stats(global_map, margin_frac=0.1, step=5):
+    """Estimate the ON-OFF SAC separation in raw µm across the dataset from the fitted surfaces.
+
+    Two numbers per xy position: the vertical gap `off_z - on_z`, and the *true* distance from
+    each ON point to the nearest point on the OFF surface (shorter than the vertical gap where
+    the sheets are tilted). Surfaces are the (x, y)-indexed height-fields (1 µm grid) in the
+    global map. Stats are over the whole fitted area and over its interior (outer
+    `margin_frac` of each side dropped, where the surface fit is least constrained).
+    Returns dict(xy, vertical, true) for plotting plus printed-ready `summary`."""
+    on = np.asarray(global_map["on_sac_surface"], dtype=float)
+    off = np.asarray(global_map["off_sac_surface"], dtype=float)
+    xi = np.asarray(global_map["sampled_x_idx"], dtype=int)
+    yi = np.asarray(global_map["sampled_y_idx"], dtype=int)
+    xs, ys = xi[::step], yi[::step]
+    X, Y = np.meshgrid(xs, ys, indexing="ij")
+    z_on, z_off = on[X, Y], off[X, Y]
+
+    # OFF-surface tree at full (1 µm) resolution; ON points queried on the coarser grid.
+    XF, YF = np.meshgrid(xi, yi, indexing="ij")
+    pts_off = np.column_stack([XF.ravel(), YF.ravel(), off[XF, YF].ravel()])
+    tree = cKDTree(pts_off[np.isfinite(pts_off).all(axis=1)])
+    pts_on = np.column_stack([X.ravel(), Y.ravel(), z_on.ravel()])
+    true = np.full(len(pts_on), np.nan)
+    good = np.isfinite(pts_on).all(axis=1)
+    true[good] = tree.query(pts_on[good])[0]
+    true, vertical = true.reshape(X.shape), z_off - z_on
+
+    mx, my = margin_frac * (xs[-1] - xs[0]), margin_frac * (ys[-1] - ys[0])
+    inner = (X >= xs[0] + mx) & (X <= xs[-1] - mx) & (Y >= ys[0] + my) & (Y <= ys[-1] - my)
+
+    def describe(a):
+        a = a[np.isfinite(a)]
+        q = np.percentile(a, [5, 50, 95])
+        return f"mean {a.mean():.2f}  std {a.std():.2f}  median {q[1]:.2f}  5-95% [{q[0]:.2f}, {q[2]:.2f}] µm"
+
+    summary = "\n".join([
+        f"ON-OFF SAC distance (nominal flattened separation: {SAC_LAYERS[1][1] - SAC_LAYERS[0][1]:g} µm)",
+        f"  vertical gap, all      : {describe(vertical)}",
+        f"  true distance, all     : {describe(true)}",
+        f"  vertical gap, interior : {describe(vertical[inner])}",
+        f"  true distance, interior: {describe(true[inner])}",
+    ])
+    return dict(xs=xs, ys=ys, vertical=vertical, true=true, summary=summary)
+
+
+def plot_sac_distance(stats, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib import pyplot as plt
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), sharex=True, sharey=True)
+    vmax = np.nanpercentile(stats["vertical"], 99)
+    for ax, key, title in zip(axes, ("vertical", "true"), ("vertical gap OFF-ON", "true ON-OFF distance")):
+        im = ax.pcolormesh(stats["xs"], stats["ys"], stats[key].T, shading="auto", vmin=0, vmax=vmax)
+        ax.set(title=f"{title} (µm)", xlabel="x (µm)", aspect="equal")
+        fig.colorbar(im, ax=ax)
+    axes[0].set_ylabel("y (µm)")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    print(f"Saved SAC distance plot to {path}")
+
+
+def probe_sac(global_map, xy_vox, voxel_size_nm):
+    """Compare the fitted SAC surfaces with the drawn L-ON / L-OFF sheets at one position.
+
+    `xy_vox` is an (x, y) position in neuroglancer voxels (read it off the viewer). Prints, in
+    raw µm (and z also in voxels): the fitted ON / OFF surface height and their gap, then
+    flattens a point on each surface and checks it lands on z=0 / z=12, and unwarps
+    z=0 / z=12 back to raw -- i.e. where the L-ON / L-OFF sheets are actually drawn."""
+    x, y = np.asarray(xy_vox, dtype=float) * np.asarray(voxel_size_nm[:2], dtype=float) * 1e-3
+    xi = np.asarray(global_map["sampled_x_idx"], dtype=float)
+    yi = np.asarray(global_map["sampled_y_idx"], dtype=float)
+    z_on, z_off = (float(RegularGridInterpolator((xi, yi), np.asarray(global_map[k], dtype=float)[
+        np.ix_(xi.astype(int), yi.astype(int))], bounds_error=False)([[x, y]])[0])
+        for k in ("on_sac_surface", "off_sac_surface"))
+    vz = voxel_size_nm[2] * 1e-3
+    print(f"Probe at voxel xy={tuple(xy_vox)}  (x={x:.1f}, y={y:.1f} µm)")
+    print(f"  fitted surfaces: ON z={z_on:.2f} µm ({z_on / vz:.0f} vox)   OFF z={z_off:.2f} µm "
+          f"({z_off / vz:.0f} vox)   gap={z_off - z_on:.2f} µm")
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        warped, med_on, med_off = warp_nodes(np.array([[x, y, z_on], [x, y, z_off]]), global_map)
+        flat = normalize_nodes(warped, med_z_on=med_on, med_z_off=med_off,
+                               on_sac_pos=SAC_LAYERS[0][1], off_sac_pos=SAC_LAYERS[1][1])
+        back = unwarp_nodes(np.array([[*flat[0, :2], SAC_LAYERS[0][1]],
+                                      [*flat[1, :2], SAC_LAYERS[1][1]]]), global_map)
+    print(f"  flattened z of the ON / OFF surface points: {flat[0, 2]:.2f} / {flat[1, 2]:.2f}  (want 0 / 12)")
+    print(f"  drawn L-ON / L-OFF sheets: z={back[0, 2]:.2f} / {back[1, 2]:.2f} µm "
+          f"({back[0, 2] / vz:.0f} / {back[1, 2] / vz:.0f} vox), gap={back[1, 2] - back[0, 2]:.2f} µm "
+          f"(sheet xy: {back[0, 0]:.1f},{back[0, 1]:.1f} / {back[1, 0]:.1f},{back[1, 1]:.1f})")
+
+
 def annotation_layer(name, annotations, color, source):
     return {
         "type": "annotation",
@@ -255,6 +354,11 @@ def main():
     p.add_argument("--simplify-tol", type=float, default=1.0,
                    help="Drop grid-line points closer than this (µm) to the straight line "
                         "between their neighbours; larger = fewer points, 0 = keep all.")
+    p.add_argument("--sac-distance-plot", default=None,
+                   help="Also save a map of the ON-OFF SAC distance to this image path.")
+    p.add_argument("--probe", type=float, nargs=2, metavar=("X", "Y"), default=None,
+                   help="Neuroglancer voxel xy of a spot: print the fitted ON/OFF SAC height and the drawn "
+                        "L-ON/L-OFF sheet heights there (to compare with a measurement in the viewer).")
     p.add_argument("--colormap", default="viridis")
     p.add_argument("--out-json", default=None,
                    help="Write the neuroglancer state to this file instead of uploading it.")
@@ -284,9 +388,18 @@ def main():
     print(f"Clipping to volume (µm) lo={clip_lo.round(1)} hi={clip_hi.round(1)}")
 
     colors = [to_hex(colormaps[args.colormap](v)) for v in np.linspace(0, 1, len(LAYER_NAMES))]
+    if args.probe:
+        probe_sac(global_map, args.probe, voxel_size_nm)
+
+    sac_stats = sac_distance_stats(global_map)
+    print(sac_stats["summary"])
+    if args.sac_distance_plot:
+        plot_sac_distance(sac_stats, args.sac_distance_plot)
+
     info = {}
+    layer_z = np.concatenate([LAYER_CENTERS, [z for _, z, _ in SAC_LAYERS]])
     all_anns = build_layer_annotations(
-        global_map, LAYER_CENTERS, args.grid_spacing, args.sample_step,
+        global_map, layer_z, args.grid_spacing, args.sample_step,
         clip_lo, clip_hi, voxel_size_nm, simplify_tol=args.simplify_tol, info=info)
     if info:
         print(f"Unclipped grid extent (µm): lo={info['raw_lo'].round(1)} hi={info['raw_hi'].round(1)}")
@@ -295,8 +408,10 @@ def main():
               "does not match the volume (compare the two extents above).")
 
     source = local_annotation_source(voxel_size_nm * 1e-9)
-    layers = [annotation_layer(f"IPL layer {name}", anns, color, source)
-              for name, anns, color in zip(LAYER_NAMES, all_anns, colors)]
+    names = [f"L{n}" for n in LAYER_NAMES] + [n for n, _, _ in SAC_LAYERS]
+    colors += [c for _, _, c in SAC_LAYERS]
+    layers = [annotation_layer(name, anns, color, source)
+              for name, anns, color in zip(names, all_anns, colors)]
     for layer in layers:
         print(f"{layer['name']}: {len(layer['annotations'])} line segments")
 

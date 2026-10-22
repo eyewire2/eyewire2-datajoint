@@ -25,6 +25,7 @@ joins:
   ribbon_counts: false
   bulb_stats: false
   bulb_profile: false
+  dens_volume: true
   # Reference-classifier predictions (reference_classifier.py) -- only meaningful
   # for ds=2 (the only ds these classifiers write predictions for), so only
   # enabled here, not in the bc/ew1/e2006 export configs.

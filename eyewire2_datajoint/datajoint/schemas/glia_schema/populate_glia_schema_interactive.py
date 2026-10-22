@@ -172,6 +172,14 @@ SACSurface()
 # %%
 Warper()
 
+# %%
+#from eyewire2_datajoint.datajoint.schemas.glia_schema.populate_glia_schema import reflatten_for_new_sac_surface
+#
+#old = dict(surface_id=2,  ds=2, warper_id=2)
+#new = dict(surface_id=12, ds=2, warper_id=12)
+#
+#reflatten_for_new_sac_surface(old, new, processes=10, verbose=True, exists='skip')
+
 # %% [markdown]
 # # Final skeletons
 
@@ -223,6 +231,12 @@ populate_z_properties()
 
 # %%
 PercentilesZmarg().populate(processes=5)
+
+# %%
+
+# %%
+
+# %%
 
 # %%
 
