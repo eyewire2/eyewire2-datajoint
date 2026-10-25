@@ -441,3 +441,274 @@ ids:
   - 720575940571731220
   - 720575940569796036
   - 720575940546770705
+
+  # RGC type finalization (eyewire2-morphological-clustering notebooks/celltype_explorer/
+  # rgc_final/skeleton_ids.py, 2026-10-25): axon-detection suspects, controls with good axons,
+  # and low/high-y cells of region-split types for the skeleton-jitter check (decisions.md D5).
+  - 720575940565451805  # axon suspect: hull 2.42x IPL-dendrite hull
+  - 720575940552462207  # axon suspect: hull 1.92x IPL-dendrite hull
+  - 720575940577947140  # axon suspect: hull 1.86x IPL-dendrite hull
+  - 720575940552113650  # axon suspect: hull 1.77x IPL-dendrite hull
+  - 720575940576872622  # axon suspect: hull 1.76x IPL-dendrite hull
+  - 720575940561977005  # axon suspect: hull 1.49x IPL-dendrite hull
+  - 720575940578747180  # axon suspect: hull 1.49x IPL-dendrite hull
+  - 720575940567868065  # axon suspect: hull 1.45x IPL-dendrite hull
+  - 720575940571573428  # axon suspect: hull 1.39x IPL-dendrite hull
+  - 720575940570776097  # axon suspect: hull 1.28x IPL-dendrite hull
+  - 720575940576902830  # axon suspect: hull 1.23x IPL-dendrite hull
+  - 720575940577535548  # axon suspect: hull 1.20x IPL-dendrite hull
+  - 720575940551081767  # axon suspect: hull 1.17x IPL-dendrite hull
+  - 720575940569432260  # axon suspect: hull 1.11x IPL-dendrite hull
+  - 720575940537538995  # axon suspect: AIS annotated, no axon node
+  - 720575940551071830  # axon suspect: AIS annotated, no axon node
+  - 720575940551862344  # axon suspect: AIS annotated, no axon node
+  - 720575940554400393  # axon suspect: AIS annotated, no axon node
+  - 720575940555469338  # axon suspect: AIS annotated, no axon node
+  - 720575940556187524  # axon suspect: AIS annotated, no axon node
+  - 720575940556344186  # axon suspect: AIS annotated, no axon node
+  - 720575940556601576  # axon suspect: AIS annotated, no axon node
+  - 720575940557693528  # axon suspect: AIS annotated, no axon node
+  - 720575940557861500  # axon suspect: AIS annotated, no axon node
+  - 720575940558143269  # axon suspect: AIS annotated, no axon node
+  - 720575940558260568  # axon suspect: AIS annotated, no axon node
+  - 720575940558449367  # axon suspect: AIS annotated, no axon node
+  - 720575940559557706  # axon suspect: AIS annotated, no axon node
+  - 720575940559746705  # axon suspect: AIS annotated, no axon node
+  - 720575940559830193  # axon suspect: AIS annotated, no axon node
+  - 720575940560466353  # axon suspect: AIS annotated, no axon node
+  - 720575940561041699  # axon suspect: AIS annotated, no axon node
+  - 720575940561557733  # axon suspect: AIS annotated, no axon node
+  - 720575940562518954  # axon suspect: AIS annotated, no axon node
+  - 720575940564500724  # axon suspect: AIS annotated, no axon node
+  - 720575940566011556  # axon suspect: AIS annotated, no axon node
+  - 720575940567738636  # axon suspect: AIS annotated, no axon node
+  - 720575940567824117  # axon suspect: AIS annotated, no axon node
+  - 720575940567964405  # axon suspect: AIS annotated, no axon node
+  - 720575940568447053  # axon suspect: AIS annotated, no axon node
+  - 720575940569099958  # axon suspect: AIS annotated, no axon node
+  - 720575940569267550  # axon suspect: AIS annotated, no axon node
+  - 720575940569322256  # axon suspect: AIS annotated, no axon node
+  - 720575940569530957  # axon suspect: AIS annotated, no axon node
+  - 720575940573042588  # axon suspect: AIS annotated, no axon node
+  - 720575940573871172  # axon suspect: AIS annotated, no axon node
+  - 720575940575870894  # axon suspect: AIS annotated, no axon node
+  - 720575940576445717  # axon suspect: AIS annotated, no axon node
+  - 720575940576654101  # axon suspect: AIS annotated, no axon node
+  - 720575940576785468  # axon suspect: AIS annotated, no axon node
+  - 720575940577923076  # axon suspect: AIS annotated, no axon node
+  - 720575940578353097  # axon suspect: AIS annotated, no axon node
+  - 720575940582107262  # axon suspect: AIS annotated, no axon node
+  - 720575940582225095  # axon suspect: AIS annotated, no axon node
+  - 720575940582712126  # axon suspect: AIS annotated, no axon node
+  - 720575940585349398  # axon suspect: AIS annotated, no axon node
+  - 720575940551840576  # axon suspect: axon stub 2 um
+  - 720575940551925247  # axon suspect: axon stub 2 um
+  - 720575940560036653  # axon suspect: axon stub 2 um
+  - 720575940567721724  # axon suspect: axon stub 2 um
+  - 720575940565884030  # axon suspect: axon stub 3 um
+  - 720575940563719323  # axon suspect: axon stub 3 um
+  - 720575940550200928  # axon suspect: axon stub 3 um
+  - 720575940557643335  # axon suspect: axon stub 3 um
+  - 720575940561339786  # axon suspect: axon stub 5 um
+  - 720575940576291577  # axon suspect: axon stub 5 um
+  - 720575940556419814  # axon suspect: axon stub 5 um
+  - 720575940580046169  # axon suspect: axon stub 5 um
+  - 720575940564572573  # axon suspect: axon stub 5 um
+  - 720575940570099396  # axon suspect: axon stub 5 um
+  - 720575940560330955  # axon suspect: axon stub 5 um
+  - 720575940567749877  # axon suspect: axon stub 8 um
+  - 720575940556794087  # axon suspect: axon stub 8 um
+  - 720575940563313291  # axon suspect: axon stub 9 um
+  - 720575940554078720  # axon suspect: axon stub 9 um
+  - 720575940560407173  # axon suspect: axon stub 10 um
+  - 720575940575289392  # axon suspect: axon stub 10 um
+  - 720575940563313133  # axon suspect: axon stub 11 um
+  - 720575940566115987  # axon suspect: axon stub 12 um
+  - 720575940553841523  # axon suspect: axon stub 13 um
+  - 720575940561261986  # axon suspect: axon stub 14 um
+  - 720575940580072592  # axon suspect: axon stub 15 um
+  - 720575940566186754  # axon suspect: axon stub 15 um
+  - 720575940577166101  # axon suspect: axon stub 18 um
+  - 720575940565842542  # axon suspect: axon stub 19 um
+  - 720575940579535760  # axon suspect: axon stub 19 um
+  - 720575940563125436  # axon suspect: axon stub 20 um
+  - 720575940572951072  # axon suspect: no axon node, no AIS
+  - 720575940562608045  # axon suspect: no axon node, no AIS
+  - 720575940551633345  # axon suspect: no axon node, no AIS
+  - 720575940549808084  # axon suspect: no axon node, no AIS
+  - 720575940565264548  # axon suspect: no axon node, no AIS
+  - 720575940557369216  # axon suspect: no axon node, no AIS
+  - 720575940576343237  # axon suspect: no axon node, no AIS
+  - 720575940557065823  # axon suspect: no axon node, no AIS
+  - 720575940558086103  # axon suspect: no axon node, no AIS
+  - 720575940562254511  # axon suspect: no axon node, no AIS
+  - 720575940554062354  # axon suspect: no axon node, no AIS
+  - 720575940585261846  # axon suspect: no axon node, no AIS
+  - 720575940571413281  # axon suspect: no axon node, no AIS
+  - 720575940563338041  # axon suspect: no axon node, no AIS
+  - 720575940557648226  # axon suspect: no axon node, no AIS
+  - 720575940587444884  # axon suspect: no axon node, no AIS
+  - 720575940557956110  # axon suspect: no axon node, no AIS
+  - 720575940557782505  # axon suspect: no axon node, no AIS
+  - 720575940568405258  # axon suspect: no axon node, no AIS
+  - 720575940583868539  # axon suspect: no axon node, no AIS
+  - 720575940568337137  # axon suspect: no axon node, no AIS
+  - 720575940564827933  # axon suspect: no axon node, no AIS
+  - 720575940575182164  # axon suspect: no axon node, no AIS
+  - 720575940580612789  # axon suspect: no axon node, no AIS
+  - 720575940557500047  # axon suspect: no axon node, no AIS
+  - 720575940567746957  # axon suspect: no axon node, no AIS
+  - 720575940559393157  # axon suspect: no axon node, no AIS
+  - 720575940576704381  # axon suspect: no axon node, no AIS
+  - 720575940556246394  # axon suspect: no axon node, no AIS
+  - 720575940588218004  # axon suspect: no axon node, no AIS
+  - 720575940551332576  # axon suspect: no axon node, no AIS
+  - 720575940565124974  # axon suspect: no axon node, no AIS
+  - 720575940557671384  # axon suspect: no axon node, no AIS
+  - 720575940561371598  # axon suspect: no axon node, no AIS
+  - 720575940560082405  # axon suspect: no axon node, no AIS
+  - 720575940561847210  # axon suspect: no axon node, no AIS
+  - 720575940547902393  # axon suspect: no axon node, no AIS
+  - 720575940569803289  # axon suspect: no axon node, no AIS
+  - 720575940570283829  # axon suspect: no axon node, no AIS
+  - 720575940568116621  # axon suspect: no axon node, no AIS
+  - 720575940555503730  # axon suspect: no axon node, no AIS
+  - 720575940558609189  # axon suspect: no axon node, no AIS
+  - 720575940565985427  # axon suspect: no axon node, no AIS
+  - 720575940552300817  # axon suspect: no axon node, no AIS
+  - 720575940560616334  # axon suspect: no axon node, no AIS
+  - 720575940570760338  # axon suspect: no axon node, no AIS
+  - 720575940537472947  # axon suspect: no axon node, no AIS
+  - 720575940553442061  # axon suspect: no axon node, no AIS
+  - 720575940585611830  # axon suspect: no axon node, no AIS
+  - 720575940553071194  # axon suspect: no axon node, no AIS
+  - 720575940562177612  # axon suspect: no axon node, no AIS
+  - 720575940554399232  # axon suspect: no axon node, no AIS
+  - 720575940550115623  # axon suspect: no axon node, no AIS
+  - 720575940562163526  # axon suspect: no axon node, no AIS
+  - 720575940561849758  # axon suspect: no axon node, no AIS
+  - 720575940546696588  # axon suspect: no axon node, no AIS
+  - 720575940549427003  # axon suspect: no axon node, no AIS
+  - 720575940563910207  # axon suspect: no axon node, no AIS
+  - 720575940557085699  # axon suspect: no axon node, no AIS
+  - 720575940567575548  # axon suspect: no axon node, no AIS
+  - 720575940560944080  # control: good axon, round-1 cluster 1
+  - 720575940567756438  # control: good axon, round-1 cluster 1
+  - 720575940568048790  # control: good axon, round-1 cluster 3
+  - 720575940569699240  # control: good axon, round-1 cluster 3
+  - 720575940560206939  # control: good axon, round-1 cluster 4
+  - 720575940560927267  # control: good axon, round-1 cluster 4
+  - 720575940554027302  # control: good axon, round-1 cluster 5
+  - 720575940579855993  # control: good axon, round-1 cluster 5
+  - 720575940580727221  # control: good axon, round-1 cluster 7
+  - 720575940564316897  # control: good axon, round-1 cluster 7
+  - 720575940559402187  # control: good axon, round-1 cluster 8
+  - 720575940559417322  # control: good axon, round-1 cluster 8
+  - 720575940564979054  # control: good axon, round-1 cluster 9
+  - 720575940559990556  # control: good axon, round-1 cluster 9
+  - 720575940563738920  # control: good axon, round-1 cluster 11
+  - 720575940561006014  # control: good axon, round-1 cluster 11
+  - 720575940575209149  # control: good axon, round-1 cluster 14
+  - 720575940550011222  # control: good axon, round-1 cluster 14
+  - 720575940565748190  # control: good axon, round-1 cluster 18
+  - 720575940578619594  # control: good axon, round-1 cluster 18
+  - 720575940567834378  # control: good axon, round-1 cluster 19
+  - 720575940573528644  # control: good axon, round-1 cluster 19
+  - 720575940563569568  # control: good axon, round-1 cluster 21
+  - 720575940561763978  # control: good axon, round-1 cluster 21
+  - 720575940572018708  # control: good axon, round-1 cluster 22
+  - 720575940554559625  # control: good axon, round-1 cluster 22
+  - 720575940551841651  # control: good axon, round-1 cluster 24
+  - 720575940568938078  # control: good axon, round-1 cluster 24
+  - 720575940576935957  # control: good axon, round-1 cluster 25
+  - 720575940552179071  # control: good axon, round-1 cluster 25
+  - 720575940561747626  # control: good axon, round-1 cluster 27
+  - 720575940561292174  # control: good axon, round-1 cluster 27
+  - 720575940571066667  # control: good axon, round-1 cluster 29
+  - 720575940562188030  # control: good axon, round-1 cluster 29
+  - 720575940557962810  # control: good axon, round-1 cluster 31
+  - 720575940568354826  # control: good axon, round-1 cluster 31
+  - 720575940558818794  # control: good axon, round-1 cluster 32
+  - 720575940581535752  # control: good axon, round-1 cluster 32
+  - 720575940556278834  # control: good axon, round-1 cluster 35
+  - 720575940563777064  # control: good axon, round-1 cluster 35
+  - 720575940552720986  # control: good axon, round-1 cluster 37
+  - 720575940549907808  # control: good axon, round-1 cluster 37
+  - 720575940567142497  # control: good axon, round-1 cluster 39
+  - 720575940573588889  # control: good axon, round-1 cluster 39
+  - 720575940570772273  # drift (D5): LED (13+33), low y
+  - 720575940554765842  # drift (D5): LED (13+33), low y
+  - 720575940565153007  # drift (D5): LED (13+33), low y
+  - 720575940566180713  # drift (D5): LED (13+33), low y
+  - 720575940579237776  # drift (D5): LED (13+33), low y
+  - 720575940558966929  # drift (D5): LED (13+33), low y
+  - 720575940574884859  # drift (D5): LED (13+33), low y
+  - 720575940561058750  # drift (D5): LED (13+33), low y
+  - 720575940554978330  # drift (D5): LED (13+33), low y
+  - 720575940569650207  # drift (D5): LED (13+33), low y
+  - 720575940549035449  # drift (D5): LED (13+33), high y
+  - 720575940568455862  # drift (D5): LED (13+33), high y
+  - 720575940570058612  # drift (D5): LED (13+33), high y
+  - 720575940566402465  # drift (D5): LED (13+33), high y
+  - 720575940568598194  # drift (D5): LED (13+33), high y
+  - 720575940563135723  # drift (D5): LED (13+33), high y
+  - 720575940560812962  # drift (D5): LED (13+33), high y
+  - 720575940570295321  # drift (D5): LED (13+33), high y
+  - 720575940562425271  # drift (D5): LED (13+33), high y
+  - 720575940569075056  # drift (D5): LED (13+33), high y
+  - 720575940563550875  # drift (D5): EW1no (26+30), low y
+  - 720575940560607717  # drift (D5): EW1no (26+30), low y
+  - 720575940573946656  # drift (D5): EW1no (26+30), low y
+  - 720575940562137258  # drift (D5): EW1no (26+30), low y
+  - 720575940573677129  # drift (D5): EW1no (26+30), low y
+  - 720575940554703241  # drift (D5): EW1no (26+30), low y
+  - 720575940575785661  # drift (D5): EW1no (26+30), low y
+  - 720575940559177956  # drift (D5): EW1no (26+30), low y
+  - 720575940552088818  # drift (D5): EW1no (26+30), low y
+  - 720575940583099515  # drift (D5): EW1no (26+30), low y
+  - 720575940584270803  # drift (D5): EW1no (26+30), high y
+  - 720575940563797232  # drift (D5): EW1no (26+30), high y
+  - 720575940570468690  # drift (D5): EW1no (26+30), high y
+  - 720575940563081689  # drift (D5): EW1no (26+30), high y
+  - 720575940571281707  # drift (D5): EW1no (26+30), high y
+  - 720575940555601284  # drift (D5): EW1no (26+30), high y
+  - 720575940552680520  # drift (D5): EW1no (26+30), high y
+  - 720575940561454270  # drift (D5): EW1no (26+30), high y
+  - 720575940561195938  # drift (D5): EW1no (26+30), high y
+  - 720575940559979338  # drift (D5): EW1no (26+30), high y
+  - 720575940556543559  # drift (D5): F-mini-OFF (4), low y
+  - 720575940570719513  # drift (D5): F-mini-OFF (4), low y
+  - 720575940577200325  # drift (D5): F-mini-OFF (4), low y
+  - 720575940537466547  # drift (D5): F-mini-OFF (4), low y
+  - 720575940579234761  # drift (D5): F-mini-OFF (4), low y
+  - 720575940568909174  # drift (D5): F-mini-OFF (4), low y
+  - 720575940563434523  # drift (D5): F-mini-OFF (4), low y
+  - 720575940559848547  # drift (D5): F-mini-OFF (4), low y
+  - 720575940582771262  # drift (D5): F-mini-OFF (4), low y
+  - 720575940556909059  # drift (D5): F-mini-OFF (4), low y
+  - 720575940568228786  # drift (D5): F-mini-OFF (4), high y
+  - 720575940560894748  # drift (D5): F-mini-OFF (4), high y
+  - 720575940568225677  # drift (D5): F-mini-OFF (4), high y
+  - 720575940558085938  # drift (D5): F-mini-OFF (4), high y
+  - 720575940547015923  # drift (D5): F-mini-OFF (4), high y
+  - 720575940584466299  # drift (D5): F-mini-OFF (4), high y
+  - 720575940553762185  # drift (D5): F-mini-OFF (4), high y
+  - 720575940558554328  # drift (D5): F-mini-OFF (4), high y
+  - 720575940564680941  # drift (D5): F-mini-OFF (4), high y
+  - 720575940550138939  # drift (D5): F-mini-OFF (4), high y
+  - 720575940581936237  # drift (D5): tOn-s (29), low y
+  - 720575940564339959  # drift (D5): tOn-s (29), low y
+  - 720575940566213740  # drift (D5): tOn-s (29), low y
+  - 720575940562477822  # drift (D5): tOn-s (29), low y
+  - 720575940563941505  # drift (D5): tOn-s (29), low y
+  - 720575940565255151  # drift (D5): tOn-s (29), low y
+  - 720575940573387711  # drift (D5): tOn-s (29), low y
+  - 720575940569415336  # drift (D5): tOn-s (29), low y
+  - 720575940563564133  # drift (D5): tOn-s (29), low y
+  - 720575940561216291  # drift (D5): tOn-s (29), high y
+  - 720575940559192109  # drift (D5): tOn-s (29), high y
+  - 720575940553977894  # drift (D5): tOn-s (29), high y
+  - 720575940575423060  # drift (D5): tOn-s (29), high y
+  - 720575940573220455  # drift (D5): tOn-s (29), high y
+  - 720575940579380682  # drift (D5): tOn-s (29), high y
+  - 720575940553028991  # drift (D5): tOn-s (29), high y

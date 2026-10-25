@@ -57,7 +57,9 @@ groups:
     # server's pipeline-config hash ever changes, update it here.
     id_bucket_by_subfolder:
       skel: "197572403d25843e47aacdafefbf1fed"
-      skel_final: "ad494f8b7ec74a8c93bc1e81af36499a/197572403d25843e47aacdafefbf1fed"
+      # d14516ef... = reflattened skeletons (Oct 2026), used by the 2026-10-22 exports;
+      # ad494f8b... was the earlier flattening.
+      skel_final: "d14516ef456578755be3a3433dc49242/197572403d25843e47aacdafefbf1fed"
     subfolders:
       - skel
       - skel_final
