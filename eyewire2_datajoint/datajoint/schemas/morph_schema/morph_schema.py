@@ -317,6 +317,11 @@ class DendriteWaviness(tables.DendriteWavinessTemplate):
 
 
 @morph_schema
+class DendriteAsymmetry(tables.DendriteAsymmetryTemplate):
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
 class MorphoPyStatAxon(tables.MorphoPyStatAxonTemplate):
     _zlim = CELL_ZLIM
     _rlim = CELL_RLIM 
