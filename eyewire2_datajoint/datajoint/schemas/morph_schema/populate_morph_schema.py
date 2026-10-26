@@ -11,7 +11,7 @@ z_properties, sholl.
 
 CLI usage — run only a subset of steps, or run everything except a subset:
 
-    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip json_annotations supervoxel_lineages cell_coords     
+    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip json_annotations supervoxel_lineages cell_coords sac_surface_warper
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip morphopy_stats polar_density sholl
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only mesh skel skel_final morphopy_stats polar_density sholl --verbose
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only skel_cal bulbs bulb_profiles --verbose
@@ -362,7 +362,8 @@ def populate_bulb_profiles():
 # ============================================================
 
 def reflatten_for_new_sac_surface(old_warper_key, new_warper_key, restriction=None,
-                                  processes=5, populate_downstream=True, verbose=True):
+                                  processes=5, populate_downstream=True, verbose=True,
+                                  exists='skip'):
     """Update SkelFinal (and everything below it) for a NEW SAC surface,
     without rerunning soma/axon detection or mesh-based radius calibration.
 
@@ -390,7 +391,7 @@ def reflatten_for_new_sac_surface(old_warper_key, new_warper_key, restriction=No
     populates run -- cheap, since they only compute the newly-inserted keys.
     """
     result = SkelFinal().reflatten(old_warper_key, new_warper_key, restriction=restriction,
-                                   processes=processes, verbose=verbose)
+                                   exists=exists, processes=processes, verbose=verbose)
     if verbose:
         print(f"reflatten_for_new_sac_surface: {len(result['inserted'])} inserted, "
               f"{len(result['skipped'])} skipped -- skipped cells need a normal "
@@ -470,8 +471,8 @@ def main(
     json_annotations=True,
     supervoxel_lineages=True,
     skel=True,
-    cell_coords=True,
-    sac_surface_warper=True,
+    cell_coords=False,
+    sac_surface_warper=False,
     skel_final=True,
     hits_edge=True,
     convex_hull=True,

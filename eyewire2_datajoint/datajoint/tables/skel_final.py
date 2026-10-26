@@ -115,7 +115,10 @@ def _reflatten_compute(args):
             return dict(old_key=old_key, new_key=new_key, ok=False, error=None,
                         skip_reason="no 'nodes_raw' stored on this skeleton (predates this "
                                     "feature) -- needs a full recompute")
-        if skel.ntype is not None and np.any(skel.ntype == -1):
+        # ntype[0] == -1 is also skeliner's ordinary "root, not a soma" label, so only
+        # treat it as the IPL-reroot signature where that reroot can happen (ds==1).
+        if (soma_ipl_exclusion_zbounds is not None
+                and skel.ntype is not None and np.any(skel.ntype == -1)):
             return dict(old_key=old_key, new_key=new_key, ok=False, error=None,
                         skip_reason="soma was rerooted out of the IPL under the old warp -- "
                                     "nodes_raw no longer aligns with node order; needs a full recompute")
@@ -1353,7 +1356,7 @@ class SkelFinalTemplate(dj.Computed):
 
         tasks = []
         skipped = []
-        for row in old_rows:
+        for row in tqdm(old_rows, disable=not verbose, desc='reflatten: preparing'):
             old_key = {k: row[k] for k in pk}
             if row.get('skel_file') is None:  # error row -- nothing to reflatten
                 skipped.append({**old_key, 'reason': 'source row has no skel_file (errored)'})
@@ -1428,8 +1431,8 @@ class SkelFinalTemplate(dj.Computed):
                 soma_rad_a_um=soma_rad_a_um, soma_rad_b_um=soma_rad_b_um, soma_rad_c_um=soma_rad_c_um,
                 soma_rot=soma_rot,
             )
-            self.insert1(row=master_row)
-            self.Soma().insert1(row=soma_row)
+            self.insert1(row=master_row, allow_direct_insert=True)
+            self.Soma().insert1(row=soma_row, allow_direct_insert=True)
 
             axon_rows = (self.AxonManual & res['old_key']).fetch(as_dict=True)
             if axon_rows:
@@ -1460,6 +1463,112 @@ class SkelFinalTemplate(dj.Computed):
             print(f"reflatten: {len(inserted)} inserted, {len(skipped)} skipped"
                   + (" [DRY RUN - nothing written]" if dry_run else ""))
         return {'inserted': inserted, 'skipped': skipped}
+
+    def delete_reflattened_source(self, old_warper_key, new_warper_key, restriction=None, *,
+                                  dry_run=True, verbose=True):
+        """Delete the OLD-warper skeletons (DB rows + npz/swc files) of cells that
+        :meth:`reflatten` has already fully copied to ``new_warper_key``.
+
+        A cell's old version is deleted only if the copy is verified complete:
+          - a SkelFinal row exists under ``new_warper_key`` with a Soma row,
+          - its npz and swc files exist on disk, are non-empty, and are distinct
+            from the old files,
+          - ``n_nodes``/``n_edges``/``post_has_soma``/``post_has_axon`` match the
+            old row (reflatten preserves all of these),
+          - it has as many ``AxonManual`` rows as the old one.
+        Anything else is skipped with a reason and left untouched.
+
+        The delete cascades from the old row to its downstream tables
+        (SkelFinalCal, ConvexHull, MorphoPyStat, Density*, ...) -- populate those
+        for ``new_warper_key`` first if you still need them. Files are only removed
+        after the DB delete commits, and empty ``<warper_hash>/<skel_hash>``
+        directories are cleaned up.
+
+        Parameters
+        ----------
+        old_warper_key, new_warper_key
+            Restrictions each selecting exactly one row of ``self.tab_warper``.
+        restriction
+            Further restricts which cells to process. Default: all.
+        dry_run
+            If True (default), only report what would be deleted.
+
+        Returns
+        -------
+        dict with ``'deleted'`` (list of old keys) and ``'skipped'`` (list of
+        ``{**key, 'reason'}``) entries.
+        """
+        if restriction is None:
+            restriction = {}
+        old_warper_rows = (self.tab_warper & old_warper_key).fetch(as_dict=True)
+        new_warper_rows = (self.tab_warper & new_warper_key).fetch(as_dict=True)
+        if len(old_warper_rows) != 1:
+            raise ValueError(f"old_warper_key must select exactly one Warper row, matched {len(old_warper_rows)}.")
+        if len(new_warper_rows) != 1:
+            raise ValueError(f"new_warper_key must select exactly one Warper row, matched {len(new_warper_rows)}.")
+        old_warper_row, new_warper_row = old_warper_rows[0], new_warper_rows[0]
+        if old_warper_row == new_warper_row:
+            raise ValueError("old_warper_key and new_warper_key select the same Warper row.")
+
+        pk = self.heading.primary_key
+        warper_pk = self.tab_warper.heading.primary_key
+        skel_pk = [k for k in pk if k not in warper_pk]
+        same_cols = ('n_nodes', 'n_edges', 'post_has_soma', 'post_has_axon')
+
+        def _nonempty(f):
+            return f is not None and os.path.isfile(f.full_path) and os.path.getsize(f.full_path) > 0
+
+        deleted, skipped = [], []
+        old_rows = (self & old_warper_key & restriction).fetch(as_dict=True)
+        for row in tqdm(old_rows, disable=not verbose, desc='delete_reflattened_source'):
+            old_key = {k: row[k] for k in pk}
+            new_key = {**{k: row[k] for k in skel_pk}, **{k: new_warper_row[k] for k in warper_pk}}
+
+            new_rows = (self & new_key).fetch(as_dict=True)
+            if not new_rows:
+                skipped.append({**old_key, 'reason': 'no copy under new_warper_key'})
+                continue
+            new_row = new_rows[0]
+            if row.get('skel_file') is None:
+                skipped.append({**old_key, 'reason': 'old row has no skel_file (errored); not touched'})
+                continue
+            if not (_nonempty(new_row.get('skel_file')) and _nonempty(new_row.get('swc_file'))):
+                skipped.append({**old_key, 'reason': 'new npz/swc missing or empty on disk'})
+                continue
+            old_paths = [os.path.abspath(row[c].full_path) for c in ('skel_file', 'swc_file')
+                         if row.get(c) is not None]
+            new_paths = [os.path.abspath(new_row[c].full_path) for c in ('skel_file', 'swc_file')]
+            if set(old_paths) & set(new_paths):
+                skipped.append({**old_key, 'reason': 'old and new share a file path'})
+                continue
+            diff = [c for c in same_cols if row[c] != new_row[c]]
+            if diff:
+                skipped.append({**old_key, 'reason': f"new row differs from old in {diff}"})
+                continue
+            if not (self.Soma & new_key):
+                skipped.append({**old_key, 'reason': 'new copy has no Soma row'})
+                continue
+            if len(self.AxonManual & old_key) != len(self.AxonManual & new_key):
+                skipped.append({**old_key, 'reason': 'AxonManual row count differs between old and new'})
+                continue
+
+            if not dry_run:
+                # paths were captured above; the row (and its filepath entries) is gone after this
+                (self & old_key).delete(prompt=False)
+                for p in old_paths:
+                    if os.path.exists(p):
+                        os.remove(p)
+                    try:
+                        os.rmdir(os.path.dirname(p))  # only succeeds when empty
+                    except OSError:
+                        pass
+            deleted.append(old_key)
+
+        if verbose:
+            print(f"delete_reflattened_source: {len(deleted)} "
+                  + ("would be deleted" if dry_run else "deleted") + f", {len(skipped)} skipped"
+                  + (" [DRY RUN - nothing deleted]" if dry_run else ""))
+        return {'deleted': deleted, 'skipped': skipped}
 
     def correct_axon(self, keys):
         """Open the interactive manual axon-correction tool for one cell, or a whole

@@ -260,12 +260,17 @@ SkelFinal().AxonManual().export_csv()
 assert False
 
 # %%
-os.remove((Skel & dict(cell=720575940564130443)).fetch1('skel_file').full_path)
-os.remove((SkelFinal & dict(cell=720575940564130443)).fetch1('skel_file').full_path)
+key = dict(cell=720575940568391309)
+#key = dict(cell=720575940564130443)
+skel_file = (Skel & key).fetch1('skel_file')
+skel_final_file, swc_final_file = (SkelFinal & key).fetch1('skel_file', 'swc_file')
+#skel_cal_file = (SkelFinalCal & key).fetch1('swc_cal_file')
 
-# %%
-(Skel & dict(cell=720575940564130443)).delete()
+for f in [skel_file, skel_final_file, swc_final_file]:
+    f = f.full_path
+    if os.path.isfile(f):
+        os.remove(f)
 
-# %%
+(Skel & key).delete(prompt=False)
 
 # %%

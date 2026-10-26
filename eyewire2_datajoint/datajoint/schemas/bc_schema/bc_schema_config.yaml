@@ -20,16 +20,24 @@ skel_params:
       soma_init_guess_mode: "max"
 
 sac_surfaces:
-  - surface_id: 2
+#  - surface_id: 2
+#    ds: 2
+#    surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20260713/sac_surface_j1_a16.npz"
+#    global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20260713/global_map_j1_a16.npz"
+  - surface_id: 12
     ds: 2
-    surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20260713/sac_surface_j1_a16.npz"
-    global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20260713/global_map_j1_a16.npz"
+    surface_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20261020/sac_surface_j1_a16.npz"
+    global_map_path: "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/sac-surface/20261020/global_map_j1_a16.npz"
 
 warpers:
-  - surface_id: 2
+#  - surface_id: 2
+#    ds: 2
+#    warper_id: 2
+#    warper_kws: {date: "20260713"}
+  - surface_id: 12
     ds: 2
-    warper_id: 2
-    warper_kws: {date: "20260713"}
+    warper_id: 12
+    warper_kws: {date: "20261020"}
 
 density_polar_params:
   - polar_dens_id: 1

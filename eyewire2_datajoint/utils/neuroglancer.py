@@ -33,8 +33,8 @@ def add_layer(ids, layer_name, colormap, data_template, visible=True, hidden_ids
 
 
 def spawn_link(client, ids, names, colors, visibles, hidden_ids=None,
-               state_id=6631492699553792):
-    # https://spelunker.cave-explorer.org/#!middleauth+https://global.daf-apis.com/nglstate/api/v1/6631492699553792
+               state_id=6316591763947520):
+    # https://spelunker.cave-explorer.org/#!middleauth+https://global.daf-apis.com/nglstate/api/v1/4586014606098432
 
     data_template = client.state.get_state_json(state_id)
 

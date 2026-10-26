@@ -178,6 +178,13 @@ def build_dataframe(tabs, cfg, verbose=True):
             **{f"{k}_{i}": k for k in POLAR_DENS_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"}) & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label=f"DensityPolarMarginals[polar_dens_id={i}]")
 
+    if joins.get('dens_volume'):
+        for i in density_cfg.get('polar_dens_ids', []):
+            logger.debug(f"Left-joining DensityPolarVolumeMarginals for polar_dens_id={i}")
+            q = (tabs.DensityPolarVolumeMarginals & dict(polar_dens_id=i)).proj(
+                **{f"{k}_{i}": k for k in POLAR_DENS_KEYS}, **{f"polar_dens_id_{i}": "polar_dens_id"}) & f"ds={ds}"
+            df = left_join(df, q, index_names, base_cols, label=f"DensityPolarVolumeMarginals[polar_dens_id={i}]")
+
     for i in density_cfg.get('z_percentile_polar_dens_ids', []):
         logger.debug(f"Left-joining PercentilesZmarg for polar_dens_id={i}")
         q = (tabs.PercentilesZmarg & dict(polar_dens_id=i)).proj(
