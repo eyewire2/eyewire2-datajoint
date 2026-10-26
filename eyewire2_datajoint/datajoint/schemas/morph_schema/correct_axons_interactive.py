@@ -39,6 +39,7 @@ import seaborn as sns
 from matplotlib import pyplot as plt
 import pandas as pd
 import warnings
+import yaml
 
 from tqdm.notebook import tqdm
 from IPython.display import clear_output
@@ -65,7 +66,11 @@ diagram
 SkelFinal().AxonManual()
 
 # %%
-SkelFinal().AxonManual().populate_from_csv()
+# Also carries annotations over to cells whose SegID changed during proofreading (matched via
+# the spreadsheet Index). Carry-overs that no longer fit the new skeleton go to CARRY_REVIEW_YAML,
+# which section 4 can review.
+CARRY_REVIEW_YAML = os.path.join(os.path.dirname(SkelFinal.AxonManual._axon_cache_csv), 'axons_carry_review.yaml')
+SkelFinal().AxonManual().populate_from_csv(review_yaml=CARRY_REVIEW_YAML)
 
 print(len(SkelFinal().AxonManual()))
 
@@ -249,6 +254,74 @@ except NameError:
     pass
 
 session = SkelFinal().correct_axon(review_keys)
+
+# %%
+SkelFinal().AxonManual().export_csv()
+
+# %% [markdown]
+# ## 4) Review a cell list from YAML
+#
+# Reviews a hand-made list of cells, e.g. the RGCs flagged by the skeleton checks in
+# eyewire2-morphological-clustering (`rgc_final/rounds/skeleton_checks/axon_check_list.yaml`).
+# Only needs the Setup section above. The file has top-level `ds` and `spsh_id` and a
+# `cells` list; each entry has `cell` (SegID) and optionally `index` (spreadsheet row,
+# "Index" column), `group` and `reason`. If the entry has an `index`, the cell's current
+# SegID is taken from SpreadsheetCell (it changes when the cell is re-proofread); the
+# listed `cell` is only used when that current SegID has no SkelFinal row yet.
+
+# %%
+def load_review_yaml(path, groups=None):
+    """SkelFinal keys for the cells listed in a review YAML, in file order. ``groups``
+    keeps only entries whose ``group`` is in it (None = all entries)."""
+    with open(path) as f:
+        spec = yaml.safe_load(f)
+    keys = []
+    for entry in spec['cells']:
+        if groups is not None and entry.get('group') not in groups:
+            continue
+        # entries may override the file-level ds/spsh_id (e.g. the carry-over review file)
+        ds = int(entry.get('ds', spec.get('ds', 2)))
+        spsh_id = int(entry.get('spsh_id', spec.get('spsh_id', 1)))
+        cell = int(entry['cell'])
+        if entry.get('index') is not None:
+            spsh_row = (SpreadsheetCell & {'ds': ds, 'spsh_id': spsh_id, 'row': str(entry['index'])}
+                        & 'cell IS NOT NULL')
+            new_cell = int(spsh_row.fetch1('cell')) if spsh_row else cell
+            if new_cell != cell:
+                if SkelFinal & {'cell': new_cell, 'ds': ds}:
+                    print(f"cell {cell} (Index {entry['index']}): using new SegID {new_cell}")
+                    cell = new_cell
+                else:
+                    warnings.warn(f"cell {cell} (Index {entry['index']}): new SegID {new_cell} "
+                                  f"has no SkelFinal row yet, using the old one")
+        cell_keys = (SkelFinal & {'cell': cell, 'ds': ds}).fetch('KEY')
+        if not cell_keys:
+            warnings.warn(f"cell {cell} (Index {entry.get('index')}) not in SkelFinal, skipping")
+            continue
+        if len(cell_keys) > 1:
+            warnings.warn(f"cell {cell} has {len(cell_keys)} SkelFinal rows (e.g. several warpers), "
+                          f"queueing all of them")
+        keys += cell_keys
+    return keys
+
+
+# %%
+REVIEW_YAML = "../../../../../eyewire2-morphological-clustering/notebooks/celltype_explorer/rgc_final/rounds/skeleton_checks/axon_check_list.yaml"
+# REVIEW_YAML = CARRY_REVIEW_YAML  # annotations that could not be carried over to a new SegID
+
+yaml_keys = load_review_yaml(REVIEW_YAML, groups=None)  # e.g. groups=['confirmed']
+print(f"{len(yaml_keys)} cell(s) queued for manual review, "
+      f"{len(SkelFinal.AxonManual & yaml_keys)} AxonManual row(s) already exist for them")
+
+# %%
+# %matplotlib widget
+
+try:
+    session.close()
+except NameError:
+    pass
+
+session = SkelFinal().correct_axon(yaml_keys)
 
 # %%
 SkelFinal().AxonManual().export_csv()

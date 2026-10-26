@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import pywarper
 import skeliner as sk
+import yaml
 from matplotlib import pyplot as plt
 from matplotlib.collections import LineCollection
 from skeliner.plot.vis2d import _soma_ellipse2d
@@ -694,11 +695,21 @@ class SkelFinalTemplate(dj.Computed):
         such row (``axon_idx=0``), but a polyaxonal/two-axon RGC has one row per axon
         (``axon_idx=0, 1, ...``). ``rerun_axon_detection`` applies these instead of
         auto-detection. Supports CSV save/restore (keyed on cell, ds, axon_idx) to
-        survive table rebuilds."""
+        survive table rebuilds and, via the spreadsheet row, SegID changes."""
 
         _axon_cache_csv = None  # optional path to a CSV cache
+        # Optional SpreadsheetCell table (set in the schema). Its ``row`` (spreadsheet "Index")
+        # is stable across proofreading, so annotations can follow a cell to its new SegID.
+        tab_spreadsheet_cell = None
+        # A carried-over annotation must still fit the new skeleton: an axon needs a node
+        # within this distance of each stored AIS; "no axon" needs a node count that changed
+        # by at most this fraction (a grown segment may have gained its axon).
+        carry_max_ais_dist_um: float = 5.0
+        carry_max_size_change: float = 0.1
+        _CSV_KEY = ['cell', 'ds', 'axon_idx']
         _CSV_COLS = ['cell', 'ds', 'axon_idx', 'manual_has_axon',
-                     'ais_x_um', 'ais_y_um', 'ais_z_um', 'note', 'annotated_at']
+                     'ais_x_um', 'ais_y_um', 'ais_z_um', 'note', 'annotated_at',
+                     'spsh_id', 'row', 'n_nodes']
 
         @property
         def definition(self):
@@ -718,58 +729,173 @@ class SkelFinalTemplate(dj.Computed):
             master = self.master
             return master() if isinstance(master, type) else master
 
+        def _spreadsheet_cell(self):
+            tab = self.tab_spreadsheet_cell
+            return tab() if isinstance(tab, type) else tab
+
+        def _spreadsheet_rows(self):
+            """Map (cell, ds) -> (spsh_id, row) for SegIDs on exactly one spreadsheet row."""
+            if self.tab_spreadsheet_cell is None:
+                return {}
+            df = (self._spreadsheet_cell() & 'cell IS NOT NULL').to_pandas().reset_index()
+            df = df[~df.duplicated(['cell', 'ds'], keep=False)]
+            return {(int(c), int(d)): (int(s), str(r))
+                    for c, d, s, r in zip(df['cell'], df['ds'], df['spsh_id'], df['row'])}
+
         def export_csv(self, path=None, restriction=None):
-            """Write all manual annotations (a full snapshot, keyed on cell/ds/axon_idx)
-            to CSV. Overwrites the file so the latest annotations always win."""
+            """Write the manual annotations (keyed on cell/ds/axon_idx) to CSV.
+
+            Exported cells replace their rows in an existing file; all other rows are
+            kept, so annotations of cells that left the table (e.g. their SegID changed
+            during proofreading) are not lost. Each row also records the cell's
+            spreadsheet ``spsh_id``/``row`` (if ``tab_spreadsheet_cell`` is set) and the
+            skeleton's ``n_nodes``, which ``populate_from_csv`` uses to carry the
+            annotation over to the cell's new SegID."""
             if path is None:
                 path = self._axon_cache_csv
             if path is None:
                 raise ValueError('path must be set')
 
             rel = self if restriction is None else (self & restriction)
-            rows = rel.fetch(as_dict=True)
+            rows = (rel * self._master().proj('n_nodes')).fetch(as_dict=True)
             if not rows:
                 print("[AxonManual.export_csv] no annotations to export")
                 return
-            df = pd.DataFrame(rows)[self._CSV_COLS]
-            df.to_csv(path, index=False)
-            print(f"[AxonManual.export_csv] wrote {len(df)} annotation(s) to {path}")
+            df = pd.DataFrame(rows)
+            spsh_rows = self._spreadsheet_rows()
+            spsh = [spsh_rows.get((int(c), int(d)), (None, None)) for c, d in zip(df['cell'], df['ds'])]
+            df['spsh_id'] = [s for s, _ in spsh]
+            df['row'] = [r for _, r in spsh]
+            df = df.reindex(columns=self._CSV_COLS)
 
-        def populate_from_csv(self, path=None, restriction=None, verbose=True):
+            n_kept = 0
+            if os.path.isfile(path):
+                old = pd.read_csv(path, dtype={'row': str}).reindex(columns=self._CSV_COLS)
+                exported = set(zip(df['cell'].astype('int64'), df['ds'].astype(int)))
+                old = old[[(c, d) not in exported for c, d in zip(old['cell'], old['ds'])]]
+                n_kept = len(old)
+                df = pd.concat([old, df], ignore_index=True)
+            # a cell under several warpers gives one row per warper -- keep one
+            df = df.drop_duplicates(self._CSV_KEY, keep='last')
+            df[['spsh_id', 'n_nodes']] = df[['spsh_id', 'n_nodes']].astype('Int64')  # ints despite NaNs
+            df.to_csv(path, index=False)
+            print(f"[AxonManual.export_csv] wrote {len(df) - n_kept} annotation(s) to {path} "
+                  f"(kept {n_kept} other row(s) already in the file)")
+
+        def _insert_from_csv(self, sel, rows, note_prefix=None):
+            """Insert the CSV ``rows`` (one cell) for every master row in ``sel``."""
+            n = 0
+            for mkey in sel.fetch('KEY'):
+                for r in rows:
+                    note = None if pd.isna(r['note']) else str(r['note'])
+                    if note_prefix is not None:
+                        note = note_prefix if note is None else f"{note_prefix}; {note}"
+                    row = {
+                        **mkey,
+                        'axon_idx': int(r['axon_idx']),
+                        'manual_has_axon': int(r['manual_has_axon']),
+                        'ais_x_um': None if pd.isna(r['ais_x_um']) else float(r['ais_x_um']),
+                        'ais_y_um': None if pd.isna(r['ais_y_um']) else float(r['ais_y_um']),
+                        'ais_z_um': None if pd.isna(r['ais_z_um']) else float(r['ais_z_um']),
+                        'note': None if note is None else note[:255],
+                        'annotated_at': r['annotated_at'],
+                    }
+                    self.insert1(row, replace=True, allow_direct_insert=True)
+                    n += 1
+            return n
+
+        def _carry_check(self, sel, rows):
+            """Why the annotation ``rows`` of an old SegID do not fit the new skeleton(s)
+            in ``sel`` (None if they do)."""
+            if int(rows[0]['manual_has_axon']):
+                ais = np.array([[r['ais_x_um'], r['ais_y_um'], r['ais_z_um']] for r in rows], dtype=float)
+                if np.isnan(ais).any():
+                    return "axon without AIS"
+                for skel_file in sel.fetch('skel_file'):
+                    nodes = load_skel(skel_file.full_path, target_unit='um').nodes
+                    dist = max(float(np.linalg.norm(nodes - a, axis=1).min()) for a in ais)
+                    if dist > self.carry_max_ais_dist_um:
+                        return f"stored AIS is {dist:.1f} um from the new skeleton"
+                return None
+            old_n = rows[0].get('n_nodes')
+            if old_n is None or pd.isna(old_n):
+                return "no axon, but the old skeleton size is unknown"
+            for new_n in sel.fetch('n_nodes'):
+                change = (new_n - old_n) / old_n
+                if abs(change) > self.carry_max_size_change:
+                    return f"no axon, but the skeleton size changed by {change:+.0%}"
+            return None
+
+        def populate_from_csv(self, path=None, restriction=None, verbose=True,
+                              rerun_carried=True, review_yaml=None):
             """Restore manual annotations from CSV, resolving (cell, ds) to the current
             master rows (robust to warper/skel-hash rebuilds). Existing rows are
             replaced. CSVs written before multi-axon support (no ``axon_idx`` column)
-            are read as single-axon annotations (``axon_idx=0``). Returns the number
-            of annotation rows written."""
+            are read as single-axon annotations (``axon_idx=0``).
+
+            A cell without master rows whose spreadsheet row (``spsh_id``/``row``) now
+            has a different SegID (re-proofread) gets its annotation carried over to that
+            SegID, but only if it still fits the new skeleton (see ``carry_max_*``) and
+            the new SegID has no annotation of its own in the CSV. Cells failing that are
+            listed for review instead: printed, and written to ``review_yaml`` if given
+            (the format of ``load_review_yaml`` in correct_axons_interactive.py). With
+            ``rerun_carried``, ``rerun_axon_detection`` then applies the carried
+            annotations to the skeletons. Returns the number of annotation rows written."""
             if path is None:
                 path = self._axon_cache_csv
             if path is None:
                 raise ValueError('path must be set')
 
-            df = pd.read_csv(path)
+            df = pd.read_csv(path, dtype={'row': str}).reindex(columns=self._CSV_COLS)
+            df['axon_idx'] = df['axon_idx'].fillna(0)
             master = self._master()
-            n = 0
-            for _, r in df.iterrows():
-                base = {'cell': int(r['cell']), 'ds': int(r['ds'])}
-                sel = master & base
+            csv_cells = set(zip(df['cell'].astype('int64'), df['ds'].astype(int)))
+            n, n_carried, carried_keys, review = 0, 0, [], []
+            for (cell, ds), g in df.groupby(['cell', 'ds'], sort=False):
+                base = {'cell': int(cell), 'ds': int(ds)}
+                rows = g.sort_values('axon_idx').to_dict('records')
+                if master & base:
+                    sel = master & base if restriction is None else (master & base) & restriction
+                    n += self._insert_from_csv(sel, rows)
+                    continue
+
+                # no master row: follow the spreadsheet row to the cell's current SegID
+                r0 = rows[0]
+                if self.tab_spreadsheet_cell is None or pd.isna(r0['row']) or pd.isna(r0['spsh_id']):
+                    continue
+                spsh = (self._spreadsheet_cell() & 'cell IS NOT NULL'
+                        & {'ds': int(ds), 'spsh_id': int(r0['spsh_id']), 'row': str(r0['row'])})
+                if not spsh:
+                    continue
+                new_cell = int(spsh.fetch1('cell'))
+                if new_cell == int(cell) or (new_cell, int(ds)) in csv_cells:
+                    continue  # not populated yet / the new SegID has its own annotation
+                sel = master & {'cell': new_cell, 'ds': int(ds)}
                 if restriction is not None:
                     sel = sel & restriction
-                for mkey in sel.fetch('KEY'):
-                    row = {
-                        **mkey,
-                        'axon_idx': int(r['axon_idx']) if 'axon_idx' in df.columns else 0,
-                        'manual_has_axon': int(r['manual_has_axon']),
-                        'ais_x_um': None if pd.isna(r['ais_x_um']) else float(r['ais_x_um']),
-                        'ais_y_um': None if pd.isna(r['ais_y_um']) else float(r['ais_y_um']),
-                        'ais_z_um': None if pd.isna(r['ais_z_um']) else float(r['ais_z_um']),
-                        'note': None if pd.isna(r['note']) else str(r['note']),
-                        'annotated_at': r['annotated_at'],
-                    }
-                    self.insert1(row, replace=True, allow_direct_insert=True)
-                    n += 1
+                if not sel:
+                    continue  # new SegID not populated yet -- retried on the next call
+                reason = self._carry_check(sel, rows)
+                if reason is not None:
+                    review.append(dict(cell=new_cell, index=str(r0['row']), ds=int(ds),
+                                       spsh_id=int(r0['spsh_id']), group='carry_failed',
+                                       reason=f"was {int(cell)}: {reason}"))
+                    continue
+                n_carried += self._insert_from_csv(sel, rows, note_prefix=f"carried from {int(cell)}")
+                carried_keys += sel.fetch('KEY')
+
             if verbose:
-                print(f"[AxonManual.populate_from_csv] restored {n} annotation(s) from {path}")
-            return n
+                print(f"[AxonManual.populate_from_csv] restored {n + n_carried} annotation(s) from {path} "
+                      f"({n_carried} carried over to a new SegID, {len(review)} cell(s) need review)")
+                for entry in review:
+                    print(f"  review cell {entry['cell']} (Index {entry['index']}): {entry['reason']}")
+            if review_yaml is not None:  # also when empty, so a stale list is not reviewed again
+                with open(review_yaml, 'w') as f:
+                    yaml.safe_dump({'cells': review}, f, sort_keys=False)
+                print(f"[AxonManual.populate_from_csv] wrote {len(review)} cell(s) to review to {review_yaml}")
+            if rerun_carried and carried_keys:
+                master.rerun_axon_detection(restriction=carried_keys, verbose=verbose)
+            return n + n_carried
 
     @property
     @abstractmethod
