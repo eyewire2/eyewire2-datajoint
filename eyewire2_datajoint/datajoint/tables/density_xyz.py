@@ -74,6 +74,7 @@ class DensityXYZTemplate(dj.Computed):
         skel = load_skel(swc_file or skel_file, target_unit='um', drop_axon=True)
 
         edges = xyz_dens_kws.pop('edges')
+        xyz_dens_kws.pop('include_soma', None)  # removed option, may be in stored params
         xyz_profile_dict = get_xyz_profile(
             skel=skel, edges=edges,
             center='soma', coordinate_system="cartesian", **xyz_dens_kws)

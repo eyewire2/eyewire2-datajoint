@@ -48,6 +48,5 @@ density_polar_params:
       center: "tree"
       measure: "length"
       blur_sigma: 0
-      include_soma: false
     populate:
       processes: 5

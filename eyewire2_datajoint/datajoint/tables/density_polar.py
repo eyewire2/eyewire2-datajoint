@@ -111,6 +111,7 @@ class DensityPolarTemplate(dj.Computed):
 
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
+        polar_dens_kws.pop('include_soma', None)  # removed option, still in stored params
         
         swc_file = self._swc_path(key)
         skel = load_skel(swc_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)
@@ -222,6 +223,7 @@ class DensityPolarMarginalsTemplate(DensityPolarTemplate):
 
         drop_axon = polar_dens_kws.pop('drop_axon', True)
         drop_dendrites = polar_dens_kws.pop('drop_dendrites', False)
+        polar_dens_kws.pop('include_soma', None)  # removed option, still in stored params
         
         swc_file = self._swc_path(key)
         skel = load_skel(swc_file, target_unit='um', drop_axon=drop_axon, drop_dendrites=drop_dendrites)

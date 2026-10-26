@@ -70,7 +70,6 @@ density_polar_params:
       center: "soma"
       measure: "length"
       blur_sigma: 0
-      include_soma: false
   - polar_dens_id: 2
     r_edges: {arange: [0, 250.1, 10]}
     t_edges: {linspace: [-3.141592653589793, 3.141592653589793, 17]}
@@ -79,7 +78,6 @@ density_polar_params:
       center: "soma"
       measure: "tips"
       blur_sigma: 0
-      include_soma: false
   - polar_dens_id: 3 
     r_edges: {arange: [0, 48.1, 4]}
     t_edges: {linspace: [-3.141592653589793, 3.141592653589793, 7]}
@@ -88,7 +86,7 @@ density_polar_params:
       center: "tree"
       measure: "volume"
       blur_sigma: 0
-      include_soma: false
+      exclude_soma_cable: true
 
 bulb_profile_params:
   - polar_dens_id: 100
@@ -99,4 +97,3 @@ bulb_profile_params:
       center: "soma"
       bulb_measure: "count"
       blur_sigma: 0
-      include_soma: false

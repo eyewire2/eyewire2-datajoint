@@ -31,6 +31,21 @@ def segment_volumes(skel: "Skeleton", radius_metric: str | None = None) -> tuple
     return volumes, mid
 
 
+def soma_mass_mask(skel: "Skeleton", positions: np.ndarray, edge_mass: bool = True) -> np.ndarray:
+    """Boolean mask of the per-node masses that belong to the soma.
+
+    That is the soma node (0), everything positioned inside the soma ellipsoid and, with
+    ``edge_mass`` (per-edge masses as in ``segment_lengths``/``segment_volumes``, stored at the
+    child node), the edges from the soma node. The latter run from the soma centre to the first
+    dendrite nodes and in ``segment_volumes`` carry the soma radius.
+    """
+    is_soma = skel.soma.contains(positions)
+    is_soma[0] = True
+    if edge_mass:
+        is_soma[skel.edges[(skel.edges == 0).any(axis=1)].ravel()] = True
+    return is_soma
+
+
 def get_xyz_profile(
         skel: "Skeleton",
         edges: list,
@@ -42,8 +57,8 @@ def get_xyz_profile(
         radius_metric: str | None = None,
         blur_sigma: float | tuple[float, float, float] | None = 1.0,
         voxel_size: float | None = None,
-        include_soma: bool = False,
-        ntypes: tuple[int] | None = (3, 4, ),  # Node types to include for branch points and tips
+        exclude_soma_cable: bool = False,  # Drop the soma node, the edges from it and all mass inside the soma
+        ntypes: tuple[int] | None = (3, 4, ),  # Node types to include (the default excludes the soma node and axon)
 ) -> dict:
     """
     Compute a 3D dendritic density histogram:
@@ -80,6 +95,8 @@ def get_xyz_profile(
     mask = (nodes[:, 2] >= edges_2[0]) & (nodes[:, 2] <= edges_2[-1])
     if ntypes is not None:
         mask = np.isin(skel.ntype, ntypes) & mask
+    if exclude_soma_cable:
+        mask = ~soma_mass_mask(skel, nodes, edge_mass=measure in ("length", "volume")) & mask
     nodes = nodes[mask]
     density = density[mask]
 
@@ -193,7 +210,7 @@ def get_xyz_profile(
         "blur_sigma": blur_sigma,
         "measure": measure,
         "units": unit,
-        "include_soma": include_soma,
+        "exclude_soma_cable": exclude_soma_cable,
         "voxel_size": voxel_size,
         "radius_metric": radius_metric,
         "coordinate_system": coordinate_system,

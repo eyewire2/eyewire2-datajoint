@@ -27,6 +27,7 @@ import numpy as np
 from pywarper.warpers import segment_lengths
 
 from eyewire2_datajoint.utils import load_skel
+from eyewire2_datajoint.utils.xyz import soma_mass_mask
 from .morphopy_stats import plot_df_hists
 
 
@@ -67,14 +68,14 @@ def _segment_ids(edges, n_nodes, root=0):
     return seg
 
 
-def compute_asymmetry_stats(skel, ntypes=(3, 4), z_range_um=(-15.25, 25.0), r_range_um=(0.0, 250.0),
+def compute_asymmetry_stats(skel, ntypes=(3, 4), z_range_um=(-15.25, 24.75), r_range_um=(0.0, 250.0),
                             exclude_soma=True):
     """Per-cell angular asymmetry features of a skeleton (in um). See module docstring.
 
     Cable is filtered like ``get_xyz_profile``: by node type (which excludes soma and axon), by z
-    of the edge midpoint and by its xy distance r from the soma. With ``exclude_soma``, cable whose
-    edge midpoint lies inside the soma ellipsoid (e.g. the edges from the soma centre to the first
-    dendrite nodes) is dropped as well. Features are None if no cable is left.
+    of the edge midpoint and by its xy distance r from the soma. With ``exclude_soma``, the edges
+    from the soma node and cable inside the soma ellipsoid are dropped as well (``soma_mass_mask``,
+    same as ``exclude_soma_cable`` of ``get_xyz_profile``). Features are None if no cable is left.
     """
     weights, mids = segment_lengths(skel)
     center = np.asarray(skel.soma.center[:2], dtype=float)
@@ -83,7 +84,7 @@ def compute_asymmetry_stats(skel, ntypes=(3, 4), z_range_um=(-15.25, 25.0), r_ra
 
     mask = (weights > 0) & np.isin(skel.ntype, ntypes)
     if exclude_soma:
-        mask &= ~skel.soma.contains(mids)
+        mask &= ~soma_mass_mask(skel, mids)
     if z_range_um is not None:
         mask &= (mids[:, 2] >= z_range_um[0]) & (mids[:, 2] <= z_range_um[1])
     if r_range_um is not None:
@@ -126,9 +127,9 @@ class DendriteAsymmetryTemplate(dj.Computed):
     database = ""
 
     _ntypes = (3, 4)              # dendrites only (no soma, no axon); axon is also dropped on load
-    _z_range_um = (-15.25, 25.0)  # edge midpoint z, None = all
+    _z_range_um = (-15.25, 24.75) # edge midpoint z, None = all
     _r_range_um = (0.0, 250.0)    # edge midpoint xy distance from soma, None = all
-    _exclude_soma = True          # drop cable with its edge midpoint inside the soma ellipsoid
+    _exclude_soma = True          # drop the edges from the soma node and cable inside the soma
 
     @property
     def definition(self):
