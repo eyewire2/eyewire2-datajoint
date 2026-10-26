@@ -255,6 +255,8 @@ def populate_morphopy_stats():
     MorphoPyStatPruned().populate(processes=10, display_progress=True, suppress_errors=True)
     print("Populating MorphoPyStatAxon...")
     MorphoPyStatAxon().populate(processes=10, display_progress=True, suppress_errors=True)
+    print("Populating DendriteWaviness...")
+    DendriteWaviness().populate(processes=10, display_progress=True, suppress_errors=True)
 
 
 

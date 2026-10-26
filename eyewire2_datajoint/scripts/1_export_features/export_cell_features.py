@@ -213,6 +213,11 @@ def build_dataframe(tabs, cfg, verbose=True):
         q = _get_table(tabs, 'morph_stats_xyz', 'MorphoPyStatXYZ') & f"ds={ds}"
         df = left_join(df, q, index_names, base_cols, label="MorphoPyStatXYZ")
 
+    if joins.get('dendrite_waviness'):
+        logger.debug("Left-joining DendriteWaviness")
+        q = _get_table(tabs, 'dendrite_waviness', 'DendriteWaviness') & f"ds={ds}"
+        df = left_join(df, q, index_names, base_cols, col_prefix='wavy', label="DendriteWaviness")
+
     if joins.get('morph_stats_cal'):
         logger.debug("Left-joining MorphoPyStatCalibratedRadii")
         q = _get_table(tabs, 'morph_stats_cal', 'MorphoPyStatCalibratedRadii') & f"ds={ds}"

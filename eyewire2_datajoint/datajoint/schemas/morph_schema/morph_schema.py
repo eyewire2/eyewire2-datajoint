@@ -309,6 +309,14 @@ class MorphoPyStatXYZ(tables.MorphoPyStatXYZTemplate):
 
 
 @morph_schema
+class DendriteWaviness(tables.DendriteWavinessTemplate):
+    _zlim = CELL_ZLIM
+    _rlim = CELL_RLIM
+    _r_center = 'soma'
+    tab_skel_final = SkelFinal
+
+
+@morph_schema
 class MorphoPyStatAxon(tables.MorphoPyStatAxonTemplate):
     _zlim = CELL_ZLIM
     _rlim = CELL_RLIM 

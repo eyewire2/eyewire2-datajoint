@@ -31,3 +31,6 @@ notebooks/dev-no-git
 *.mov
 *.avi
 *.pdf
+
+.secrets
+datajoint.json

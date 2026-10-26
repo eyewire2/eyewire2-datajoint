@@ -15,6 +15,7 @@ joins:
   morph_stats_cal: true
   morph_stats_pruned: true
   morph_stats_xyz: true
+  dendrite_waviness: true
   axon_stats: true
   convex_hull: true
   convex_hull_ipl: true
