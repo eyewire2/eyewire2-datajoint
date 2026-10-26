@@ -93,12 +93,17 @@ class TightHullTemplate(dj.Computed):
         swc_file = swc_file.full_path
         post_has_axon = 0 if post_has_axon is None else post_has_axon
 
-        skel = load_skel(swc_file, zlim=self._zlim)
+        skel = load_skel(swc_file)
 
         if self._kind == 'dendrites':
             mask = (skel.ntype == 3) | (skel.ntype == 4)
         else:
             mask = skel.ntype == 2
+
+        # Apply _zlim as a plain z mask instead of load_skel(zlim=...): cropping disconnects the arbor,
+        # and load_skel would then keep only one connected fragment. Edges crossing the limit are dropped.
+        if self._zlim is not None:
+            mask &= (skel.nodes[:, 2] >= self._zlim[0]) & (skel.nodes[:, 2] <= self._zlim[1])
 
         zbands = None
         if self._dz_per_hdr is not None:

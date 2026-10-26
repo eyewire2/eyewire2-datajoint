@@ -44,18 +44,21 @@ class ConvexHullTemplate(dj.Computed):
         swc_file = swc_file.full_path
         post_has_axon = 0 if post_has_axon is None else post_has_axon
 
-        skel = load_skel(swc_file, zlim=self._zlim)
+        skel = load_skel(swc_file)
 
         if self._kind == 'dendrites':
             mask = (skel.ntype == 3) | (skel.ntype == 4)
         else:
             mask = skel.ntype == 2
 
+        # Apply _zlim as a plain z mask instead of load_skel(zlim=...): cropping disconnects the arbor
+        # (e.g. RGC somata lie below the IPL), and load_skel would then keep only one connected fragment.
+        if self._zlim is not None:
+            mask &= (skel.nodes[:, 2] >= self._zlim[0]) & (skel.nodes[:, 2] <= self._zlim[1])
+
         nodes = skel.nodes[mask, :2]
         if nodes.shape[0] >= 3:  # Need at least 3 points to compute a convex hull
-            
             hull_dict = compute_convex_hull_features(nodes)
-    
             row = dict(
                 **key,
                 post_has_axon=post_has_axon,
