@@ -10,18 +10,20 @@ Pipeline (each numbered step can be skipped -- see "Skipping steps" below):
        then nuc ID, then row index.
     2. Fill in missing Soma Coords from CellCoord candidate/lineage data. There is no
        database source for Nuc Coords, so those are only reformatted (not backfilled).
-    3. Fill in missing Nuc/Soma SupervoxID by looking up the current supervoxel at the
-       recorded voxel coordinates. Existing values that disagree with the database are,
-       by default, left untouched and reported in a warning, not overwritten (unless
-       --inplace, see below). Reads Step 2's reformatted "NEW Nuc/Soma Coords" columns
-       when available, otherwise falls back to the raw Nuc/Soma Coords columns (e.g.
-       when Step 2 is skipped).
-    4. Update "NEW Latest SegID"/"NEW Latest NucID" from the current lineage root
-       (SupervoxelLineage.current_root) of the recorded Soma/Nuc supervoxel -- proofreading
-       merges/splits keep changing which root id a supervoxel currently belongs to. Rows
-       without a resolved supervoxel keep their original Latest SegID/NucID value. Reads
-       Step 3's "NEW Nuc/Soma SupervoxID" columns when available, otherwise falls back to
-       the raw Nuc/Soma SupervoxID columns (e.g. when Step 3 is skipped).
+    Steps 3 and 4 share one fresh lookup per Nuc/Soma coord (SegIdFromCoord): the current
+    supervoxel at the coord is read from the segmentation, then its latest root from the
+    chunkedgraph, both in batches. No previously stored supervoxel is reused -- a redraw
+    can orphan one so it points nowhere, while the coord stays valid. Reads Step 2's
+    reformatted "NEW Nuc/Soma Coords" columns when available, otherwise falls back to
+    the raw Nuc/Soma Coords columns (e.g. when Step 2 is skipped). Results are also
+    stored in SegIdFromCoord.
+    3. Fill in missing Nuc/Soma SupervoxID with the current supervoxel at the recorded
+       voxel coordinates. Existing values that disagree are, by default, left untouched
+       and reported in a warning, not overwritten (unless --inplace, see below).
+    4. Update "NEW Latest SegID"/"NEW Latest NucID" from the latest root at the recorded
+       Soma/Nuc coords -- proofreading merges/splits keep changing which root id a coord
+       currently belongs to. Rows without a coord, or whose coord failed to resolve, keep
+       their original Latest SegID/NucID value. Independent of the SupervoxID columns.
     5. Update the "NEW Cell Type/Class (machine)" and "NEW Mesh Status (machine)" classifier
        prediction columns from the latest CellType/CellClass/MeshStatus classifier run
        (Mesh Status only for sheets that have that column; skippable via
@@ -94,8 +96,8 @@ def build_row_cell_mapping(df_main, SpreadsheetCell, spsh_id=1, ds=2, expect_nuc
     `extra_seg_cols`/`extra_nuc_cols` are tried after the standard SEG_COLS_MAIN/
     NUC_COLS_MAIN columns within their tier -- pass e.g. ("NEW Latest SegID",) on a
     second matching pass (after fill_update_latest_ids) to also match rows whose
-    original Latest SegID/NucID was blank or stale but has since been resolved via
-    the Soma/Nuc SupervoxID -> SupervoxelLineage chain."""
+    original Latest SegID/NucID was blank or stale but has since been resolved from
+    the Soma/Nuc coords (see resolve_seg_ids)."""
     logger.info("Step 1: matching spreadsheet rows to database cells")
     logger.debug(f"df_main columns ({len(df_main.columns)}): {list(df_main.columns)}")
 
@@ -205,36 +207,71 @@ def fill_missing_coords(df_main, row_cell, CellCoord, overwrite_mismatches=False
     return df_main
 
 
-def fill_missing_supervoxels(df_main, SupervoxelFromCoord, overwrite_mismatches=False):
+COORD_COLS = (('Nuc Coords', 'nuc_vox'), ('Soma Coords', 'soma_vox'))
+
+
+def _row_to_voxel(df_main, base_coord_col, out_prefix):
+    """{row: (x, y, z)} for rows with a parseable coord. Reads Step 2's reformatted
+    "NEW <base_coord_col>" column when present, otherwise the raw column (e.g. when
+    Step 2 was skipped)."""
+    coord_col = f'NEW {base_coord_col}' if f'NEW {base_coord_col}' in df_main.columns else base_coord_col
+    utils.parse_coords(df_main, source_col=coord_col, out_prefix=out_prefix)
+    x, y, z = df_main[f'{out_prefix}_x'], df_main[f'{out_prefix}_y'], df_main[f'{out_prefix}_z']
+    has_coord = (x != -1) & (y != -1) & (z != -1)
+    return {
+        i: (int(xi), int(yi), int(zi))
+        for i, xi, yi, zi in zip(df_main.index[has_coord], x[has_coord], y[has_coord], z[has_coord])
+    }
+
+
+def resolve_seg_ids(df_main, SegIdFromCoord, seg_lookup=None):
+    """Look up the current supervoxel and latest root ID at every Nuc/Soma coord in
+    df_main, freshly from the segmentation (SegIdFromCoord.update, which also stores
+    the result) -- never via a previously stored supervoxel, which a redraw can leave
+    stale. Coords already in `seg_lookup` (resolved earlier in this run) are skipped.
+
+    Returns the updated {(x, y, z): {'super_vox_id', 'seg_id', 'error_msg'}} lookup."""
+    if not SegIdFromCoord().is_declared:
+        raise RuntimeError(
+            f"{SegIdFromCoord.__name__} is not declared in this schema yet -- create it once with "
+            f"`{SegIdFromCoord.__name__}().declare()` (or run the schema's setup with create_tables=True).")
+
+    seg_lookup = dict(seg_lookup or {})
+    coords = {c for base_coord_col, out_prefix in COORD_COLS
+              for c in _row_to_voxel(df_main, base_coord_col, out_prefix).values()}
+    new_coords = coords - seg_lookup.keys()
+    logger.info(f"Resolving {len(new_coords)} coord(s) to their latest seg id "
+                f"({len(coords) - len(new_coords)} already resolved this run)")
+    if new_coords:
+        seg_lookup.update(SegIdFromCoord().update(new_coords))
+
+    failed = [(c, seg_lookup[c]['error_msg']) for c in sorted(coords) if seg_lookup[c]['seg_id'] is None]
+    if failed:
+        logger.warning(f"{len(failed)} coord(s) could not be resolved to a seg id. "
+                       f"First few (coord, error): {failed[:5]}")
+    return seg_lookup
+
+
+def _seg_lookup_series(seg_lookup, field):
+    """`field` of each successfully resolved coord as a str Series indexed by (x, y, z) --
+    str, like every other column of the dtype=str-loaded spreadsheet."""
+    ok = {c: str(r[field]) for c, r in seg_lookup.items() if r[field] is not None}
+    if not ok:
+        return pd.Series(dtype=str)
+    return pd.Series(list(ok.values()), index=pd.MultiIndex.from_tuples(list(ok.keys())))
+
+
+def fill_missing_supervoxels(df_main, seg_lookup, overwrite_mismatches=False):
     """Step 3: fill missing Nuc/Soma SupervoxID from the current segmentation at the
-    recorded voxel coordinates; warn on mismatches, or overwrite them if
-    `overwrite_mismatches` is set (--inplace). Reads Step 2's reformatted "NEW Nuc/Soma
-    Coords" columns when present, otherwise falls back to the raw Nuc/Soma Coords
-    columns (e.g. when Step 2 was skipped)."""
+    recorded voxel coordinates (see resolve_seg_ids); warn on mismatches, or overwrite
+    them if `overwrite_mismatches` is set (--inplace)."""
     logger.info("Step 3: filling missing supervoxel IDs")
 
-    # super_vox_id is a nullable int64 (NULL when a lookup failed) -- restrict to
-    # non-null before fetching to pandas, else the mixed-NaN column gets coerced to
-    # lossy float64 and every comparison against it below reports a false mismatch.
-    df_coord2sv = (SupervoxelFromCoord() & 'super_vox_id IS NOT NULL').to_pandas()
-    df_coord2sv['super_vox_id'] = df_coord2sv['super_vox_id'].astype('int64')
-
-    for base_coord_col, out_prefix, sv_col in [
-        ('Nuc Coords', 'nuc_vox', 'Nuc SupervoxID'),
-        ('Soma Coords', 'soma_vox', 'Soma SupervoxID'),
-    ]:
-        coord_col = f'NEW {base_coord_col}' if f'NEW {base_coord_col}' in df_main.columns else base_coord_col
-        utils.parse_coords(df_main, source_col=coord_col, out_prefix=out_prefix)
-        x, y, z = f'{out_prefix}_x', f'{out_prefix}_y', f'{out_prefix}_z'
-
-        has_coord = (df_main[x] != -1) & (df_main[y] != -1) & (df_main[z] != -1)
-        row_to_voxel = {
-            i: (row[x], row[y], row[z])
-            for i, row in df_main.loc[has_coord, [x, y, z]].iterrows()
-        }
-
+    sv_at = _seg_lookup_series(seg_lookup, 'super_vox_id')
+    for (base_coord_col, out_prefix), sv_col in zip(COORD_COLS, ('Nuc SupervoxID', 'Soma SupervoxID')):
+        row_to_voxel = _row_to_voxel(df_main, base_coord_col, out_prefix)
         n_filled, n_overwritten, n_mismatched = spsh_utils.fill_missing_from_lookup(
-            df_main, row_to_voxel, df_coord2sv['super_vox_id'], f'NEW {sv_col}',
+            df_main, row_to_voxel, sv_at, f'NEW {sv_col}',
             existing_col=sv_col, warn_label=sv_col,
             overwrite_mismatches=overwrite_mismatches,
         )
@@ -244,34 +281,20 @@ def fill_missing_supervoxels(df_main, SupervoxelFromCoord, overwrite_mismatches=
     return df_main
 
 
-def fill_update_latest_ids(df_main, SupervoxelLineage):
-    """Step 4: update "NEW Latest SegID"/"NEW Latest NucID" from the current lineage
-    root of the recorded Soma/Nuc supervoxel. Rows with no resolved supervoxel keep
-    their original Latest SegID/NucID value. Reads Step 3's "NEW Nuc/Soma SupervoxID"
-    columns when present, otherwise falls back to the raw Nuc/Soma SupervoxID columns
-    (e.g. when Step 3 was skipped)."""
-    logger.info("Step 4: updating latest seg/nuc ids from supervoxel lineage")
+def fill_update_latest_ids(df_main, seg_lookup):
+    """Step 4: update "NEW Latest SegID"/"NEW Latest NucID" from the latest root at the
+    recorded Soma/Nuc coords (see resolve_seg_ids). Rows without a coord, or whose
+    coord failed to resolve, keep their original Latest SegID/NucID value."""
+    logger.info("Step 4: updating latest seg/nuc ids from coords")
 
-    # super_vox_id is SupervoxelLineage's primary key and current_root is a required
-    # (non-nullable) attribute, so this fetch can't hit the nullable-int float64
-    # coercion that Steps 1/3 have to guard against.
-    df_lineage = SupervoxelLineage().to_pandas()
-    df_lineage.index = df_lineage.index.astype(str)
-    current_root = df_lineage['current_root'].astype(str)
-
-    for base_sv_col, latest_col in [
-        ('Soma SupervoxID', 'Latest SegID'),
-        ('Nuc SupervoxID', 'Latest NucID'),
-    ]:
-        sv_col = f'NEW {base_sv_col}' if f'NEW {base_sv_col}' in df_main.columns else base_sv_col
+    seg_at = _seg_lookup_series(seg_lookup, 'seg_id')
+    for (base_coord_col, out_prefix), latest_col in zip(COORD_COLS, ('Latest NucID', 'Latest SegID')):
         new_col = f'NEW {latest_col}'
-        df_main[new_col] = df_main[latest_col].copy() if latest_col in df_main.columns else pd.NA
+        if new_col not in df_main.columns:
+            df_main[new_col] = df_main[latest_col].copy() if latest_col in df_main.columns else pd.NA
 
-        row_to_sv = {
-            i: str(v) for i, v in df_main[sv_col].items()
-            if pd.notna(v) and str(v).strip() not in ('', 'nan', 'None')
-        } if sv_col in df_main.columns else {}
-        n, _touched = spsh_utils.sync_column_from_lookup(df_main, row_to_sv, current_root, new_col, clear_missing=False)
+        row_to_voxel = _row_to_voxel(df_main, base_coord_col, out_prefix)
+        n, _touched = spsh_utils.sync_column_from_lookup(df_main, row_to_voxel, seg_at, new_col, clear_missing=False)
         logger.info(f"{new_col}: wrote {n} rows")
 
     return df_main
@@ -542,15 +565,19 @@ def main(config_path, clear_missing_predictions=None, inplace=None, skip=None, o
 
     file_path, df_main = spsh_utils.load_main(ew2_main_dir, prefix=filename_prefix)
 
-    # Derive lineage-based Latest SegID/NucID from the raw coords, before any row<->cell
-    # matching -- fill_missing_supervoxels/fill_update_latest_ids never use row_cell (they
-    # only walk raw coords -> supervoxel -> lineage), so this doesn't need a match to run.
+    # Derive Latest SegID/NucID from the raw coords, before any row<->cell matching --
+    # fill_missing_supervoxels/fill_update_latest_ids never use row_cell (they only walk
+    # coords -> current supervoxel -> latest root), so this doesn't need a match to run.
+    resolve_coords = 3 in steps_to_run or 4 in steps_to_run
+    seg_lookup = {}
     if 2 in steps_to_run:
         df_main = fill_missing_coords(df_main, row_cell={}, CellCoord=tabs.CellCoord, overwrite_mismatches=inplace)
+    if resolve_coords:
+        seg_lookup = resolve_seg_ids(df_main, tabs.SegIdFromCoord)
     if 3 in steps_to_run:
-        df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord, overwrite_mismatches=inplace)
+        df_main = fill_missing_supervoxels(df_main, seg_lookup, overwrite_mismatches=inplace)
     if 4 in steps_to_run:
-        df_main = fill_update_latest_ids(df_main, tabs.SupervoxelLineage)
+        df_main = fill_update_latest_ids(df_main, seg_lookup)
 
     # Single matching pass: NEW Latest SegID/NucID are available as extra candidates
     # from the start, resolving rows whose original Latest SegID/NucID was blank or stale.
@@ -563,11 +590,15 @@ def main(config_path, clear_missing_predictions=None, inplace=None, skip=None, o
             extra_seg_cols=('NEW Latest SegID',), extra_nuc_cols=('NEW Latest NucID',))
 
         # Finalize: backfill any still-missing coords from CellCoord.Lineage now that
-        # cells are known, and re-derive supervoxel ids for the coords just backfilled.
+        # cells are known, and resolve the coords just backfilled (only those are looked up).
         if 2 in steps_to_run:
             df_main = fill_missing_coords(df_main, row_cell, tabs.CellCoord, overwrite_mismatches=inplace)
-        if 3 in steps_to_run:
-            df_main = fill_missing_supervoxels(df_main, tabs.SupervoxelFromCoord, overwrite_mismatches=inplace)
+            if resolve_coords:
+                seg_lookup = resolve_seg_ids(df_main, tabs.SegIdFromCoord, seg_lookup)
+            if 3 in steps_to_run:
+                df_main = fill_missing_supervoxels(df_main, seg_lookup, overwrite_mismatches=inplace)
+            if 4 in steps_to_run:
+                df_main = fill_update_latest_ids(df_main, seg_lookup)
     else:
         logger.info("Step 1 skipped -- row<->cell matching is empty, so Steps 5/6 have nothing to look up")
 

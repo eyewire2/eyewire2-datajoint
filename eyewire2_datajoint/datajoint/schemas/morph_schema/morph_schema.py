@@ -87,6 +87,11 @@ class SupervoxelLineage(tables.SupervoxelLineageTemplate):
         pass
 
 
+@morph_schema
+class SegIdFromCoord(tables.SegIdFromCoordTemplate):
+    _cv = cv
+
+
 ##########################################################################
 # Classifier
 ##########################################################################
