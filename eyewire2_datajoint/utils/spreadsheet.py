@@ -125,9 +125,9 @@ def build_row_cell_mapping(df_main, SpreadsheetCell, spsh_id=1, ds=2, expect_nuc
     expect_nuc) nuc ID, then row index (`row_col` -- the sheet's row-identifier
     column, which varies between spreadsheets, e.g. "Index" vs "Index BC Sheet").
 
-    Lives here (rather than in the `4_update_spreadsheet` script that
+    Lives here (rather than in the `0_update_spreadsheet` script that
     introduced it) so other scripts -- e.g. `5_apply_human_labels` -- can
-    import it directly; `4_update_spreadsheet` isn't a valid Python module
+    import it directly; `0_update_spreadsheet` isn't a valid Python module
     name for a plain `import` statement.
     """
     logger.info("Matching spreadsheet rows to database cells")

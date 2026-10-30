@@ -27,6 +27,6 @@ update:
   # ..." columns -- see --inplace in update_spreadsheet.py.
   inplace: false
   # Steps to skip by default -- see the numbered pipeline in update_spreadsheet.py's
-  # module docstring (6: layer-name weights, morph_schema-only -- meaningless here).
+  # module docstring (4: layer-name weights, morph_schema-only -- meaningless here).
   # Override with --skip/--only on the command line.
-  skip: [6]
+  skip: [4]

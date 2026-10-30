@@ -35,6 +35,6 @@ from .ribbon_counts import RibbonCountsTemplate
 from .contact_area import ContactSitesApproxTemplate, ContactSitesMeshTemplate
 from .contact_area import CrossContactSitesApproxTemplate, CrossContactSitesMeshTemplate
 from .contact_ribbons import ContactRibbonTemplate
-from .supervoxel import SegIdFromCoordTemplate, SupervoxelFromCoordTemplate, SupervoxelLineageTemplate
+from .supervoxel import SupervoxelFromCoordTemplate, SupervoxelLineageTemplate
 from .layer_name import LayerNameTemplate
 from .percentiles_z import PercentilesZTemplate
