@@ -2,7 +2,8 @@
 
 Use this to update **Latest SegID / Latest NucID** and **Soma / Nuc SupervoxID** in the main
 spreadsheet from the Soma / Nuc coordinates. It only touches the spreadsheet: no database, and
-independent of `update_spreadsheet.py`.
+independent of `../4_update_spreadsheet/update_spreadsheet.py`, which handles everything
+based on the database (classifier predictions, layer weights, ...).
 
 ## Why not the supervoxel tables
 
@@ -21,12 +22,11 @@ A failing coord is reported and never aborts the run. The lookup itself is
 ## Running it
 
 ```bash
-uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_seg_ids_from_coords.py --config eyewire2_datajoint/scripts/0_update_spreadsheet/update_all_cells.yaml --verbose
+uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_seg_ids_from_coords.py --config eyewire2_datajoint/scripts/0_update_spreadsheet/update_ids_cells.yaml --verbose
 ```
 
-- `--config` takes the same files as `update_spreadsheet.py` (`update_all_cells.yaml`,
-  `update_all_bcs.yaml`, `update_all_glia.yaml`); only their `spreadsheet` section (and
-  `update.inplace`) is used. Columns the sheet doesn't have (e.g. Nuc Coords in the BC sheet)
+- `--config` is one of `update_ids_cells.yaml`, `update_ids_bcs.yaml`, `update_ids_glia.yaml`
+  (sheet directory and prefix, and `update.inplace`). Columns the sheet doesn't have (e.g. Nuc Coords in the BC sheet)
   are skipped.
 - Without `--inplace` you get `NEW Latest SegID`, `NEW Latest NucID`, `NEW Soma SupervoxID` and
   `NEW Nuc SupervoxID` columns to review. With `--inplace` they overwrite the original columns.
@@ -40,7 +40,7 @@ uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_seg_ids_from_coord
   `WARNING: Soma SupervoxID: ...` line. This usually means the stored supervoxel is stale. Use
   `--inplace` to overwrite those values.
 
-## Together with `update_spreadsheet.py`
+## Together with `4_update_spreadsheet`
 
 `update_spreadsheet.py` no longer touches Latest SegID / NucID or the SupervoxID columns. Its
 Step 1 matches rows to cells by those IDs, so run this script first with `--inplace`, then

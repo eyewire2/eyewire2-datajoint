@@ -1,16 +1,18 @@
 """
 Run the full eyewire2-datajoint pipeline end-to-end: feature export, cell-class
-and cell-type classification -- for both
+classification, cell-type classification, and spreadsheet update -- for both
 the `morph` and `bc` configs wherever a step has both.
 
 Steps (see scripts/README.md for the full per-script flag reference):
     1. export_cell_features.py  -- morph config, then bc config
     2. cellclass_classifier.py  -- single config (class labels aren't split by dataset)
     3. celltype_classifier.py   -- rgc_ac config, then bc config
+    4. update_spreadsheet.py    -- cells, bc and glia configs
 
 Does NOT run the 0_* scripts (0_fit_sac_surface, 0_sync_data_from_server,
 0_update_spreadsheet) -- those are independent actions, not part of the regular
-pipeline.
+pipeline. In particular, run 0_update_spreadsheet/update_seg_ids_from_coords.py by hand
+before this if SegIDs need refreshing.
 
 Each step is invoked as its own subprocess (same as running it by hand), in
 order, and the run stops at the first failure since every step after 1 reads
@@ -45,6 +47,7 @@ STEPS = [
         ],
         'supports_data_dir': False,
         'supports_no_db_write': False,
+        'supports_clear_missing_predictions': False,
     },
     {
         'label': '2_cellclass_classifier',
@@ -54,6 +57,7 @@ STEPS = [
         ],
         'supports_data_dir': True,
         'supports_no_db_write': True,
+        'supports_clear_missing_predictions': False,
     },
     {
         'label': '3_celltype_classifier',
@@ -64,6 +68,19 @@ STEPS = [
         ],
         'supports_data_dir': True,
         'supports_no_db_write': True,
+        'supports_clear_missing_predictions': False,
+    },
+    {
+        'label': '4_update_spreadsheet',
+        'script': SCRIPTS_DIR / '4_update_spreadsheet' / 'update_spreadsheet.py',
+        'configs': [
+            SCRIPTS_DIR / '4_update_spreadsheet' / 'update_all_cells.yaml',
+            SCRIPTS_DIR / '4_update_spreadsheet' / 'update_all_bcs.yaml',
+            SCRIPTS_DIR / '4_update_spreadsheet' / 'update_all_glia.yaml',
+        ],
+        'supports_data_dir': False,
+        'supports_no_db_write': False,
+        'supports_clear_missing_predictions': True,
     },
 ]
 
@@ -78,6 +95,9 @@ def build_argv(step, config_path, args):
         argv += ['--no-save']
         if step['supports_no_db_write']:
             argv += ['--no-db-write']
+
+    if args.clear_missing_predictions and step['supports_clear_missing_predictions']:
+        argv += ['--clear-missing-predictions']
 
     if args.verbose:
         argv += ['--verbose']
@@ -105,7 +125,7 @@ def main(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
-        description='Run the full pipeline (steps 1-3, both configs where applicable).',
+        description='Run the full pipeline (steps 1-4, both configs where applicable).',
     )
     parser.add_argument(
         '--data-dir',
@@ -118,6 +138,12 @@ if __name__ == '__main__':
         action='store_true',
         help='Pass --no-save (and --no-db-write where supported) to every step: runs '
              'feature engineering/training but skips writing pickles and DB predictions.',
+    )
+    parser.add_argument(
+        '--clear-missing-predictions',
+        action='store_true',
+        help='Passed to update_spreadsheet.py: blank out NEW Cell Type/Class (machine) '
+             'columns for cells with no current prediction.',
     )
     parser.add_argument(
         '--verbose',

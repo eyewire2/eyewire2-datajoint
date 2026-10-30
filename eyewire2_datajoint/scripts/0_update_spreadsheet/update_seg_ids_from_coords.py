@@ -20,9 +20,8 @@ By default, results are written into separate "NEW ..." columns, leaving the ori
 columns untouched for manual review. Pass --inplace to overwrite the original columns
 instead (including mismatching SupervoxIDs).
 
-Reads the `spreadsheet` section (and `update.inplace`) of the same config files as
-update_spreadsheet.py (update_all_cells.yaml, update_all_bcs.yaml, ...); the rest, e.g. the
-database connection, is ignored. Columns the sheet doesn't have (e.g. Nuc Coords in the BC
+Reads the `spreadsheet` section (and `update.inplace`) of its config (update_ids_cells.yaml,
+update_ids_bcs.yaml, update_ids_glia.yaml). Columns the sheet doesn't have (e.g. Nuc Coords in the BC
 sheet) are skipped.
 
 Writes a single output CSV with a "with_ids" suffix, plus a per-column report CSV (same name
@@ -31,7 +30,7 @@ changed (a value -> a different value).
 
 Run as a script:
 
-    uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_seg_ids_from_coords.py --config eyewire2_datajoint/scripts/0_update_spreadsheet/update_all_cells.yaml --verbose --inplace
+    uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_seg_ids_from_coords.py --config eyewire2_datajoint/scripts/0_update_spreadsheet/update_ids_cells.yaml --verbose --inplace
 """
 
 import argparse
@@ -155,8 +154,8 @@ if __name__ == '__main__':
         description='Update Latest SegID/NucID and SupervoxID columns of a main spreadsheet from its coords.')
     parser.add_argument(
         '--config',
-        default=str(Path(__file__).parent / 'update_all_cells.yaml'),
-        help='Path to update config YAML file (only its spreadsheet/update.inplace sections are used).',
+        default=str(Path(__file__).parent / 'update_ids_cells.yaml'),
+        help='Path to update config YAML file.',
     )
     parser.add_argument(
         '--inplace', action='store_true', default=None,

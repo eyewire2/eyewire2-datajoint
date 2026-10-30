@@ -6,7 +6,7 @@ see update_all_cells.yaml / update_all_bcs.yaml / update_all_glia.yaml for the c
 format.
 
 Latest SegID/NucID and the Soma/Nuc SupervoxID columns are not touched here -- update them from
-the Soma/Nuc coords with update_seg_ids_from_coords.py (independent of the database). Run that
+the Soma/Nuc coords with 0_update_spreadsheet/update_seg_ids_from_coords.py (independent of the database). Run that
 first with --inplace, so Step 1 matches rows by the fresh Latest SegID/NucID.
 
 Pipeline (each numbered step can be skipped -- see "Skipping steps" below):
@@ -49,14 +49,14 @@ Skipping steps:
     update_all_glia.yaml defaults to skipping 2, 4; update_all_bcs.yaml defaults to
     skipping 4; update_all_cells.yaml skips nothing by default.
 
-    uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/0_update_spreadsheet/update_all_glia.yaml --skip 2 4
-    uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/0_update_spreadsheet/update_all_bcs.yaml --only 1 2 3
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_glia.yaml --skip 2 4
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_bcs.yaml --only 1 2 3
 
 Run as a script:
 
-    uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/0_update_spreadsheet/update_all_cells.yaml --verbose --inplace
-    uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/0_update_spreadsheet/update_all_bcs.yaml --verbose --inplace
-    uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/0_update_spreadsheet/update_all_glia.yaml --verbose --inplace
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_cells.yaml --verbose --inplace
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_bcs.yaml --verbose --inplace
+    uv run eyewire2_datajoint/scripts/4_update_spreadsheet/update_spreadsheet.py --config eyewire2_datajoint/scripts/4_update_spreadsheet/update_all_glia.yaml --verbose --inplace
 """
 
 import argparse
