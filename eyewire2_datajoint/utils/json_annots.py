@@ -66,7 +66,11 @@ def cell_in_json(json_state, cell_id, chunkedgraph=None):
     segments in the state that are outdated root ids are resolved to their latest roots, and
     True is returned if cell_id is among them (state saved before the cell was edited).
     """
-    cell_id_str = str(cell_id)
+    try:
+        cell_id_int = int(cell_id)
+    except (TypeError, ValueError):  # missing / NaN / non-numeric cell id can't be in any state
+        return False
+    cell_id_str = str(cell_id_int)
     segments = [s for layer in json_state.get('layers', []) if layer.get('type') == 'segmentation'
                 for s in layer.get('segments', [])]
     if cell_id_str in segments:
@@ -86,7 +90,7 @@ def cell_in_json(json_state, cell_id, chunkedgraph=None):
         except ValueError:
             # ids that are not valid root ids have no timestamps (caveclient fails on an empty min); skip them
             continue
-        if int(cell_id) in {int(r) for r in latest}:
+        if cell_id_int in {int(r) for r in latest}:
             return True
     return False
 
