@@ -294,7 +294,7 @@ def load_review_yaml(path, groups=None):
                 else:
                     warnings.warn(f"cell {cell} (Index {entry['index']}): new SegID {new_cell} "
                                   f"has no SkelFinal row yet, using the old one")
-        cell_keys = (SkelFinal & {'cell': cell, 'ds': ds}).fetch('KEY')
+        cell_keys = (SkelFinal & {'cell': cell, 'ds': ds}).keys()
         if not cell_keys:
             warnings.warn(f"cell {cell} (Index {entry.get('index')}) not in SkelFinal, skipping")
             continue
@@ -306,12 +306,19 @@ def load_review_yaml(path, groups=None):
 
 
 # %%
-REVIEW_YAML = "../../../../../eyewire2-morphological-clustering/notebooks/celltype_explorer/rgc_final/rounds/skeleton_checks/axon_check_list.yaml"
+REVIEW_YAML = "skeleton_checks/axon_check_list.yaml"
 # REVIEW_YAML = CARRY_REVIEW_YAML  # annotations that could not be carried over to a new SegID
 
 yaml_keys = load_review_yaml(REVIEW_YAML, groups=None)  # e.g. groups=['confirmed']
 print(f"{len(yaml_keys)} cell(s) queued for manual review, "
       f"{len(SkelFinal.AxonManual & yaml_keys)} AxonManual row(s) already exist for them")
+
+# %%
+# yaml_keys = [{'cell': 720575940577535548,
+#   'ds': 2,
+#   'skel_kws_id': 0,
+#   'surface_id': 12,
+#   'warper_id': 12}]
 
 # %%
 # %matplotlib widget

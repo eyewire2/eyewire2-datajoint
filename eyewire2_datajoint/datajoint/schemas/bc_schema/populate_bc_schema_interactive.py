@@ -107,7 +107,7 @@ plt.show()
 # %%
 from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
 
-populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-09-29")
+populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-10-28")
 
 # %%
 print('done')
@@ -239,17 +239,13 @@ SkelFinal()
 # ### Convex hull
 
 # %%
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore", RuntimeWarning)
-    ConvexHull().populate(processes=5, display_progress=True, suppress_errors=False)
+ConvexHull().populate(processes=5, display_progress=True, suppress_errors=False)
 
 # %%
 ConvexHull().plot1()
 
 # %% [markdown]
 # ### Tight hull
-
-# %%
 
 # %%
 TightHull().populate("ds=2", max_calls=500, display_progress=True, processes=20)
