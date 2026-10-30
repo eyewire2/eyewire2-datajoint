@@ -122,3 +122,12 @@ The codebase has been migrated to DataJoint 0.14.7 (v2). Key changes already app
 - External files: `varchar(255)` paths → `<filepath@store>` attributes
 
 There are still 55+ `.fetch()` calls that emit deprecation warnings (not breaking). The full migration plan is in `PLAN_MIGRATION.md`.
+
+Example warning:
+
+```text
+DeprecationWarning: fetch() is deprecated in DataJoint 2.0. Use to_dicts(), to_pandas(), to_arrays(), or keys() instead.
+  rows = (JsonState * SpreadsheetCell & missing).fetch('cell', 'json_file', as_dict=True)
+```
+
+Replace `fetch()` with `to_dicts()`, `to_pandas()`, `to_arrays()`, or `keys()` depending on the result shape needed.

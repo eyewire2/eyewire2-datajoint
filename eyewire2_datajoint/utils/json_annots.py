@@ -59,29 +59,61 @@ def count_layer_annotations(json_state, keyword):
     return sum(len(l.get('annotations', [])) for l in matching)
 
 
-def cell_in_json(json_state, cell_id):
-    """Return True if cell_id (as string) appears in a segmentation layer's segments list."""
+def cell_in_json(json_state, cell_id, chunkedgraph=None):
+    """Return True if cell_id (as string) appears in a segmentation layer's segments list.
+
+    If `chunkedgraph` (a caveclient chunkedgraph client) is given and there is no exact match,
+    segments in the state that are outdated root ids are resolved to their latest roots, and
+    True is returned if cell_id is among them (state saved before the cell was edited).
+    """
     cell_id_str = str(cell_id)
-    for layer in json_state.get('layers', []):
-        if layer.get('type') == 'segmentation':
-            if cell_id_str in layer.get('segments', []):
-                return True
-    return False
+    segments = [s for layer in json_state.get('layers', []) if layer.get('type') == 'segmentation'
+                for s in layer.get('segments', [])]
+    if cell_id_str in segments:
+        return True
+
+    if chunkedgraph is None:
+        return False
+
+    # hidden segments are stored as '!<id>'; ignore them
+    seg_ids = np.array([int(s) for s in segments if str(s).isdigit()], dtype=np.uint64)
+    if len(seg_ids) == 0:
+        return False
+    outdated = seg_ids[~np.asarray(chunkedgraph.is_latest_roots(seg_ids))]
+    return any(int(cell_id) in {int(r) for r in chunkedgraph.get_latest_roots(int(s))} for s in outdated)
 
 
-def transform_annotation_coords_to_microns(ann_layer_json):
-    if 'source' not in ann_layer_json or 'transform' not in ann_layer_json['source']:
-        raise ValueError(f'Annotation layer json missing source transform field: {ann_layer_json}')
+# Defaults taken from the stroeh_mouse_retina neuroglancer states (voxel size in m).
+# Annotation points are stored in the layer's inputDimensions (4 nm xy) when it has them,
+# otherwise in the global/output dimensions (16 nm xy).
+DEFAULT_OUTPUT_DIMENSIONS = {'x': [1.6e-8, 'm'], 'y': [1.6e-8, 'm'], 'z': [4e-8, 'm']}
+DEFAULT_INPUT_DIMENSIONS = {'0': [4e-9, 'm'], '1': [4e-9, 'm'], '2': [4e-8, 'm']}
 
-    out_transform_dict = ann_layer_json['source']['transform']['outputDimensions']
 
-    x, y, z = out_transform_dict['x'][0], out_transform_dict['y'][0], out_transform_dict['z'][0]
-    dim = np.unique(np.array([out_transform_dict['x'][1], out_transform_dict['y'][1], out_transform_dict['z'][1]]))
+def transform_annotation_coords_to_microns(ann_layer_json, default_dimensions=None):
+    """Convert point annotations of a layer to microns.
 
-    assert len(dim) == 1 and dim[
-        0] == 'm', f'Unexpected output dimensions {dim} in source transform dict {out_transform_dict} from layer json'
-    assert len(ann_layer_json['source'][
-                   'transform'].keys()) == 1, f'Annotation layer has unexpected source transform field --- probably needs additional conversion step (not yet implemented)? {ann_layer_json['source']['transform']}'
+    Points are scaled by the layer's source transform inputDimensions if present, else by its
+    outputDimensions. If the layer has no usable transform at all, `default_dimensions`
+    (default: DEFAULT_OUTPUT_DIMENSIONS) is used.
+    """
+    transform = ann_layer_json.get('source', {})
+    transform = transform.get('transform', {}) if isinstance(transform, dict) else {}
+
+    unexpected = set(transform) - {'outputDimensions', 'inputDimensions'}
+    assert not unexpected, (f'Annotation layer has unexpected source transform fields {unexpected} --- '
+                            f'probably needs additional conversion step (not yet implemented)? {transform}')
+
+    if 'inputDimensions' in transform:
+        dims = transform['inputDimensions']
+        keys = ['0', '1', '2']
+    else:
+        dims = transform.get('outputDimensions', default_dimensions or DEFAULT_OUTPUT_DIMENSIONS)
+        keys = ['x', 'y', 'z']
+
+    x, y, z = (dims[k][0] for k in keys)
+    dim = {dims[k][1] for k in keys}
+    assert dim == {'m'}, f'Unexpected dimensions {dim} in source transform dict {dims} from layer json'
 
     anns_transformed = []
     for ann in ann_layer_json['annotations']:
