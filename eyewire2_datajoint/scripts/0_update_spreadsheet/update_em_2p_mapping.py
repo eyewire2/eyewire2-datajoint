@@ -3,8 +3,8 @@ Update "Latest SegID"/"Latest NucID" in the EM-2p-mapping spreadsheet from its S
 coordinates. Independent of the database.
 
 This is a smaller sibling of update_seg_ids_from_coords.py, scoped to the EM-2p-mapping sheet
-(morphologies-ew2/csv/main_em_2p_mapping/), which only has Nuc/Soma Coords, Nuc/Soma
-SupervoxID, and Latest NucID/SegID columns -- no Proofread SegID/NucID, no classifier
+(morphologies-ew2/csv/main_em_2p_mapping/), which only has Nuc/Soma Coords and
+Latest NucID/SegID columns -- no Proofread SegID/NucID, no classifier
 predictions, no layer-name weights, and no SpreadsheetCell row<->cell matching.
 
 Every Nuc/Soma coord is looked up freshly: the supervoxel at the coord is read from the
@@ -14,8 +14,7 @@ orphan one so it points nowhere, while the coord stays valid. Rows without a coo
 coord failed to resolve (listed in the log), keep their original Latest SegID/NucID value.
 
 Unlike update_seg_ids_from_coords.py, there's no "NEW ..."/--inplace distinction: Latest
-SegID/NucID are always overwritten directly in the output, and the SupervoxID columns are
-left untouched.
+SegID/NucID are always overwritten directly in the output.
 
 Writes a single output CSV with a " with updated IDs" suffix, plus a per-column report
 CSV (same name with a "report" suffix instead) recording how many entries were added

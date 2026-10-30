@@ -5,7 +5,7 @@ Works against morph_schema (all cells) or bc_schema (all bipolar cells / all gli
 see update_all_cells.yaml / update_all_bcs.yaml / update_all_glia.yaml for the config
 format.
 
-Latest SegID/NucID and the Soma/Nuc SupervoxID columns are not touched here -- update them from
+Latest SegID/NucID are not touched here -- update them from
 the Soma/Nuc coords with 0_update_spreadsheet/update_seg_ids_from_coords.py (independent of the database). Run that
 first with --inplace, so Step 1 matches rows by the fresh Latest SegID/NucID.
 

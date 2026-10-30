@@ -1,24 +1,21 @@
 """
-Update the Latest SegID/NucID and Soma/Nuc SupervoxID columns of a main spreadsheet from its
-Soma/Nuc coordinates. Decoupled from the database and from update_spreadsheet.py.
+Update the Latest SegID/NucID columns of a main spreadsheet from its Soma/Nuc coordinates.
+Decoupled from the database and from update_spreadsheet.py.
 
 Every coord is looked up freshly: the supervoxel at the coord is read from the current
 segmentation, then its latest root from the chunkedgraph (see utils/seg_id_from_coord.py).
 No previously stored supervoxel is reused -- a redraw can orphan one so it points nowhere,
-while the coord stays valid.
+while the coord stays valid. Supervoxel IDs are not written to the sheet.
 
-    Soma Coords -> Soma SupervoxID, Latest SegID
-    Nuc Coords  -> Nuc SupervoxID,  Latest NucID
+    Soma Coords -> Latest SegID
+    Nuc Coords  -> Latest NucID
 
-- Latest SegID/NucID are overwritten with the fresh root. Rows without a coord, or whose
-  coord failed to resolve, keep their old value (failing coords are listed in the log).
-- Missing SupervoxIDs are filled in. Existing ones that differ from the fresh lookup are, by
-  default, left untouched and reported in a warning (unless --inplace, see below) -- this
-  usually means the stored supervoxel is stale.
+Latest SegID/NucID are overwritten with the fresh root. Rows without a coord, or whose
+coord failed to resolve, keep their old value (failing coords are listed in the log).
 
 By default, results are written into separate "NEW ..." columns, leaving the original
 columns untouched for manual review. Pass --inplace to overwrite the original columns
-instead (including mismatching SupervoxIDs).
+instead.
 
 Reads the `spreadsheet` section (and `update.inplace`) of its config (update_ids_cells.yaml,
 update_ids_bcs.yaml, update_ids_glia.yaml). Columns the sheet doesn't have (e.g. Nuc Coords in the BC
@@ -47,35 +44,22 @@ from eyewire2_datajoint.utils.script_logging import setup_logging
 
 logger = logging.getLogger(__name__)
 
-# (coord column, supervoxel ID column, latest ID column) of the sheet.
-COORD_COLUMNS = (
-    ('Nuc Coords', 'Nuc SupervoxID', 'Latest NucID'),
-    ('Soma Coords', 'Soma SupervoxID', 'Latest SegID'),
-)
+# (coord column, latest ID column) of the sheet.
+COORD_COLUMNS = (('Nuc Coords', 'Latest NucID'), ('Soma Coords', 'Latest SegID'))
 
 
-def update_ids(df_main, results, row_voxels, overwrite_mismatches=False):
-    """Write the lookup `results` into the "NEW ..." SupervoxID and Latest ID columns.
-    `row_voxels` maps each coord column to its {row: (x, y, z)}."""
-    sv_at = sic.lookup_series(results, 'super_vox_id')
+def update_ids(df_main, results, row_voxels):
+    """Write the lookup `results` into the "NEW Latest ..." columns. `row_voxels` maps each
+    coord column to its {row: (x, y, z)}."""
     seg_at = sic.lookup_series(results, 'seg_id')
 
-    for coord_col, sv_col, latest_col in COORD_COLUMNS:
+    for coord_col, latest_col in COORD_COLUMNS:
         if coord_col not in row_voxels:
             continue
-        row_to_voxel = row_voxels[coord_col]
-
-        n_filled, n_overwritten, n_mismatched = spsh_utils.fill_missing_from_lookup(
-            df_main, row_to_voxel, sv_at, f'NEW {sv_col}',
-            existing_col=sv_col, warn_label=sv_col,
-            overwrite_mismatches=overwrite_mismatches,
-        )
-        logger.info(f"{sv_col}: filled {n_filled}, overwritten {n_overwritten}, "
-                    f"mismatched (left unchanged) {n_mismatched}")
-
         new_col = f'NEW {latest_col}'
         df_main[new_col] = df_main[latest_col].copy() if latest_col in df_main.columns else pd.NA
-        n, _touched = spsh_utils.sync_column_from_lookup(df_main, row_to_voxel, seg_at, new_col, clear_missing=False)
+        n, _touched = spsh_utils.sync_column_from_lookup(
+            df_main, row_voxels[coord_col], seg_at, new_col, clear_missing=False)
         logger.info(f"{new_col}: wrote {n} rows")
 
     return df_main
@@ -85,24 +69,22 @@ def build_report(df_main):
     """Per-column report of how many entries were added (blank -> a value) vs. changed (a
     value -> a different value), comparing each base column to its NEW counterpart."""
     rows = []
-    for _coord_col, sv_col, latest_col in COORD_COLUMNS:
-        for base_col in (sv_col, latest_col):
-            if f'NEW {base_col}' not in df_main.columns:
-                continue
-            before = df_main[base_col] if base_col in df_main.columns else pd.Series(pd.NA, index=df_main.index)
-            n_added, n_changed = spsh_utils.diff_counts(before, df_main[f'NEW {base_col}'])
-            rows.append({'column': base_col, 'n_added': n_added, 'n_changed': n_changed})
-            logger.info(f"{base_col}: {n_added} added, {n_changed} changed")
+    for _coord_col, latest_col in COORD_COLUMNS:
+        if f'NEW {latest_col}' not in df_main.columns:
+            continue
+        before = df_main[latest_col] if latest_col in df_main.columns else pd.Series(pd.NA, index=df_main.index)
+        n_added, n_changed = spsh_utils.diff_counts(before, df_main[f'NEW {latest_col}'])
+        rows.append({'column': latest_col, 'n_added': n_added, 'n_changed': n_changed})
+        logger.info(f"{latest_col}: {n_added} added, {n_changed} changed")
     return pd.DataFrame(rows, columns=['column', 'n_added', 'n_changed'])
 
 
 def apply_inplace(df_main):
     """Overwrite the base columns from their NEW counterparts and drop the NEW columns."""
-    for _coord_col, sv_col, latest_col in COORD_COLUMNS:
-        for base_col in (sv_col, latest_col):
-            if f'NEW {base_col}' in df_main.columns:
-                df_main[base_col] = df_main[f'NEW {base_col}']
-                df_main = df_main.drop(columns=[f'NEW {base_col}'])
+    for _coord_col, latest_col in COORD_COLUMNS:
+        if f'NEW {latest_col}' in df_main.columns:
+            df_main[latest_col] = df_main[f'NEW {latest_col}']
+            df_main = df_main.drop(columns=[f'NEW {latest_col}'])
     return df_main
 
 
@@ -121,7 +103,7 @@ def main(config_path, inplace=None, verbose=False, log_file=None):
     file_path, df_main = spsh_utils.load_main(ew2_main_dir, prefix=filename_prefix)
 
     row_voxels = {}
-    for coord_col, _sv_col, _latest_col in COORD_COLUMNS:
+    for coord_col, _latest_col in COORD_COLUMNS:
         if coord_col in df_main.columns:
             row_voxels[coord_col] = sic.row_to_voxel(df_main, coord_col)
         else:
@@ -132,7 +114,7 @@ def main(config_path, inplace=None, verbose=False, log_file=None):
     results = sic.resolve_seg_ids(sic.get_cloudvolume(), coords)
     sic.log_failures(results)
 
-    df_main = update_ids(df_main, results, row_voxels, overwrite_mismatches=inplace)
+    df_main = update_ids(df_main, results, row_voxels)
 
     report_df = build_report(df_main)
     if inplace:
@@ -151,7 +133,7 @@ def main(config_path, inplace=None, verbose=False, log_file=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
-        description='Update Latest SegID/NucID and SupervoxID columns of a main spreadsheet from its coords.')
+        description='Update Latest SegID/NucID of a main spreadsheet from its coords.')
     parser.add_argument(
         '--config',
         default=str(Path(__file__).parent / 'update_ids_cells.yaml'),
@@ -160,7 +142,7 @@ if __name__ == '__main__':
     parser.add_argument(
         '--inplace', action='store_true', default=None,
         help='Overwrite the existing columns (e.g. "Latest SegID") instead of creating separate "NEW ..." '
-             'columns, also overwriting SupervoxIDs that differ from the fresh lookup. Overrides the '
+             'columns. Overrides the '
              'config file\'s update.inplace when passed.',
     )
     parser.add_argument(

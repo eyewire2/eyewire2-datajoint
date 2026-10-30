@@ -1,6 +1,6 @@
 # Coords → latest Seg ID (`update_seg_ids_from_coords.py`)
 
-Use this to update **Latest SegID / Latest NucID** and **Soma / Nuc SupervoxID** in the main
+Use this to update **Latest SegID / Latest NucID** in the main
 spreadsheet from the Soma / Nuc coordinates. It only touches the spreadsheet: no database, and
 independent of `../4_update_spreadsheet/update_spreadsheet.py`, which handles everything
 based on the database (classifier predictions, layer weights, ...).
@@ -28,21 +28,18 @@ uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_seg_ids_from_coord
 - `--config` is one of `update_ids_cells.yaml`, `update_ids_bcs.yaml`, `update_ids_glia.yaml`
   (sheet directory and prefix, and `update.inplace`). Columns the sheet doesn't have (e.g. Nuc Coords in the BC sheet)
   are skipped.
-- Without `--inplace` you get `NEW Latest SegID`, `NEW Latest NucID`, `NEW Soma SupervoxID` and
-  `NEW Nuc SupervoxID` columns to review. With `--inplace` they overwrite the original columns.
+- Without `--inplace` you get `NEW Latest SegID` and `NEW Latest NucID` columns to review. With
+  `--inplace` they overwrite the original columns. Supervoxel IDs are not written to the sheet.
 - The output is `<sheet> with_ids.csv`, plus a `... report.csv` with the number of added and
   changed entries per column.
 - Check the log for `could not be resolved to a seg id`. It lists the failing coords with
   the reason, e.g. `Supervoxel ID is 0 -- outside segmentation` (the coord is on background) or an
   out-of-bounds error. Those rows keep their old Latest SegID / NucID. Fix the coord in the sheet
   and rerun.
-- An existing SupervoxID that differs from the fresh lookup is left as it is and reported in a
-  `WARNING: Soma SupervoxID: ...` line. This usually means the stored supervoxel is stale. Use
-  `--inplace` to overwrite those values.
 
 ## Together with `4_update_spreadsheet`
 
-`update_spreadsheet.py` no longer touches Latest SegID / NucID or the SupervoxID columns. Its
+`update_spreadsheet.py` no longer touches Latest SegID / NucID. Its
 Step 1 matches rows to cells by those IDs, so run this script first with `--inplace`, then
 `update_spreadsheet.py`; it picks up the latest `with_ids` file. Soma Coords that
 `update_spreadsheet.py` backfills from CellCoord get their IDs on the next run of this script.
@@ -50,7 +47,7 @@ Step 1 matches rows to cells by those IDs, so run this script first with `--inpl
 ## EM-2p-mapping sheet
 
 `update_em_2p_mapping.py` uses the same lookup for its Latest SegID / NucID. It always
-overwrites those two columns and leaves the SupervoxID columns alone.
+overwrites those two columns.
 
 ## Coordinates
 
