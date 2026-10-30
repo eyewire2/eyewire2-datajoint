@@ -5,13 +5,13 @@ Run as a script for a full pipeline run, or import and call individual
 functions as needed — each assumes its prerequisites are already populated.
 
 Pipeline steps run in order (see STEPS): dataset, spreadsheets, mesh,
-json_annotations, supervoxel_lineages, skel, cell_coords, sac_surface_warper,
+json_annotations, skel, cell_coords, sac_surface_warper,
 skel_final, hits_edge, convex_hull, morphopy_stats, polar_density,
 z_properties, sholl.
 
 CLI usage — run only a subset of steps, or run everything except a subset:
 
-    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip json_annotations supervoxel_lineages cell_coords sac_surface_warper
+    uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip json_annotations cell_coords sac_surface_warper
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --skip morphopy_stats polar_density sholl
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only mesh skel skel_final morphopy_stats polar_density sholl --verbose
     uv run ./eyewire2_datajoint/datajoint/schemas/morph_schema/populate_morph_schema.py --only skel_cal bulbs bulb_profiles --verbose
@@ -33,7 +33,7 @@ True and the rest to False (each defaults to True), or call the
 
     # or, equivalently, restrict main() to a single step:
     main(dataset=False, spreadsheets=False, mesh=True, json_annotations=False,
-         supervoxel_lineages=False, skel=False, cell_coords=False,
+         skel=False, cell_coords=False,
          sac_surface_warper=False, skel_final=False, hits_edge=False,
          convex_hull=False, morphopy_stats=False, polar_density=False,
          z_properties=False, sholl=False)
@@ -131,42 +131,6 @@ def populate_json_annotations(restriction="ds=2"):
     JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
                      display_progress=True, suppress_errors=True)
     JsonAnnots().populate(restriction, processes=10, display_progress=True, suppress_errors=False)
-
-
-def populate_supervoxel_lineages(ds=2, spsh_id=1, date=None, max_age_days=None):
-    """Populate the supervoxel lineage table.
-
-    Only lineage nodes at least `max_age_days` old (default: SupervoxelLineage's
-    `_lineage_max_age_days`, ~4 months) are stored in the DB part table, keeping
-    it slim. The full lineage is always archived to the CSV cache, so nothing is
-    lost. Pass `max_age_days=None` here to inherit the table default, or an
-    explicit number of days to override it for this run.
-    """
-    if date is None:
-        import datetime
-        date = datetime.datetime.now().strftime("%Y-%m-%d")
-
-    # A single cutoff for the whole run (None -> each call uses the table default).
-    cutoff = None
-    if max_age_days is not None:
-        import datetime
-        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_age_days)
-
-    SupervoxelFromCoord().sync_from_spreadsheet(ds=ds, spsh_id=spsh_id, spreadsheet_cell_tab=SpreadsheetCell)
-
-    SupervoxelLineage().export_csv()
-    SupervoxelLineage().prune_lineage(cutoff=cutoff, prompt=False, dry_run=False)
-    SupervoxelLineage().populate_from_csv(source=SupervoxelFromCoord(), cutoff=cutoff)
-    SupervoxelLineage().sync_from_coords(cutoff=cutoff, suppress_errors=True, display_progress=True, refresh_stale=True)
-
-    # Only refresh lineages needed for soma coords — nuc lineages rarely change and
-    # are not worth the CAVE round-trips.
-    soma_ids = (SupervoxelFromCoord() & 'kind="soma" AND super_vox_id iS NOT NULL').to_arrays('super_vox_id')
-    sv_ids = (SupervoxelLineage() & f"fetched_at<'{date}'").to_arrays('super_vox_id')
-    keys = [{'super_vox_id': sv} for sv in np.intersect1d(soma_ids, sv_ids)]
-    SupervoxelLineage().update_lineage(
-        keys=keys, restriction=None,
-        cutoff=cutoff, verbose=1, display_progress=True)
 
 
 def populate_cell_coords():
@@ -430,7 +394,6 @@ STEPS = [
     'spreadsheets',
     'mesh',
     'json_annotations',
-    'supervoxel_lineages',
     'skel',
     'cell_coords',
     'sac_surface_warper',
@@ -451,7 +414,6 @@ _STEP_FN = {
     'spreadsheets':       populate_spreadsheets,
     'mesh':               populate_mesh,
     'json_annotations':   populate_json_annotations,
-    'supervoxel_lineages':populate_supervoxel_lineages,
     'skel':               populate_skel,
     'cell_coords':        populate_cell_coords,
     'sac_surface_warper': populate_sac_surface_warper,
@@ -473,7 +435,6 @@ def main(
     spreadsheets=False,
     mesh=True,
     json_annotations=True,
-    supervoxel_lineages=True,
     skel=True,
     cell_coords=False,
     sac_surface_warper=False,
@@ -495,7 +456,6 @@ def main(
         spreadsheets=spreadsheets,
         mesh=mesh,
         json_annotations=json_annotations,
-        supervoxel_lineages=supervoxel_lineages,
         skel=skel,
         cell_coords=cell_coords,
         sac_surface_warper=sac_surface_warper,

@@ -101,14 +101,6 @@ plt.show()
 #                     display_progress=True, suppress_errors=True, max_calls=20)
 #JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
 
-# %% [markdown]
-# # Lineages
-
-# %%
-from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
-
-populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-09-29")
-
 # %%
 print('done')
 
