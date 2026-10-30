@@ -80,7 +80,15 @@ def cell_in_json(json_state, cell_id, chunkedgraph=None):
     if len(seg_ids) == 0:
         return False
     outdated = seg_ids[~np.asarray(chunkedgraph.is_latest_roots(seg_ids))]
-    return any(int(cell_id) in {int(r) for r in chunkedgraph.get_latest_roots(int(s))} for s in outdated)
+    for s in outdated:
+        try:
+            latest = chunkedgraph.get_latest_roots(int(s))
+        except ValueError:
+            # ids that are not valid root ids have no timestamps (caveclient fails on an empty min); skip them
+            continue
+        if int(cell_id) in {int(r) for r in latest}:
+            return True
+    return False
 
 
 # Defaults taken from the stroeh_mouse_retina neuroglancer states (voxel size in m).
