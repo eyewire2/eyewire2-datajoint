@@ -1,9 +1,5 @@
 # Update config for the EM-2p-mapping spreadsheet's Latest SegID/NucID columns.
-# See update_em_2p_mapping.py for how each section is used.
-
-connection:
-  schema: morph
-  schema_name: ageuler_eyewire_ii_morph_v2
+# See update_em_2p_mapping.py for how each section is used. No database connection needed.
 
 spreadsheet:
   # Subdirectory of morphologies-ew2/csv/, resolved against data.morphologies_root in

@@ -222,46 +222,6 @@ JsonState().populate(restriction, processes=5, make_kwargs=dict(exists='accept')
 JsonAnnots().populate(restriction, processes=30, display_progress=True, suppress_errors=False)
 
 # %%
-import random
-from eyewire2_datajoint.utils import json_annots
-client = JsonState._cave_client.chunkedgraph
-
-sample = random.sample([r for r in valid if cell_latest[r['cid']]], 150)
-c = Counter(); ex = {}
-for r in sample:
-    cid = r['cid']
-    st = json_annots.load_json(r['json_file'].full_path)
-    segs = []
-    for l in st['layers']:
-        if l['type'] == 'segmentation':
-            segs += [int(str(s).lstrip('!')) for s in l.get('segments', []) if str(s).lstrip('!').isdigit()]
-    if not segs:
-        key = 'state has no segments'
-    else:
-        latest_of_segs = {int(x) for s in segs for x in client.get_latest_roots(s)}
-        if cid in latest_of_segs:
-            key = 'state has OLD root of this cell (id outdated in state)'
-        else:
-            key = 'state has other cell(s) entirely'
-    c[key] += 1; ex.setdefault(key, []).append((cid, segs[:3], r['json_file'].full_path))
-print(c)
-for k, v in ex.items(): print(k, v[:3])
-
-
-# %%
-for k, v in ex.items(): print(k, v[:3])
-
-# %% [markdown]
-# # Lineages
-# %%
-from eyewire2_datajoint.datajoint.schemas.morph_schema.populate_morph_schema import populate_supervoxel_lineages
-
-populate_supervoxel_lineages(ds=2, spsh_id=1, date="2026-10-28")
-
-# %%
-#SupervoxelLineage().export_csv()
-
-# %%
 print('done')
 
 # %% [markdown]

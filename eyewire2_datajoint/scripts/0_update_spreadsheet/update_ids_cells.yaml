@@ -1,0 +1,15 @@
+# Update config for update_seg_ids_from_coords.py (all cells spreadsheet).
+# No database connection needed.
+
+spreadsheet:
+  # Subdirectory of morphologies-ew2/csv/, resolved against data.morphologies_root in
+  # config.yaml (optionally overridden by a workspace-level config.yaml -- see
+  # paths.py / spreadsheet.resolve_ew2_main_dir()). Set ew2_main_dir instead to
+  # override with an absolute path directly.
+  main_all_dir: main_all_cells
+  filename_prefix: "Eyewire II Proofread Cells Main List - All Cells"
+
+update:
+  # Overwrite the existing columns directly instead of creating separate "NEW ..." columns
+  # -- see --inplace in update_seg_ids_from_coords.py.
+  inplace: false

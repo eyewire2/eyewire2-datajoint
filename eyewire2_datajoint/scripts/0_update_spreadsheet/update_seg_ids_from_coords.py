@@ -1,0 +1,159 @@
+"""
+Update the Latest SegID/NucID columns of a main spreadsheet from its Soma/Nuc coordinates.
+Decoupled from the database and from update_spreadsheet.py.
+
+Every coord is looked up freshly: the supervoxel at the coord is read from the current
+segmentation, then its latest root from the chunkedgraph (see utils/seg_id_from_coord.py).
+No previously stored supervoxel is reused -- a redraw can orphan one so it points nowhere,
+while the coord stays valid. Supervoxel IDs are not written to the sheet.
+
+    Soma Coords -> Latest SegID
+    Nuc Coords  -> Latest NucID
+
+Latest SegID/NucID are overwritten with the fresh root. Rows without a coord, or whose
+coord failed to resolve, keep their old value (failing coords are listed in the log).
+
+By default, results are written into separate "NEW ..." columns, leaving the original
+columns untouched for manual review. Pass --inplace to overwrite the original columns
+instead.
+
+Reads the `spreadsheet` section (and `update.inplace`) of its config (update_ids_cells.yaml,
+update_ids_bcs.yaml, update_ids_glia.yaml). Columns the sheet doesn't have (e.g. Nuc Coords in the BC
+sheet) are skipped.
+
+Writes a single output CSV with a "with_ids" suffix, plus a per-column report CSV (same name
+with a "report" suffix instead) recording how many entries were added (blank -> a value) vs.
+changed (a value -> a different value).
+
+Run as a script:
+
+    uv run eyewire2_datajoint/scripts/0_update_spreadsheet/update_seg_ids_from_coords.py --config eyewire2_datajoint/scripts/0_update_spreadsheet/update_ids_cells.yaml --verbose --inplace
+"""
+
+import argparse
+import logging
+from pathlib import Path
+
+import pandas as pd
+
+from eyewire2_datajoint.utils import seg_id_from_coord as sic
+from eyewire2_datajoint.utils import spreadsheet as spsh_utils
+from eyewire2_datajoint.utils.io import load_config
+from eyewire2_datajoint.utils.script_logging import setup_logging
+
+
+logger = logging.getLogger(__name__)
+
+# (coord column, latest ID column) of the sheet.
+COORD_COLUMNS = (('Nuc Coords', 'Latest NucID'), ('Soma Coords', 'Latest SegID'))
+
+
+def update_ids(df_main, results, row_voxels):
+    """Write the lookup `results` into the "NEW Latest ..." columns. `row_voxels` maps each
+    coord column to its {row: (x, y, z)}."""
+    seg_at = sic.lookup_series(results, 'seg_id')
+
+    for coord_col, latest_col in COORD_COLUMNS:
+        if coord_col not in row_voxels:
+            continue
+        new_col = f'NEW {latest_col}'
+        df_main[new_col] = df_main[latest_col].copy() if latest_col in df_main.columns else pd.NA
+        n, _touched = spsh_utils.sync_column_from_lookup(
+            df_main, row_voxels[coord_col], seg_at, new_col, clear_missing=False)
+        logger.info(f"{new_col}: wrote {n} rows")
+
+    return df_main
+
+
+def build_report(df_main):
+    """Per-column report of how many entries were added (blank -> a value) vs. changed (a
+    value -> a different value), comparing each base column to its NEW counterpart."""
+    rows = []
+    for _coord_col, latest_col in COORD_COLUMNS:
+        if f'NEW {latest_col}' not in df_main.columns:
+            continue
+        before = df_main[latest_col] if latest_col in df_main.columns else pd.Series(pd.NA, index=df_main.index)
+        n_added, n_changed = spsh_utils.diff_counts(before, df_main[f'NEW {latest_col}'])
+        rows.append({'column': latest_col, 'n_added': n_added, 'n_changed': n_changed})
+        logger.info(f"{latest_col}: {n_added} added, {n_changed} changed")
+    return pd.DataFrame(rows, columns=['column', 'n_added', 'n_changed'])
+
+
+def apply_inplace(df_main):
+    """Overwrite the base columns from their NEW counterparts and drop the NEW columns."""
+    for _coord_col, latest_col in COORD_COLUMNS:
+        if f'NEW {latest_col}' in df_main.columns:
+            df_main[latest_col] = df_main[f'NEW {latest_col}']
+            df_main = df_main.drop(columns=[f'NEW {latest_col}'])
+    return df_main
+
+
+def main(config_path, inplace=None, verbose=False, log_file=None):
+    setup_logging(verbose=verbose, log_file=log_file)
+    cfg = load_config(config_path)
+    logger.debug(f"Config: {cfg}")
+
+    spsh_cfg = cfg['spreadsheet']
+    ew2_main_dir = spsh_cfg.get('ew2_main_dir') or spsh_utils.resolve_ew2_main_dir(
+        spsh_cfg.get('main_all_dir', 'main_all_cells'))
+    filename_prefix = spsh_cfg.get('filename_prefix', spsh_utils.MAIN_PREFIX)
+    if inplace is None:
+        inplace = cfg.get('update', {}).get('inplace', False)
+
+    file_path, df_main = spsh_utils.load_main(ew2_main_dir, prefix=filename_prefix)
+
+    row_voxels = {}
+    for coord_col, _latest_col in COORD_COLUMNS:
+        if coord_col in df_main.columns:
+            row_voxels[coord_col] = sic.row_to_voxel(df_main, coord_col)
+        else:
+            logger.info(f"Sheet has no {coord_col!r} column -- skipping it")
+    coords = {c for voxels in row_voxels.values() for c in voxels.values()}
+
+    logger.info(f"Resolving {len(coords)} coord(s) to their latest seg id")
+    results = sic.resolve_seg_ids(sic.get_cloudvolume(), coords)
+    sic.log_failures(results)
+
+    df_main = update_ids(df_main, results, row_voxels)
+
+    report_df = build_report(df_main)
+    if inplace:
+        df_main = apply_inplace(df_main)
+
+    out_path = file_path.replace('.csv', ' with_ids.csv')
+    df_main.to_csv(out_path, index=False)
+    logger.info(f"Saved: {out_path}")
+
+    report_path = out_path.replace('.csv', ' report.csv')
+    report_df.to_csv(report_path, index=False)
+    logger.info(f"Saved report: {report_path}")
+
+    return out_path
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(
+        description='Update Latest SegID/NucID of a main spreadsheet from its coords.')
+    parser.add_argument(
+        '--config',
+        default=str(Path(__file__).parent / 'update_ids_cells.yaml'),
+        help='Path to update config YAML file.',
+    )
+    parser.add_argument(
+        '--inplace', action='store_true', default=None,
+        help='Overwrite the existing columns (e.g. "Latest SegID") instead of creating separate "NEW ..." '
+             'columns. Overrides the '
+             'config file\'s update.inplace when passed.',
+    )
+    parser.add_argument(
+        '--verbose',
+        action='store_true',
+        help='Enable DEBUG-level logging.',
+    )
+    parser.add_argument(
+        '--log-file',
+        default=None,
+        help='Also write logs to this file, in addition to the console.',
+    )
+    args = parser.parse_args()
+    main(args.config, inplace=args.inplace, verbose=args.verbose, log_file=args.log_file)

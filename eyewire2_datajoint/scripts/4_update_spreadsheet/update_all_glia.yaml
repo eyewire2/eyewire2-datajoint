@@ -25,8 +25,8 @@ update:
   # ..." columns -- see --inplace in update_spreadsheet.py.
   inplace: false
   # Steps to skip by default -- see the numbered pipeline in update_spreadsheet.py's
-  # module docstring (2: coords, 3: supervoxel IDs, 4: latest seg/nuc IDs, 6: layer-name
-  # weights). Override with --skip/--only on the command line.
-  skip: [2, 3, 4, 6]
-  # Within Step 5, glia have no CellType classifier run -- skip it, but keep CellClass.
+  # module docstring (2: coords, 4: layer-name weights). Override with --skip/--only on
+  # the command line.
+  skip: [2, 4]
+  # Within Step 3, glia have no CellType classifier run -- skip it, but keep CellClass.
   skip_celltype_classifier: true

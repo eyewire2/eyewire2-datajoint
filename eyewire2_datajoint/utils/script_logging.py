@@ -23,3 +23,5 @@ def setup_logging(verbose=False, log_file=None):
     # Pure noise even at DEBUG (per-font findfont scoring for every installed font);
     # never useful for diagnosing our own pipeline code.
     logging.getLogger('matplotlib.font_manager').setLevel(logging.WARNING)
+    # Per-request HTTP lines (one per downloaded chunk) -- floods the log at DEBUG.
+    logging.getLogger('urllib3.connectionpool').setLevel(logging.ERROR)

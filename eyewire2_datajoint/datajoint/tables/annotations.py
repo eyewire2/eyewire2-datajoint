@@ -109,7 +109,9 @@ class JsonAnnotsTemplate(dj.Computed):
         json_file = (self.tab_json_state & key).fetch1('json_file').full_path
         json_state = json_annots.load_json(json_file)
 
-        if not json_annots.cell_in_json(json_state, cell):
+        cave_client = getattr(self.tab_json_state, '_cave_client', None)
+        chunkedgraph = cave_client.chunkedgraph if cave_client is not None else None
+        if not json_annots.cell_in_json(json_state, cell, chunkedgraph=chunkedgraph):
             if verbose:
                 print(f'Cell {cell} not found in JSON segments for key {key}; skipping (likely mismatched link)')
             return

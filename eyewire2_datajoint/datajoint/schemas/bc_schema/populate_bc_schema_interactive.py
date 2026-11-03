@@ -5,7 +5,7 @@
 #       extension: .py
 #       format_name: percent
 #       format_version: '1.3'
-#       jupytext_version: 1.19.4
+#       jupytext_version: 1.19.6
 #   kernelspec:
 #     display_name: ew2-dj2
 #     language: python
@@ -100,14 +100,6 @@ plt.show()
 #JsonState().populate(restriction, processes=20, make_kwargs=dict(exists='accept'),
 #                     display_progress=True, suppress_errors=True, max_calls=20)
 #JsonAnnots().populate(restriction, processes=1, display_progress=True, suppress_errors=False)
-
-# %% [markdown]
-# # Lineages
-
-# %%
-from eyewire2_datajoint.datajoint.schemas.bc_schema.populate_bc_schema import populate_supervoxel_lineages
-
-populate_supervoxel_lineages(ds=2, spsh_id=2, date="2026-10-28")
 
 # %%
 print('done')

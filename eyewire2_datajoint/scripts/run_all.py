@@ -7,10 +7,12 @@ Steps (see scripts/README.md for the full per-script flag reference):
     1. export_cell_features.py  -- morph config, then bc config
     2. cellclass_classifier.py  -- single config (class labels aren't split by dataset)
     3. celltype_classifier.py   -- rgc_ac config, then bc config
-    4. update_spreadsheet.py    -- morph config, then bc config
+    4. update_spreadsheet.py    -- cells, bc and glia configs
 
-Does NOT run 0_fit_sac_surface -- that's a one-off preprocessing step, not part
-of the regular pipeline.
+Does NOT run the 0_* scripts (0_fit_sac_surface, 0_sync_data_from_server,
+0_update_spreadsheet) -- those are independent actions, not part of the regular
+pipeline. In particular, run 0_update_spreadsheet/update_seg_ids_from_coords.py by hand
+before this if SegIDs need refreshing.
 
 Each step is invoked as its own subprocess (same as running it by hand), in
 order, and the run stops at the first failure since every step after 1 reads
