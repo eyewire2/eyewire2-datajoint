@@ -444,7 +444,7 @@ def main(
     morphopy_stats=True,
     polar_density=True,
     z_properties=True,
-    sholl=True,
+    sholl=False,
     skel_cal=False,
     bulbs=False,
     bulb_profiles=False,

@@ -231,17 +231,13 @@ SkelFinal()
 # ### Convex hull
 
 # %%
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore", RuntimeWarning)
-    ConvexHull().populate(processes=5, display_progress=True, suppress_errors=False)
+ConvexHull().populate(processes=5, display_progress=True, suppress_errors=False)
 
 # %%
 ConvexHull().plot1()
 
 # %% [markdown]
 # ### Tight hull
-
-# %%
 
 # %%
 TightHull().populate("ds=2", max_calls=500, display_progress=True, processes=20)

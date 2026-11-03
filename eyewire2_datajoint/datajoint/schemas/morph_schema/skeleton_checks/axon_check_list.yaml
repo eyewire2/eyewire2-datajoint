@@ -1,0 +1,117 @@
+# RGCs whose axon needs a manual check (relabel axon -> recompute hulls).
+# Source: REPORT.md / skeleton_checks.csv in this folder (export 2026-10-22, checks 2026-10-25).
+#
+# Loaded by eyewire2-datajoint's correct_axons_interactive.py (section "Review a cell list
+# from YAML"). Per entry:
+#   cell:   SegID at the time of the check ("Latest SegID", spreadsheet 2026-10-22)
+#   index:  spreadsheet row ("Index" column). Stays the same when re-proofreading gives the
+#           cell a new SegID; the loader uses it to find the current SegID.
+#   group:  confirmed  = at least 30 um of dendrite-labelled cable below z -15 and more than
+#                        30 um from the soma (no control cell has any): the axon is (partly)
+#                        labelled dendrite
+#           unchecked  = flagged by the summary-feature screen, skeleton not checked
+#           borderline = some axon-like dendrite cable, but below the 30 um threshold
+#   reason: which check flagged it
+#
+# Not listed: the 103 RGCs with no axon in the segment at all (a proofreading issue, not an
+# axon-labelling issue) and the M1 cell 720575940569432260, whose hull is inflated by
+# dendrites above the IPL.
+ds: 2
+spsh_id: 1
+cells:
+  - cell: 720575940565451805
+    index: H1854
+    group: confirmed
+    reason: "hull 2.42x IPL-dendrite hull; 738 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 75 um"
+  - cell: 720575940561977005
+    index: E2166
+    group: confirmed
+    reason: "hull 1.49x IPL-dendrite hull; 663 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 3 um"
+  - cell: 720575940552113650
+    index: H202
+    group: confirmed
+    reason: "hull 1.77x IPL-dendrite hull; 525 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 101 um"
+  - cell: 720575940552462207
+    index: H2551
+    group: confirmed
+    reason: "hull 1.92x IPL-dendrite hull; 517 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 190 um"
+  - cell: 720575940569099958
+    index: F23350
+    group: confirmed
+    reason: "AIS annotated, no axon node; 485 um of dendrite-labelled cable below z -15 (>30 um from soma), no axon detected"
+  - cell: 720575940567868065
+    index: D280
+    group: confirmed
+    reason: "hull 1.45x IPL-dendrite hull; 482 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 61 um"
+  - cell: 720575940571573428
+    index: E755
+    group: confirmed
+    reason: "hull 1.39x IPL-dendrite hull; 476 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 63 um"
+  - cell: 720575940577947140
+    index: H4305
+    group: confirmed
+    reason: "hull 1.86x IPL-dendrite hull; 457 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 7 um"
+  - cell: 720575940578747180
+    index: H562
+    group: confirmed
+    reason: "hull 1.49x IPL-dendrite hull; 456 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 41 um"
+  - cell: 720575940550200928
+    index: D18
+    group: confirmed
+    reason: "axon stub 3 um; 403 um of dendrite-labelled cable below z -15 (>30 um from soma)"
+  - cell: 720575940576872622
+    index: H2802
+    group: confirmed
+    reason: "hull 1.76x IPL-dendrite hull; 308 um of dendrite-labelled cable below z -15 (>30 um from soma), no axon detected"
+  - cell: 720575940576902830
+    index: H2888
+    group: confirmed
+    reason: "hull 1.23x IPL-dendrite hull; 293 um of dendrite-labelled cable below z -15 (>30 um from soma), no axon detected"
+  - cell: 720575940570776097
+    index: E1073
+    group: confirmed
+    reason: "hull 1.28x IPL-dendrite hull; 209 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 4 um"
+  - cell: 720575940577535548
+    index: H3537
+    group: confirmed
+    reason: "hull 1.20x IPL-dendrite hull; 199 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 75 um"
+  - cell: 720575940556794087
+    index: E46
+    group: confirmed
+    reason: "axon stub 8 um; 148 um of dendrite-labelled cable below z -15 (>30 um from soma)"
+  - cell: 720575940561339786
+    index: E653
+    group: confirmed
+    reason: "axon stub 5 um; 134 um of dendrite-labelled cable below z -15 (>30 um from soma)"
+  - cell: 720575940551081767
+    index: H2376
+    group: confirmed
+    reason: "hull 1.17x IPL-dendrite hull; 109 um of dendrite-labelled cable below z -15 (>30 um from soma), detected axon 2 um"
+  - cell: 720575940561454270
+    index: F23384
+    group: confirmed
+    reason: "drift control (EW1no, high y); 77 um of dendrite-labelled cable below z -15 (>30 um from soma) next to a 1040 um detected axon"
+  - cell: 720575940560330955
+    index: F23543
+    group: confirmed
+    reason: "axon stub 5 um; 52 um of dendrite-labelled cable below z -15 (>30 um from soma)"
+  - cell: 720575940575289392
+    index: F23438
+    group: confirmed
+    reason: "axon stub 10 um; 37 um of dendrite-labelled cable below z -15 (>30 um from soma)"
+  - cell: 720575940565842542
+    index: H4082
+    group: confirmed
+    reason: "axon stub 19 um; 31 um of dendrite-labelled cable below z -15 (>30 um from soma)"
+  - cell: 720575940566048002
+    index: H1563
+    group: unchecked
+    reason: "hull 1.22x IPL-dendrite hull, detected axon 61 um; skeleton not synced, so not checked (this screen was confirmed for 13 of 14 checked cells)"
+  - cell: 720575940557643335
+    index: H4038
+    group: borderline
+    reason: "axon stub 3 um; 23 um of dendrite-labelled cable below z -15 (>30 um from soma), below the 30 um threshold"
+  - cell: 720575940561261986
+    index: H2481
+    group: borderline
+    reason: "axon stub 14 um; 16 um of dendrite-labelled cable below z -15 (>30 um from soma), below the 30 um threshold"

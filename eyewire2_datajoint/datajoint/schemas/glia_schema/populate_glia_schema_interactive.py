@@ -172,21 +172,13 @@ SACSurface()
 # %%
 Warper()
 
-# %%
-#from eyewire2_datajoint.datajoint.schemas.glia_schema.populate_glia_schema import reflatten_for_new_sac_surface
-#
-#old = dict(surface_id=2,  ds=2, warper_id=2)
-#new = dict(surface_id=12, ds=2, warper_id=12)
-#
-#reflatten_for_new_sac_surface(old, new, processes=10, verbose=True, exists='skip')
-
 # %% [markdown]
 # # Final skeletons
 
 # %%
 from eyewire2_datajoint.datajoint.schemas.glia_schema.populate_glia_schema import populate_skel_final
 
-populate_skel_final(processes=10, exists='accept')
+#populate_skel_final(processes=10, exists='accept')
 
 # %% [markdown]
 # # Features
@@ -195,12 +187,7 @@ populate_skel_final(processes=10, exists='accept')
 # ## Convex hull
 
 # %%
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore", RuntimeWarning)
-    ConvexHull().populate(processes=5, display_progress=True, suppress_errors=False)
-
-# %%
-ConvexHull().plot1()
+ConvexHull().populate(processes=5, display_progress=True, suppress_errors=False)
 
 # %% [markdown]
 # ## Stats
@@ -231,15 +218,5 @@ populate_z_properties()
 
 # %%
 PercentilesZmarg().populate(processes=5)
-
-# %%
-
-# %%
-
-# %%
-
-# %%
-
-# %%
 
 # %%
