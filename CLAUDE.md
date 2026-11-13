@@ -38,7 +38,6 @@ When adding a new table, define its template in `tables/`, then subclass it in t
 | `bc_schema` | `bc_schema/` | Bipolar cell subset with IPL z-limits |
 | `augment_schema` | `augment_schema.py` | Augmented skeleton variants |
 | `cross_schema` | `cross_schema.py` | Cross-cell pairwise distance analyses |
-| `ribbon_schema` | `ribbon_schema.py` | Synaptic ribbon contacts |
 | `sac_schema` | `sac_schema.py` | Starburst amacrine cell surface |
 
 ### Table Dependency Hierarchy (morph_schema)

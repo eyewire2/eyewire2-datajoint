@@ -9,7 +9,6 @@ from .mesh_io import *
 from .morphopy import project_to_2d
 from .params import *
 from eyewire2_datajoint.paths import *
-from .ribbon import *
 from .sac import *
 from .spreadsheet import *
 from .visualization import *
