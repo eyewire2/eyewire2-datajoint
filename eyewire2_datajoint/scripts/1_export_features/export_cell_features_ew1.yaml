@@ -12,17 +12,25 @@ dataset:
 joins:
   json_annots: true
   morph_stats: true
+  morph_stats_cal: true
+  morph_stats_pruned: true
+  morph_stats_xyz: true
+  dendrite_waviness: true
+  dendrite_asymmetry: true
   axon_stats: true
   convex_hull: true
   convex_hull_ipl: true
+  convex_hull_onoff: true
   sholl: true
   hits_edge: false
-  layer_name : true
+  layer_name : false
   ribbon_counts: false
-  bulb_stats: true
-  bulb_profile: true
-  # Reference-classifier predictions only exist for ds=2's morph_schema cells --
-  # see export_cell_features_morph.yaml, the only config that enables these.
+  bulb_stats: false
+  bulb_profile: false
+  dens_volume: false
+  # Reference-classifier predictions (reference_classifier.py) -- only meaningful
+  # for ds=2 (the only ds these classifiers write predictions for), so only
+  # enabled here, not in the bc/ew1/e2006 export configs.
   ew1_celltype: false
   e2006_celltype: false
 

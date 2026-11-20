@@ -1,0 +1,52 @@
+# Config for find_review_cases.py (all cells spreadsheet). No database connection needed;
+# the link checks read the JsonState cache and (unless --offline) query the chunkedgraph.
+
+spreadsheet:
+  main_all_dir: main_all_cells
+  filename_prefix: "Eyewire II Proofread Cells Main List - All Cells"
+
+review:
+  # Also check rows marked Exclude (--skip-excluded on the CLI turns this off).
+  include_excluded: true
+  # Thresholds (um). nuc<->soma: 99th percentile of the 2026-08 export is ~9 um.
+  max_nuc_soma_dist_um: 15
+  # Annotated soma vs skeleton soma, xy only (skel_final is warped in z).
+  max_soma_skel_dist_um: 20
+  # Link's soma point vs Soma Coords (usually identical; 1-8 um in the few cached that differ).
+  max_link_soma_dist_um: 10
+  # Fix reliably fixable rows in the output CSV (Updater=Auto, Update comment); see
+  # autoheal_rows() in find_review_cases.py. --autoheal on the CLI turns it on.
+  autoheal: false
+  # Full swaps: the nucleus segment must be this many times smaller (L2 chunks) than the cell.
+  swap_min_size_ratio: 3.0
+  # Outdated link segments count as a minor edit (link_outdated dropped, row verified against
+  # the current IDs) if they share >= this fraction of L2 chunks with the current cell/nucleus,
+  # in both directions; otherwise link_edit_major.
+  edit_min_kept: 0.95
+  # Cached meshes used only to say where a major edit happened; default: <morphologies-ew2>/mesh
+  mesh_dir:
+  # Severity per reason code (4 critical ... 1 low); a row gets the max over its codes and the
+  # output is sorted by it. Codes left out keep the default from SEVERITY in the script.
+  severity:
+    bad_coord: 4
+    bad_id: 4
+    swapped: 4
+    nuc_eq_soma: 4
+    nuc_soma_far: 3
+    soma_far_from_skel: 3
+    link_mismatch: 3
+    link_outdated: 2
+    link_soma_mismatch: 2
+    annot_soma: 2
+    annot_ais: 2
+    link_extra_segments: 1
+    link_nuc_missing: 1
+    link_not_cached: 1
+  # Threads for reading cached JSON states and for chunkedgraph lineage lookups (both
+  # latency-bound: network storage / one HTTP request per outdated segment).
+  io_workers: 16
+  # Cached neuroglancer states; default: <morphologies-ew2>/json
+  json_dir:
+  # Newest loadable df_all_cells_*.pickle in this dir; default: <data root>/all_cells
+  export_dir:
+  export_path:
