@@ -4,7 +4,7 @@ version = "1.3.0"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "skeliner>=0.2.7",
+    "skeliner==0.3.1",
     "pywarper>=0.2.8",
     "morphopy>=0.7.3",
     "astropy",

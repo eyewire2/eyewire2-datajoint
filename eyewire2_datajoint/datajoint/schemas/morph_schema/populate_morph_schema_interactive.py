@@ -277,34 +277,6 @@ Mesh().populate("ds=2", make_kwargs=dict(verbose=False, download_missing=True), 
 # np.save('../../mesh_all_cells', mesh_all_cells)
 
 # %% [markdown]
-# ## Mesh preprocessing
-
-# %%
-if len(MeshPreprocParams()) == 0:
-    MeshPreprocParams().add1(mesh_preproc_kws=dict())
-
-# %%
-(Skel & "n_nodes > 1000 AND ds=2")
-
-# %%
-Mesh & "cell=720575940570222657"
-
-# %%
-MeshPreproc().populate("cell=720575940570222657", make_kwargs=dict(verbose=True, exists='accept'))
-
-# %%
-(MeshPreproc() & "cell=720575940537158579").plot1();
-
-# %%
-(Skel & "cell=720575940383217908").plot1()
-
-# %%
-#SkelPreproc().populate("ds=2", max_calls=2)
-
-# %%
-SkelPreproc()
-
-# %% [markdown]
 # # Raw skeletons
 
 # %%

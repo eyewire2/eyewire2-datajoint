@@ -59,17 +59,6 @@ class Mesh(tables.MeshTemplate):
 
 
 @morph_schema
-class MeshPreprocParams(tables.MeshPreprocParamsTemplate):
-    pass
-
-
-@morph_schema
-class MeshPreproc(tables.MeshPreprocTemplate):
-    tab_mesh = Mesh
-    tab_mesh_preproc_params = MeshPreprocParams
-
-
-@morph_schema
 class SupervoxelFromCoord(tables.SupervoxelFromCoordTemplate):
     _cv = cv
     _sv_cache_csv = "/gpfs01/berens/data/data/Eyewire2/morphologies-ew2/csv/lineage/coords_to_supervoxel_lookup.csv"
@@ -164,17 +153,6 @@ class Skel(tables.SkelTemplate):
 
     class SomaCheck(tables.SkelTemplate.SomaCheck):
         pass
-
-
-@morph_schema
-class SkelPreprocParams(tables.SkelParamsTemplate):
-    pass
-
-
-@morph_schema
-class SkelPreproc(tables.SkelPreprocTemplate):
-    tab_mesh_preproc = MeshPreproc
-    tab_skel_params = SkelPreprocParams
 
 
 @morph_schema
